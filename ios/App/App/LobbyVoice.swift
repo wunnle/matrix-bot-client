@@ -626,6 +626,15 @@ struct LobbyVoiceView: View {
                 Spacer()
 
                 if !model.replyText.isEmpty {
+                    // What you asked, faded, so the answer reads in context.
+                    if !model.transcript.isEmpty {
+                        Text(model.transcript)
+                            .font(.system(size: 19, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.4))
+                            .lineLimit(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 6)
+                    }
                     if !model.replySender.isEmpty {
                         AgentBadge(name: model.replySender, avatar: model.replyAvatar, doing: nil)
                     }

@@ -278,9 +278,8 @@ final class LobbyVoiceModel: NSObject, ObservableObject {
         let secret = IntentConfig.defaults.string(forKey: IntentConfig.secret) ?? ""
         watch = Task { [weak self] in
             let sentAt = Date().timeIntervalSince1970 * 1000
-            // Same shape as SendToLobbyIntent: one 🎙️ asks for a short,
-            // speakable answer.
-            let eventId = await sendRoomText(room: LobbyRoom.id, text: "🎙️ \(text)", source: "siri", secret: secret)
+            // 🎙️🎙️ = a question for an agent (one 🎙️ is a note or reminder).
+            let eventId = await sendRoomText(room: LobbyRoom.id, text: "🎙️🎙️ \(text)", source: "siri", secret: secret)
             guard let self, !Task.isCancelled else { return }
             guard let eventId else {
                 self.fail("Couldn't send to the Lobby.")

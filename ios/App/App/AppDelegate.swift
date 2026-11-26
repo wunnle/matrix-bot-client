@@ -238,6 +238,13 @@ final class NotificationActionRouter: NSObject, UNUserNotificationCenterDelegate
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // The Lobby voice overlay is waiting on this very message (thread-id
+        // is the room, api/_push.js).
+        let room = notification.request.content.threadIdentifier
+        if MainActor.assumeIsolated({ LobbyVoice.takePush(room: room) }) {
+            completionHandler([])
+            return
+        }
         guard let chained,
               chained.responds(to: #selector(UNUserNotificationCenterDelegate.userNotificationCenter(_:willPresent:withCompletionHandler:))) else {
             completionHandler([])

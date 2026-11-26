@@ -18,6 +18,16 @@ import NaturalLanguage
 @MainActor
 enum LobbyVoice {
     private static weak var current: UIViewController?
+    private static weak var model: LobbyVoiceModel?
+
+    /// A push arrived while the app is open. For the Lobby, with the overlay
+    /// up: it checks for the answer right away, and the banner is skipped
+    /// (true) since the overlay is about to show the same message.
+    static func takePush(room: String) -> Bool {
+        guard room == LobbyRoom.id, current != nil, let model else { return false }
+        model.poke()
+        return true
+    }
 
     /// False when the app has no homeserver session saved yet (never signed in
     /// on this build); the caller falls back to the in-chat dictation.
@@ -42,6 +52,7 @@ enum LobbyVoice {
             if showLobby, let url = lobbyURL("room") { UIApplication.shared.open(url) }
         }
         current = host
+        self.model = model
         top.present(host, animated: true) { model.start() }
     }
 
@@ -296,6 +307,9 @@ final class LobbyVoiceModel: NSObject, ObservableObject {
     private var replies: [String: Reply] = [:]
     private var spoken: Set<String> = []
     private var speakingDone = Date.distantPast
+    private var poked = false
+    /// No edits for this long and an answer counts as finished.
+    private let settle: TimeInterval = 1.0
 
     private func waitForReplies(after eventId: String, sentAt: Double) async {
         guard let mx = LobbyMatrix.load() else { fail("Not signed in."); return }
@@ -362,53 +376,57 @@ final class LobbyVoiceModel: NSObject, ObservableObject {
                 status = ""
             }
 
-            if phase == .waiting || phase == .done {
-                // The earliest unspoken answer whose edits have settled.
-                let next = replies.values
-                    .filter { !spoken.contains($0.id) && ($0.encrypted || !LobbyReplyText.isNoise($0.body)) }
-                    .sorted { $0.ts < $1.ts }
-                    .first
-                if let next, Date().timeIntervalSince(next.changedAt) > 2.5 {
-                    spoken.insert(next.id)
-                    let p = await profile(next.sender)
-                    replyAvatar = p.avatar
-                    speak(next, from: p.name)
-                } else if let next, phase == .waiting {
-                    let p = await profile(next.sender)
-                    agentName = p.name
-                    agentAvatar = p.avatar
-                    agentDoing = "Answering"
-                    status = ""
-                } else if phase == .done, Date().timeIntervalSince(speakingDone) > 4 {
-                    // Spoke everything and nothing more came: hand over to the chat.
-                    close(showLobby: true)
-                    return
-                }
+            // Answers so far, oldest first: shown the moment they're found and
+            // updated as edits arrive, read aloud once `settle` passes with no
+            // edit (streaming agents would otherwise be read half-written).
+            let answers = replies.values
+                .filter { $0.encrypted || !LobbyReplyText.isNoise($0.body) }
+                .sorted { $0.ts < $1.ts }
+            if let latest = answers.last {
+                let p = await profile(latest.sender)
+                replySender = p.name
+                replyAvatar = p.avatar
+                replyText = answers
+                    .map { $0.encrypted ? "Replied in an encrypted message. Open the Lobby to read it." : LobbyReplyText.forDisplay($0.body) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n\n")
+                if phase == .waiting { phase = .speaking; status = "" }
+            }
+            let pending = answers.first { !spoken.contains($0.id) }
+            if let pending, !synth.isSpeaking, Date().timeIntervalSince(pending.changedAt) >= settle {
+                spoken.insert(pending.id)
+                speak(pending)
+            } else if pending == nil, phase == .done, Date().timeIntervalSince(speakingDone) > 4 {
+                // Read everything and nothing more came: hand over to the chat.
+                close(showLobby: true)
+                return
             }
 
-            if spoken.isEmpty, Date().timeIntervalSince(started) > replyTimeout {
+            if answers.isEmpty, Date().timeIntervalSince(started) > replyTimeout {
                 status = "Still working. The reply will be in the Lobby."
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 close(showLobby: true)
                 return
             }
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            // A Lobby push (poke) cuts the wait short. Quarter-second steps while
+            // an answer is waiting to settle, so it's read close to on time.
+            let steps = pending != nil ? 1 : 3
+            for _ in 0..<steps where !poked { try? await Task.sleep(nanoseconds: 250_000_000) }
+            poked = false
         }
     }
 
-    private func speak(_ reply: Reply, from name: String) {
-        let sameSpeaker = !replyText.isEmpty && replySender == name
-        replySender = name
-        phase = .speaking
-        status = ""
+    /// A push for the Lobby arrived: look now instead of at the next check.
+    func poke() { poked = true }
+
+    private func speak(_ reply: Reply) {
         guard !reply.encrypted else {
-            replyText = "Replied in an encrypted message. Open the Lobby to read it."
             phase = .done
             speakingDone = Date()
             return
         }
+        phase = .speaking
         let text = LobbyReplyText.forDisplay(reply.body)
-        replyText = sameSpeaker ? replyText + "\n\n" + text : text
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
         let utterance = AVSpeechUtterance(string: LobbyReplyText.forSpeech(reply.body))

@@ -470,13 +470,30 @@ export default function RoomList({
       })
     }
 
+    // A rename (agents retitle their rooms as work moves) used to ride along
+    // on the per-sync rebuild; that rebuild now runs only when the room set
+    // changes, so follow the SDK's computed name directly.
+    const onName = (room: sdk.Room) => {
+      setRooms((prev) => {
+        let changed = false
+        const next = prev.map((r) => {
+          if (r.roomId !== room.roomId || r.name === room.name) return r
+          changed = true
+          return { ...r, name: room.name }
+        })
+        return changed ? next : prev
+      })
+    }
+
     client.on(sdk.RoomEvent.Timeline, onEvent)
     client.on(sdk.MatrixEventEvent.Decrypted, onDecrypted)
     client.on(sdk.RoomEvent.Receipt, onReceipt)
+    client.on(sdk.RoomEvent.Name, onName)
     return () => {
       client.off(sdk.RoomEvent.Timeline, onEvent)
       client.off(sdk.MatrixEventEvent.Decrypted, onDecrypted)
       client.off(sdk.RoomEvent.Receipt, onReceipt)
+      client.off(sdk.RoomEvent.Name, onName)
     }
   }, [clientReady])
 
@@ -582,9 +599,9 @@ export default function RoomList({
           let patched = false
           const next = prev.map((r) => {
             const f = byId.get(r.roomId)
-            if (!f || (f.agent === r.agent && f.archived === r.archived && f.lastMessage === r.lastMessage && f.lastTs === r.lastTs)) return r
+            if (!f || (f.name === r.name && f.agent === r.agent && f.archived === r.archived && f.lastMessage === r.lastMessage && f.lastTs === r.lastTs)) return r
             patched = true
-            return { ...r, agent: f.agent, archived: f.archived, lastMessage: f.lastMessage, lastTs: f.lastTs }
+            return { ...r, name: f.name, agent: f.agent, archived: f.archived, lastMessage: f.lastMessage, lastTs: f.lastTs }
           })
           return patched ? next : prev
         }

@@ -195,6 +195,12 @@ try {
       target: writeTarget,
       // Set only when a subagent made the call, so the card can say whose it is.
       agentType: typeof payload.agent_type === 'string' ? payload.agent_type : undefined,
+      // Bash calls carry the model's own one-line account of the command; the
+      // card leads with it so a long command can be skimmed. A label, not proof:
+      // the command itself is still what gets approved and still on the card.
+      description: toolName === 'Bash' && typeof toolInput.description === 'string'
+        ? toolInput.description
+        : undefined,
   }), TIMEOUT_MS)
 } catch (e) {
   decide('deny', `Could not reach the approval broker (${e.message}). Denied by default.`)

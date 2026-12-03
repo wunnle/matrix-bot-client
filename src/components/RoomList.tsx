@@ -17,11 +17,12 @@ import NotificationCenter from './NotificationCenter'
 import { hapticPress } from '../lib/haptics'
 import { parseActions } from '../lib/actions'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
-import type { RoomAgentState } from '../lib/roomAgentState'
+import { agentStatusLabel, type RoomAgentState } from '../lib/roomAgentState'
 import type { RoomNotification } from '../hooks/useRoomNotifications'
 import CommandPalette, { type Command } from './CommandPalette'
 import { MOD_KEY, isPaletteShortcut } from '../lib/paletteKeys'
 import { LINEAR_INDEX_EVENT, parseLinearIndex } from '../hooks/useLinearIndex'
+import { ROOM_DRAG_TYPE } from '../lib/panes'
 import type { Tab } from './TabBar'
 import { searchLoadedMessages, shortWhen } from '../lib/messageSearch'
 
@@ -36,16 +37,63 @@ interface Props {
   onSelectTab: (tab: Tab) => void
   /** Closes the open room, back to the list. */
   onCloseRoom: () => void
+  /** Every room on screen (both panes of a split): read, so never unread. */
+  activeRoomIds?: string[]
+  /** The rooms open in split-view panes, in pane order, for their badges.
+      Empty when not split. */
+  paneRooms?: string[]
+  /** Open a room beside the current one. Only given where a split can show
+      (a wide screen); it also makes rows draggable onto the chat area. */
+  onOpenBeside?: (roomId: string, roomName: string) => void
+}
+
+// A room row's click: ⌘/Ctrl-click opens it beside the current room.
+function selectHandler(
+  room: RoomSummary,
+  onSelect: (roomId: string, name: string) => void,
+  onOpenBeside?: (roomId: string, name: string) => void,
+) {
+  return (e: React.MouseEvent) => {
+    if (onOpenBeside && (e.metaKey || e.ctrlKey)) { e.preventDefault(); onOpenBeside(room.roomId, room.name); return }
+    onSelect(room.roomId, room.name)
+  }
+}
+
+// Native HTML drag, so a row can be dropped on the chat area to open beside.
+// Not on a tile's avatar: that is the reorder handle (dnd-kit), and a native
+// drag starting there would swallow its pointer events.
+let dragFromHandle = false
+function dragOutProps(room: RoomSummary, enabled: boolean) {
+  if (!enabled) return {}
+  return {
+    draggable: true,
+    onPointerDownCapture: (e: React.PointerEvent) => {
+      dragFromHandle = !!(e.target as HTMLElement).closest('.room-card:not(.room-row) .room-card-avatar')
+    },
+    onDragStart: (e: React.DragEvent) => {
+      if (dragFromHandle) { e.preventDefault(); return }
+      e.dataTransfer.setData(ROOM_DRAG_TYPE, room.roomId)
+      e.dataTransfer.setData('text/plain', room.name)
+      e.dataTransfer.effectAllowed = 'copyMove'
+    },
+  }
+}
+
+function PaneBadge({ n }: { n?: number }) {
+  if (!n) return null
+  return <span className="room-pane-badge" title={`Open in pane ${n}`} aria-label={`Pane ${n}`}>{n}</span>
 }
 
 // Exported, like the rows below, for the design library (src/design).
-export const SortableRoomCard = memo(function SortableRoomCard({ room, isActive, avatar, hasNotification, agent, onSelect }: {
+export const SortableRoomCard = memo(function SortableRoomCard({ room, isActive, avatar, hasNotification, agent, onSelect, paneNumber, onOpenBeside }: {
   room: RoomSummary
   isActive: boolean
   avatar?: string
   hasNotification: boolean
   agent?: RoomAgentState
   onSelect: (roomId: string, name: string) => void
+  paneNumber?: number
+  onOpenBeside?: (roomId: string, name: string) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: room.roomId })
   const style = {
@@ -59,7 +107,8 @@ export const SortableRoomCard = memo(function SortableRoomCard({ room, isActive,
       style={style}
       {...attributes}
       className={`room-card${isActive ? ' active' : ''}`}
-      onClick={() => onSelect(room.roomId, room.name)}
+      onClick={selectHandler(room, onSelect, onOpenBeside)}
+      {...dragOutProps(room, !!onOpenBeside)}
       aria-description={
         (agent && agentStatusLabel(agent)) ?? (room.unreadCount > 0 || hasNotification ? 'Unread' : undefined)
       }
@@ -72,6 +121,7 @@ export const SortableRoomCard = memo(function SortableRoomCard({ room, isActive,
         <RoomCardBadge agent={agent} unread={room.unreadCount > 0 || hasNotification} />
       </div>
       <div className="room-card-name">{room.name}</div>
+      <PaneBadge n={paneNumber} />
     </button>
   )
 })
@@ -79,13 +129,15 @@ export const SortableRoomCard = memo(function SortableRoomCard({ room, isActive,
 // An agent room is a conversation, not an app: a row with its newest message
 // (or what the agent is doing) under the name, in a section of its own below
 // the tiles. Same avatar and badge as a tile.
-export const AgentRoomRow = memo(function AgentRoomRow({ room, isActive, avatar, hasNotification, agent, onSelect }: {
+export const AgentRoomRow = memo(function AgentRoomRow({ room, isActive, avatar, hasNotification, agent, onSelect, paneNumber, onOpenBeside }: {
   room: RoomSummary
   isActive: boolean
   avatar?: string
   hasNotification: boolean
   agent?: RoomAgentState
   onSelect: (roomId: string, name: string) => void
+  paneNumber?: number
+  onOpenBeside?: (roomId: string, name: string) => void
 }) {
   const unread = room.unreadCount > 0 || hasNotification
   const status = agent && agentStatusLabel(agent)
@@ -94,7 +146,8 @@ export const AgentRoomRow = memo(function AgentRoomRow({ room, isActive, avatar,
     <button
       className={`room-row${isActive ? ' active' : ''}${unread ? ' room-row--unread' : ''}`}
       style={depth ? { '--tree-depth': depth } as CSSProperties : undefined}
-      onClick={() => onSelect(room.roomId, room.name)}
+      onClick={selectHandler(room, onSelect, onOpenBeside)}
+      {...dragOutProps(room, !!onOpenBeside)}
       aria-description={status ?? (unread ? 'Unread' : undefined)}
     >
       {/* Tree lines: a child agent hangs off a line from its parent's avatar,
@@ -116,6 +169,7 @@ export const AgentRoomRow = memo(function AgentRoomRow({ room, isActive, avatar,
         <div className="room-row-name">{room.name}</div>
         <div className="room-row-preview">{status ?? previewLine(room.lastMessage)}</div>
       </div>
+      <PaneBadge n={paneNumber} />
     </button>
   )
 })
@@ -159,16 +213,6 @@ function RoomCardBadge({ agent, unread }: { agent?: RoomAgentState; unread: bool
   }
   if (unread) return <span className="room-card-badge room-card-badge--unread" aria-hidden />
   return null
-}
-
-function agentStatusLabel(agent: RoomAgentState): string | undefined {
-  switch (agent.kind) {
-    case 'approval': return 'Needs approval'
-    case 'question': return 'Has a question'
-    case 'blocked': return 'Usage limit'
-    case 'working': return `${agent.label}…`
-    case 'idle': return undefined
-  }
 }
 
 // An invite renders as a faded version of the room tile it will become.
@@ -230,6 +274,9 @@ export default function RoomList({
   onDismissNotification,
   onSelectTab,
   onCloseRoom,
+  activeRoomIds,
+  paneRooms,
+  onOpenBeside,
 }: Props) {
   const cached = getCachedRooms(auth.userId)
   const savedOrder = getRoomOrder(auth.userId)
@@ -270,6 +317,10 @@ export default function RoomList({
     [joinedRooms],
   )
   const [showArchived, setShowArchived] = useState(false)
+  const paneNumberOf = (roomId: string) => {
+    const i = paneRooms?.indexOf(roomId) ?? -1
+    return i >= 0 ? i + 1 : undefined
+  }
   const agentStates = useRoomAgentStates(clientReady, joinedRoomIds, auth.userId)
 
   // Only offered when there is somewhere to send `!spawn` — the command needs a
@@ -420,8 +471,10 @@ export default function RoomList({
 
   // Keep active room in a ref so the timeline subscription below doesn't
   // tear down and re-subscribe every time the active room changes.
-  const activeRoomIdRef = useRef(activeRoomId)
-  useEffect(() => { activeRoomIdRef.current = activeRoomId }, [activeRoomId])
+  const onScreen = activeRoomIds ?? (activeRoomId ? [activeRoomId] : [])
+  const onScreenKey = onScreen.join('\n')
+  const onScreenRef = useRef(onScreen)
+  useEffect(() => { onScreenRef.current = onScreenKey ? onScreenKey.split('\n') : [] }, [onScreenKey])
 
   // Update unread counts on new messages (no reorder)
   useEffect(() => {
@@ -438,7 +491,7 @@ export default function RoomList({
         return
       }
       if (type !== 'm.room.message' && type !== 'm.room.encrypted') return
-      const newCount = room.roomId === activeRoomIdRef.current ? 0 : getRoomUnreadCount(room, auth.userId)
+      const newCount = onScreenRef.current.includes(room.roomId) ? 0 : getRoomUnreadCount(room, auth.userId)
       const last = lastPreviewMessage(room)
       setRooms((prev) => {
         let changed = false
@@ -458,7 +511,7 @@ export default function RoomList({
     }
 
     const onReceipt = (_event: sdk.MatrixEvent, room: sdk.Room) => {
-      const newCount = room.roomId === activeRoomIdRef.current ? 0 : getRoomUnreadCount(room, auth.userId)
+      const newCount = onScreenRef.current.includes(room.roomId) ? 0 : getRoomUnreadCount(room, auth.userId)
       setRooms((prev) => {
         let changed = false
         const next = prev.map((r) => {
@@ -505,7 +558,7 @@ export default function RoomList({
 
     const onPush = (e: Event) => {
       const { roomId } = (e as CustomEvent<{ roomId: string }>).detail
-      if (roomId === activeRoomIdRef.current) return
+      if (onScreenRef.current.includes(roomId)) return
       const room = client.getRoom(roomId)
       if (!room) return
       const newCount = getRoomUnreadCount(room, auth.userId)
@@ -524,19 +577,20 @@ export default function RoomList({
     return () => window.removeEventListener("matrix-push", onPush)
   }, [clientReady])
 
-  // Clear unread when active room changes
+  // Clear unread when a room comes on screen
   useEffect(() => {
-    if (!activeRoomId) return
+    if (!onScreenKey) return
+    const ids = onScreenKey.split('\n')
     setRooms((prev) => {
       let changed = false
       const next = prev.map((r) => {
-        if (r.roomId !== activeRoomId || r.unreadCount === 0) return r
+        if (!ids.includes(r.roomId) || r.unreadCount === 0) return r
         changed = true
         return { ...r, unreadCount: 0 }
       })
       return changed ? next : prev
     })
-  }, [activeRoomId])
+  }, [onScreenKey])
 
   // Home-screen / dock icon count, kept current while the app is open; the
   // service worker sets it on each push. Rooms with unread, not messages — the
@@ -828,11 +882,13 @@ export default function RoomList({
                 <SortableRoomCard
                   key={room.roomId}
                   room={room}
-                  isActive={room.roomId === activeRoomId}
+                  isActive={onScreen.includes(room.roomId)}
                   avatar={roomAvatars[room.roomId]?.url}
                   hasNotification={notifications.some(n => n.roomId === room.roomId)}
                   agent={agentStates[room.roomId]}
                   onSelect={onSelectRoom}
+                  paneNumber={paneNumberOf(room.roomId)}
+                  onOpenBeside={onOpenBeside}
                 />
               ))}
               {/* Invites sit after the joined rooms: a room you have not opened
@@ -855,11 +911,13 @@ export default function RoomList({
               <AgentRoomRow
                 key={room.roomId}
                 room={room}
-                isActive={room.roomId === activeRoomId}
+                isActive={onScreen.includes(room.roomId)}
                 avatar={roomAvatars[room.roomId]?.url}
                 hasNotification={notifications.some(n => n.roomId === room.roomId)}
                 agent={agentStates[room.roomId]}
                 onSelect={onSelectRoom}
+                paneNumber={paneNumberOf(room.roomId)}
+                onOpenBeside={onOpenBeside}
               />
             ))}
             {/* Last: they create rooms rather than opening one, so they should
@@ -897,11 +955,13 @@ export default function RoomList({
               <AgentRoomRow
                 key={room.roomId}
                 room={room}
-                isActive={room.roomId === activeRoomId}
+                isActive={onScreen.includes(room.roomId)}
                 avatar={roomAvatars[room.roomId]?.url}
                 hasNotification={notifications.some(n => n.roomId === room.roomId)}
                 agent={agentStates[room.roomId]}
                 onSelect={onSelectRoom}
+                paneNumber={paneNumberOf(room.roomId)}
+                onOpenBeside={onOpenBeside}
               />
             ))}
           </section>

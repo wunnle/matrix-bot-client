@@ -306,13 +306,15 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
     devices.map((d) => d.pushkey).filter((k) => k && !parseWebPushKey(k))
   );
   const isNativeClient = (c) => c.native || nativePushkeys.has(c.pushkey);
+  // On screen in that client: its room, or either pane of a split view.
+  const shows = (c) => c.roomId === room_id || (Array.isArray(c.roomIds) && c.roomIds.includes(room_id));
   const showingRoom = (pushkey) =>
-    visible.some((c) => c.pushkey === pushkey && c.roomId === room_id);
+    visible.some((c) => c.pushkey === pushkey && shows(c));
   const inForeground = (pushkey) => active.some((c) => c.pushkey === pushkey);
   // This room is open, and in use, on another device: you're chatting there,
   // so don't buzz this one.
   const chattingElsewhere = (pushkey) =>
-    active.some((c) => c.pushkey !== pushkey && c.roomId === room_id);
+    active.some((c) => c.pushkey !== pushkey && shows(c));
   // You're working on another device: its window is focused and had input in
   // the last few minutes. Quiet for every room, not just the open one: that
   // device shows (or toasts) them itself. The 90s rule alone buzzed the phone
@@ -332,7 +334,7 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
   // to its pushkey. It is assumed to be the phone, so the room on its screen
   // stays quiet during the seconds between app launch and registration.
   const unregisteredNativeHere = active.some(
-    (c) => !c.pushkey && isNativeClient(c) && c.roomId === room_id
+    (c) => !c.pushkey && isNativeClient(c) && shows(c)
   );
 
   // Shared by the APNs payload (service extension) and the Web Push icon.

@@ -1,0 +1,175 @@
+/* ─────────────────────────────
+   Split view: two rooms side by side (wide screens only, see lib/panes.ts)
+───────────────────────────── */
+
+/* For the drop overlay. Only where a split can happen, so the phone and the
+   narrower desktop layouts are untouched. */
+@media (min-width: 1100px) {
+  .main { position: relative; }
+}
+
+.main--split {
+  flex-direction: row;
+  padding: 8px;
+}
+
+.main--split > .pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.pane > .chat-shell { flex: 1; height: auto; }
+
+.pane--focused {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.pane--focused .chat-header { background: color-mix(in srgb, var(--accent) 7%, var(--bg)); }
+
+/* The banner/status-bar inset belongs to the top edge of the window, not to
+   each pane's header. */
+.main--split .chat-header { padding-top: 11px; }
+
+.pane-divider {
+  flex: 0 0 8px;
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pane-divider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 36px;
+  border-radius: 2px;
+  background: var(--border);
+  transform: translate(-50%, -50%);
+  transition: background 0.15s, height 0.15s;
+}
+.pane-divider:hover::after,
+.pane-resizing .pane-divider::after {
+  background: var(--accent);
+  height: 64px;
+}
+.pane-resizing,
+.pane-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+/* Pane header additions */
+.pane-key {
+  flex-shrink: 0;
+  font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-muted);
+}
+.pane--focused .pane-key { color: var(--accent); }
+
+.chat-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.chat-title-row .chat-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pane-status-dot {
+  --dot: var(--text-faint, var(--text-muted));
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--dot);
+}
+.pane-status {
+  flex-shrink: 0;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--dot);
+}
+.pane-status-dot--working, .pane-status--working { --dot: var(--agent-working); }
+.pane-status-dot--approval, .pane-status--approval { --dot: var(--agent-approval); }
+.pane-status-dot--question, .pane-status--question { --dot: var(--agent-question); }
+.pane-status-dot--blocked, .pane-status--blocked { --dot: var(--agent-blocked); }
+
+.pane-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  color: var(--text-muted);
+}
+.pane-btn .material-symbols-outlined { font-size: 18px; }
+.pane-btn:hover { background: var(--bg-active); color: var(--text); }
+
+/* Room list: which pane a room is open in */
+.room-pane-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent-hover);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+.room-row .room-pane-badge { margin-left: auto; }
+.room-card:has(> .room-pane-badge) { position: relative; }
+.room-card .room-pane-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+}
+
+/* Drop zones while a room is dragged over the chat area */
+.pane-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  pointer-events: none;
+}
+.pane-drop--split { gap: 8px; }
+.pane-drop-zone {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  transition: background 0.12s;
+}
+.pane-drop-zone--on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+.pane-drop-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+.pane-drop-label .material-symbols-outlined { font-size: 20px; }

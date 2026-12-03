@@ -1,5 +1,5 @@
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { useCallback, useState, useEffect, useRef } from 'react'
+import { useCallback, useState, useEffect, useMemo, useRef, type CSSProperties } from 'react'
 import * as sdk from 'matrix-js-sdk'
 import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
@@ -22,6 +22,12 @@ import { isAgentRoom } from '../lib/roomMeta'
 import { startPresenceHeartbeat, setActiveRoom } from '../lib/presence'
 import { clearRoomNotifications } from '../lib/clearRoomNotifications'
 import { apiUrl } from '../lib/apiUrl'
+import { useMediaQuery } from '../hooks/useMediaQuery'
+import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
+import {
+  BESIDE_PARAM, MAX_PANES, MIN_PANE_SHARE, ROOM_DRAG_TYPE, SPLIT_QUERY,
+  loadPaneSizes, normalizePanes, paneUrl, savePaneSizes,
+} from '../lib/panes'
 
 interface Props {
   auth: AuthState
@@ -39,29 +45,72 @@ let launchUrlConsumed = false
 let lastBack: { room: string, at: number } | null = null
 const BACK_SUPPRESS_MS = 10_000
 
+/** What ⌘\ opens beside: the room you were in last, else the latest active. */
+function mostRecentOtherRoom(visited: string[], panes: string[]): string | null {
+  for (let i = visited.length - 1; i >= 0; i--) {
+    if (!panes.includes(visited[i])) return visited[i]
+  }
+  try {
+    const rooms = getClient().getRooms()
+      .filter((r) => r.getMyMembership() === 'join' && !panes.includes(r.roomId))
+      .sort((a, b) => b.getLastActiveTimestamp() - a.getLastActiveTimestamp())
+    return rooms[0]?.roomId ?? null
+  } catch {
+    return null
+  }
+}
+
 export default function RoomsLayout({ auth, onSignOut }: Props) {
   useVisualViewportVars()
   const { roomId } = useParams<{ roomId: string }>()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const navigate = useNavigate()
+  // Split view only exists on a wide screen; below it, `beside` is ignored and
+  // everything is exactly the one-room layout.
+  const splitCapable = useMediaQuery(SPLIT_QUERY)
+  const canDragOut = useMediaQuery('(pointer: fine)') && splitCapable
   const tab: Tab = pathname.startsWith('/usage') ? 'usage' : pathname.startsWith('/settings') ? 'settings' : 'chats'
   const [roomNames, setRoomNames] = useState<Record<string, string>>({})
   const [clientReady, setClientReady] = useState(false)
   const [visitedRooms, setVisitedRooms] = useState<string[]>([])
+  const visitedRoomsRef = useRef(visitedRooms)
+  useEffect(() => { visitedRoomsRef.current = visitedRooms }, [visitedRooms])
   const [dictationAutoSend, setDictationAutoSendState] = useState(() =>
     getDictationAutoSend(auth.userId),
   )
   const roomsReady = getCachedRooms(auth.userId) !== null
 
-  const activeRoomId = roomId
+  // The rooms on screen, left to right: the route's room, then each `beside`.
+  // An array so more than two is a matter of MAX_PANES and the layout.
+  const routeRoomId = roomId
     ? resolveRoomIdFromParam(decodeURIComponent(roomId))
     : null
+  const besideKey = splitCapable
+    ? new URLSearchParams(search).getAll(BESIDE_PARAM).map(resolveRoomIdFromParam).join('\n')
+    : ''
+  const panesKey = routeRoomId
+    ? normalizePanes([routeRoomId, ...(besideKey ? besideKey.split('\n') : [])]).join('\n')
+    : ''
+  const panes = useMemo(() => (panesKey ? panesKey.split('\n') : []), [panesKey])
+  const split = panes.length > 1
+  // Which pane has the keyboard. Kept apart from the URL: focus moves far more
+  // often than the pair changes, and needn't survive a reload.
+  const [focusedPane, setFocusedPane] = useState(0)
+  const focused = Math.min(focusedPane, Math.max(panes.length - 1, 0))
+  // The focused room is what every single-room behaviour (the presence room,
+  // back, the palette's "Close room") has always meant by the open room.
+  const activeRoomId = panes[focused] ?? null
 
   // Read inside listeners that must not re-subscribe on every navigation.
   const activeRoomIdRef = useRef<string | null>(activeRoomId)
   useEffect(() => { activeRoomIdRef.current = activeRoomId }, [activeRoomId])
+  const panesRef = useRef(panes)
+  useEffect(() => { panesRef.current = panes }, [panes])
+  const focusedRef = useRef(focused)
+  useEffect(() => { focusedRef.current = focused }, [focused])
 
-  const { notifications, toasts, dismiss, hold, respond } = useRoomNotifications(activeRoomId, clientReady, auth.userId)
+  const { notifications, toasts, dismiss, hold, respond } = useRoomNotifications(panes, clientReady, auth.userId)
+  const paneStates = useRoomAgentStates(clientReady && split, split ? panes : [], auth.userId)
 
   useEffect(() => {
     setDictationAutoSendState(getDictationAutoSend(auth.userId))
@@ -100,7 +149,11 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
       const others = room.getMembersWithMembership('join').filter((m) => m.userId !== auth.userId)
       if (others.length > 0) return
 
-      if (activeRoomIdRef.current === roomId) navigate('/', { replace: true })
+      // In a split only its pane closes; the focused index clamps itself.
+      if (panesRef.current.includes(roomId)) {
+        const rest = panesRef.current.filter((id) => id !== roomId)
+        navigate(rest.length ? paneUrl(rest) : '/', { replace: true })
+      }
       client.leave(roomId).catch(() => {})
     }
 
@@ -124,20 +177,20 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     setDictationAutoSend(auth.userId, value)
   }, [auth.userId])
 
+  // Most recently used last; every pane is mounted, the focused one last.
   useEffect(() => {
     if (!activeRoomId || !clientReady) return
+    const want = [...panes.filter((id) => id !== activeRoomId), activeRoomId]
     setVisitedRooms((prev) => {
-      const alreadyAtEnd = prev[prev.length - 1] === activeRoomId
+      const tail = prev.slice(-want.length)
+      const alreadyAtEnd = tail.length === want.length && tail.every((id, i) => id === want[i])
       if (alreadyAtEnd && prev.length <= MAX_MOUNTED_ROOMS) return prev
-      const filtered = prev.indexOf(activeRoomId) === -1
-        ? prev
-        : prev.filter((id) => id !== activeRoomId)
-      const next = [...filtered, activeRoomId]
+      const next = [...prev.filter((id) => !want.includes(id)), ...want]
       return next.length > MAX_MOUNTED_ROOMS
         ? next.slice(next.length - MAX_MOUNTED_ROOMS)
         : next
     })
-  }, [activeRoomId, clientReady])
+  }, [activeRoomId, panes, clientReady])
 
   function getRoomName(id: string): string {
     try {
@@ -148,11 +201,74 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   }
 
   // `eventId`: scroll to and flash that message once the room is open (⌘K hits).
+  // In a split, a room you pick goes into the focused pane (or, if it is
+  // already in one, focuses that pane); the other pane stays.
   const handleSelectRoom = useCallback((id: string, name: string, eventId?: string) => {
     setRoomNames((prev) => (prev[id] === name ? prev : { ...prev, [id]: name }))
     lastBack = null
+    const current = panesRef.current
+    if (current.length > 1) {
+      const at = current.indexOf(id)
+      const target = at >= 0 ? at : focusedRef.current
+      setFocusedPane(target)
+      if (at >= 0 && !eventId) return
+      const next = [...current]
+      next[target] = id
+      navigate(paneUrl(next, eventId ? new URLSearchParams({ event: eventId }) : undefined))
+      return
+    }
     navigate(`/rooms/${encodeURIComponent(id)}${eventId ? `?event=${encodeURIComponent(eventId)}` : ''}`)
   }, [navigate])
+
+  // Put a room in pane `index` (one past the end adds a pane). A room already
+  // in another pane moves rather than showing twice.
+  const placeInPane = useCallback((index: number, id: string) => {
+    const current = panesRef.current
+    if (current.length === 0) { navigate(paneUrl([id])); return }
+    lastBack = null
+    const next = current.filter((p) => p !== id)
+    if (index < next.length) next[index] = id
+    else next.push(id)
+    const panesNext = normalizePanes(next)
+    if (panesNext.join('\n') !== current.join('\n')) navigate(paneUrl(panesNext))
+    setFocusedPane(Math.max(panesNext.indexOf(id), 0))
+  }, [navigate])
+
+  // ⌘-click: open beside. Already split, it replaces the pane you aren't in.
+  const openBeside = useCallback((id: string, name: string) => {
+    setRoomNames((prev) => (prev[id] === name ? prev : { ...prev, [id]: name }))
+    const current = panesRef.current
+    if (current.includes(id)) { setFocusedPane(current.indexOf(id)); return }
+    if (current.length === 0) { handleSelectRoom(id, name); return }
+    const index = current.length < MAX_PANES
+      ? current.length
+      : focusedRef.current === current.length - 1 ? current.length - 2 : current.length - 1
+    placeInPane(index, id)
+  }, [handleSelectRoom, placeInPane])
+
+  const closePane = useCallback((id: string) => {
+    const current = panesRef.current
+    const at = current.indexOf(id)
+    if (at < 0) return
+    const next = current.filter((p) => p !== id)
+    lastBack = { room: id, at: Date.now() }
+    navigate(next.length ? paneUrl(next) : '/rooms', { replace: true })
+    const f = focusedRef.current
+    setFocusedPane(Math.max(0, Math.min(f > at ? f - 1 : f, next.length - 1)))
+  }, [navigate])
+
+  const maximizePane = useCallback((id: string) => {
+    navigate(paneUrl([id]), { replace: true })
+    setFocusedPane(0)
+  }, [navigate])
+
+  // Focus a pane and hand its composer the keyboard.
+  const focusPane = useCallback((index: number) => {
+    setFocusedPane(index)
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLTextAreaElement>(`[data-pane="${index}"] .input-row textarea`)?.focus()
+    })
+  }, [])
 
   // Backing out of a room is a decision; nothing may undo it silently. The
   // room-intent slot lives in serverless module state, so a POST and the GET
@@ -182,7 +298,12 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   // sidebar layout had open. Replace, not push — back should leave the screen,
   // not replay tab taps.
   const lastChatsPath = useRef('/rooms')
-  useEffect(() => { if (tab === 'chats') lastChatsPath.current = pathname }, [tab, pathname])
+  // With the query, so coming back keeps a split.
+  useEffect(() => {
+    if (tab !== 'chats') return
+    const beside = new URLSearchParams(search).getAll(BESIDE_PARAM)
+    lastChatsPath.current = beside.length && routeRoomId ? paneUrl([routeRoomId, ...beside]) : pathname
+  }, [tab, pathname, search, routeRoomId])
   const handleSelectTab = useCallback((next: Tab) => {
     if (next === tab) {
       if (next === 'chats' && activeRoomIdRef.current) navigate('/rooms', { replace: true })
@@ -197,10 +318,17 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     if (next !== tab) handleSelectTab(next)
   }, [tab, handleSelectTab])
 
-  const handleBack = useCallback(() => {
+  // A room's own back (← or leaving it) closes just its pane in a split; with
+  // no room given (the palette's "Close room"), the focused one.
+  const handleBack = useCallback((id?: string) => {
+    if (panesRef.current.length > 1) {
+      closePane(id ?? panesRef.current[focusedRef.current])
+      return
+    }
     if (activeRoomIdRef.current) lastBack = { room: activeRoomIdRef.current, at: Date.now() }
     navigate('/rooms', { replace: true })
-  }, [navigate])
+  }, [navigate, closePane])
+  const closeFocusedRoom = useCallback(() => handleBack(), [handleBack])
 
   const fetchIntent = useCallback(() => {
     const secret = intentCredential()
@@ -228,19 +356,141 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   // Report foreground presence so the gateway can skip notifying a phone for a
   // message already on screen in whichever client you're using.
   useEffect(() => startPresenceHeartbeat(), [])
-  useEffect(() => { setActiveRoom(activeRoomId) }, [activeRoomId])
+  useEffect(() => { setActiveRoom(activeRoomId, panes) }, [activeRoomId, panes])
 
   // Opening a room, or coming back to the app on one, clears its
-  // notifications from this device.
+  // notifications from this device — each pane's, in a split.
   useEffect(() => {
-    if (!activeRoomId) return
+    if (panes.length === 0) return
     const clear = () => {
-      if (document.visibilityState === 'visible') void clearRoomNotifications(activeRoomId)
+      if (document.visibilityState !== 'visible') return
+      for (const id of panes) void clearRoomNotifications(id)
     }
     clear()
     document.addEventListener('visibilitychange', clear)
     return () => document.removeEventListener('visibilitychange', clear)
-  }, [activeRoomId])
+  }, [panes])
+
+  // ⌘\ splits (beside the most recent other room) or unsplits; ⌘1/⌘2 focus a
+  // pane; ⌘W closes the focused one. Only where a split can show, and only on
+  // Chats. A desktop browser keeps ⌘W (and ⌘1–9) for its tabs; the Mac app
+  // and an installed PWA hand them over.
+  useEffect(() => {
+    if (!splitCapable || tab !== 'chats') return
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.repeat || e.isComposing) return
+      const current = panesRef.current
+      if (e.key === '\\' || e.code === 'Backslash') {
+        if (current.length === 0) return
+        e.preventDefault()
+        if (current.length > 1) { maximizePane(current[focusedRef.current]); return }
+        const other = mostRecentOtherRoom(visitedRoomsRef.current, current)
+        if (other) openBeside(other, getClient().getRoom(other)?.name ?? other)
+        return
+      }
+      if (current.length > 1 && /^[1-9]$/.test(e.key)) {
+        const i = Number(e.key) - 1
+        if (i >= current.length) return
+        e.preventDefault()
+        focusPane(i)
+        return
+      }
+      if (current.length > 1 && e.key.toLowerCase() === 'w') {
+        e.preventDefault()
+        closePane(current[focusedRef.current])
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [splitCapable, tab, maximizePane, openBeside, focusPane, closePane])
+
+  // Pane widths: shares of the split area, remembered per device.
+  const [paneSizes, setPaneSizes] = useState(() => loadPaneSizes(MAX_PANES))
+  const mainRef = useRef<HTMLElement>(null)
+  const startDividerDrag = useCallback((index: number, e: React.PointerEvent<HTMLDivElement>) => {
+    const main = mainRef.current
+    if (!main) return
+    e.preventDefault()
+    const handle = e.currentTarget
+    handle.setPointerCapture(e.pointerId)
+    const rect = main.getBoundingClientRect()
+    const start = paneSizes.slice(0, index).reduce((a, b) => a + b, 0)
+    const pair = paneSizes[index] + paneSizes[index + 1]
+    let latest = paneSizes
+    document.documentElement.classList.add('pane-resizing')
+    const onMove = (ev: PointerEvent) => {
+      const at = (ev.clientX - rect.left) / rect.width - start
+      const left = Math.min(Math.max(at, MIN_PANE_SHARE), pair - MIN_PANE_SHARE)
+      latest = paneSizes.map((s, i) => (i === index ? left : i === index + 1 ? pair - left : s))
+      setPaneSizes(latest)
+    }
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove)
+      handle.removeEventListener('pointerup', onUp)
+      handle.removeEventListener('pointercancel', onUp)
+      document.documentElement.classList.remove('pane-resizing')
+      savePaneSizes(latest)
+    }
+    handle.addEventListener('pointermove', onMove)
+    handle.addEventListener('pointerup', onUp)
+    handle.addEventListener('pointercancel', onUp)
+  }, [paneSizes])
+  const resetPaneSizes = useCallback(() => {
+    const even = paneSizes.map(() => 1 / paneSizes.length)
+    setPaneSizes(even)
+    savePaneSizes(even)
+  }, [paneSizes])
+
+  // A room dragged from the list onto the chat area: the half (or pane) it is
+  // over says where it goes. Over the right half of a single room, "Open beside".
+  const [dropTarget, setDropTarget] = useState<number | null>(null)
+  const dropIndexAt = (clientX: number): number => {
+    const main = mainRef.current
+    if (!main) return 0
+    const current = panesRef.current
+    if (current.length <= 1) {
+      const rect = main.getBoundingClientRect()
+      return clientX > rect.left + rect.width / 2 ? 1 : 0
+    }
+    for (let i = 0; i < current.length; i++) {
+      const el = main.querySelector<HTMLElement>(`[data-pane="${i}"]`)
+      const r = el?.getBoundingClientRect()
+      if (r && clientX < r.right) return i
+    }
+    return current.length - 1
+  }
+  const isRoomDrag = (e: React.DragEvent) => canDragOut && e.dataTransfer.types.includes(ROOM_DRAG_TYPE)
+  const onMainDragOver = (e: React.DragEvent) => {
+    if (!isRoomDrag(e)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+    const index = dropIndexAt(e.clientX)
+    if (index !== dropTarget) setDropTarget(index)
+  }
+  const onMainDragLeave = (e: React.DragEvent) => {
+    if (dropTarget === null) return
+    if (e.relatedTarget instanceof Node && mainRef.current?.contains(e.relatedTarget)) return
+    setDropTarget(null)
+  }
+  const onMainDrop = (e: React.DragEvent) => {
+    if (!isRoomDrag(e)) return
+    e.preventDefault()
+    const id = e.dataTransfer.getData(ROOM_DRAG_TYPE)
+    const index = dropIndexAt(e.clientX)
+    setDropTarget(null)
+    if (id) placeInPane(index, id)
+  }
+  // A drag that ends anywhere else (Escape, dropped outside) clears the overlay.
+  useEffect(() => {
+    if (dropTarget === null) return
+    const clear = () => setDropTarget(null)
+    window.addEventListener('dragend', clear)
+    window.addEventListener('drop', clear)
+    return () => {
+      window.removeEventListener('dragend', clear)
+      window.removeEventListener('drop', clear)
+    }
+  }, [dropTarget])
 
   useEffect(() => {
     if (!clientReady) return
@@ -348,7 +598,10 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
               notifications={notifications}
               onDismissNotification={dismiss}
               onSelectTab={switchTab}
-              onCloseRoom={handleBack}
+              onCloseRoom={closeFocusedRoom}
+              activeRoomIds={panes}
+              paneRooms={split ? panes : undefined}
+              onOpenBeside={canDragOut ? openBeside : undefined}
             />
           </div>
           {tab === 'usage' && <Usage />}
@@ -364,19 +617,90 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
           <TabBar active={tab} onSelect={handleSelectTab} gauge={gauge} />
         </aside>
 
-        <main className="main">
-          {visitedRooms.map((id) => (
-            <div key={id} style={{ display: id === activeRoomId ? 'contents' : 'none' }}>
-              <ChatView
-                roomId={id}
-                isActive={id === activeRoomId}
-                roomName={getRoomName(id)}
-                userId={auth.userId}
-                onBack={handleBack}
-                dictationAutoSend={dictationAutoSend}
-              />
-            </div>
+        <main
+          ref={mainRef}
+          className={`main${split ? ' main--split' : ''}`}
+          onDragOver={canDragOut ? onMainDragOver : undefined}
+          onDragLeave={canDragOut ? onMainDragLeave : undefined}
+          onDrop={canDragOut ? onMainDrop : undefined}
+        >
+          {/* Mounted rooms stay in MRU order in the DOM, so opening or swapping
+              a pane never remounts a ChatView; `order` lays the panes out. */}
+          {visitedRooms.map((id) => {
+            const pane = panes.indexOf(id)
+            if (!split) {
+              return (
+                <div key={id} style={{ display: id === activeRoomId ? 'contents' : 'none' }}>
+                  <ChatView
+                    roomId={id}
+                    isActive={id === activeRoomId}
+                    roomName={getRoomName(id)}
+                    userId={auth.userId}
+                    onBack={handleBack}
+                    dictationAutoSend={dictationAutoSend}
+                  />
+                </div>
+              )
+            }
+            const style: CSSProperties = pane < 0
+              ? { display: 'none' }
+              : { order: pane * 2, flex: `${paneSizes[pane] ?? 1} 1 0px` }
+            return (
+              <div
+                key={id}
+                className={pane < 0 ? undefined : `pane${pane === focused ? ' pane--focused' : ''}`}
+                data-pane={pane < 0 ? undefined : pane}
+                style={style}
+                onPointerDownCapture={pane < 0 || pane === focused ? undefined : () => setFocusedPane(pane)}
+                onFocusCapture={pane < 0 || pane === focused ? undefined : () => setFocusedPane(pane)}
+              >
+                <ChatView
+                  roomId={id}
+                  isActive={pane >= 0}
+                  isFocused={pane === focused}
+                  roomName={getRoomName(id)}
+                  userId={auth.userId}
+                  onBack={handleBack}
+                  dictationAutoSend={dictationAutoSend}
+                  paneIndex={pane < 0 ? undefined : pane}
+                  paneStatus={pane < 0 ? undefined : paneStates[id]}
+                  onPaneMaximize={maximizePane}
+                  onPaneClose={closePane}
+                />
+              </div>
+            )
+          })}
+          {split && panes.slice(1).map((_, i) => (
+            <div
+              key={`divider-${i}`}
+              className="pane-divider"
+              style={{ order: i * 2 + 1 }}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize panes"
+              title="Drag to resize · double-click to even out"
+              onPointerDown={(e) => startDividerDrag(i, e)}
+              onDoubleClick={resetPaneSizes}
+            />
           ))}
+          {dropTarget !== null && (
+            <div className={`pane-drop${split ? ' pane-drop--split' : ''}`} aria-hidden>
+              {(split ? panes : [0, 1]).map((_, i) => (
+                <div
+                  key={i}
+                  className={`pane-drop-zone${i === dropTarget ? ' pane-drop-zone--on' : ''}`}
+                  style={split ? { flex: `${paneSizes[i] ?? 1} 1 0px` } : undefined}
+                >
+                  {i === dropTarget && (
+                    <span className="pane-drop-label">
+                      <span className="material-symbols-outlined" aria-hidden>{split || i === 1 ? 'vertical_split' : 'open_in_browser'}</span>
+                      {split ? `Open in pane ${i + 1}` : i === 1 ? 'Open beside' : 'Open here'}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           {!activeRoomId && (
             roomsReady ? (
               <div className="empty-state">

@@ -16,6 +16,8 @@ const BEAT_MS = 45_000
 
 let timer: ReturnType<typeof setInterval> | null = null
 let currentRoomId: string | null = null
+// Every room on screen: the one above, plus the other pane of a split view.
+let currentRoomIds: string[] = []
 let pushkey: string | null = null
 /** Last keyboard/pointer input. An open tab you walked away from stays
     "visible" for hours; this is what tells the gateway you're actually here. */
@@ -79,6 +81,7 @@ async function beat(leaving = false) {
       body: JSON.stringify({
         action: 'heartbeat',
         roomId: leaving ? null : currentRoomId,
+        roomIds: leaving ? [] : currentRoomIds,
         // A visible web client toasts messages for other rooms itself, so the
         // gateway skips its push entirely (api/matrix-push.js).
         visible: !leaving,
@@ -111,9 +114,10 @@ export function setPresencePushkey(value: string | null) {
 
 /** Which room is on screen. Reported straight away: waiting for the next beat
     kept the old room muted, and the new one notifying, for up to BEAT_MS. */
-export function setActiveRoom(roomId: string | null) {
-  const changed = currentRoomId !== roomId
+export function setActiveRoom(roomId: string | null, onScreen: string[] = roomId ? [roomId] : []) {
+  const changed = currentRoomId !== roomId || currentRoomIds.join('\n') !== onScreen.join('\n')
   currentRoomId = roomId
+  currentRoomIds = onScreen
   if (changed && timer) void beat()
 }
 

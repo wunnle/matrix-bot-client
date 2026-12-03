@@ -222,6 +222,10 @@ export default async function handler(req, res) {
       const entry = {
         ts: Date.now(),
         roomId: roomId ?? null,
+        // Every room on screen: a split view shows two. Absent from older builds.
+        roomIds: Array.isArray(req.body?.roomIds)
+          ? req.body.roomIds.filter((id) => typeof id === "string").slice(0, 4)
+          : null,
         pushkey: req.body?.pushkey ?? null,
         native: req.body?.native === true,
         // false when the client reports going to the background.

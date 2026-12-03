@@ -83,14 +83,27 @@ import { useRoomHeaderInfo } from '../hooks/useRoomHeaderInfo'
 import { usePinnedMessages } from '../hooks/usePinnedMessages'
 import { useMessageActions } from '../hooks/useMessageActions'
 import { fold } from '../lib/commandSearch'
+import { agentStatusLabel, type RoomAgentState } from '../lib/roomAgentState'
+import { MOD_KEY } from '../lib/paletteKeys'
 
 interface Props {
   roomId: string
+  /** On screen: the open room, or either pane of a split. */
   isActive: boolean
+  /** The one that has the keyboard: its composer takes focus and it alone
+      acts on the URL's one-shot params (?listen, ?event, ?camera). The active
+      room when there is no split. */
+  isFocused?: boolean
   roomName: string
   config?: RoomConfig
   userId: string
-  onBack: () => void
+  onBack: (roomId: string) => void
+  /** In a split view: this pane's number from 0, its agent's state for the
+      header, and the pane's own controls. Absent otherwise. */
+  paneIndex?: number
+  paneStatus?: RoomAgentState
+  onPaneMaximize?: (roomId: string) => void
+  onPaneClose?: (roomId: string) => void
   /** Global: when true, mic dictation auto-sends after long silence (see user menu). */
   dictationAutoSend: boolean
 }
@@ -161,7 +174,9 @@ function SortablePill({ pill, onActivate }: { pill: string; onActivate: () => vo
   )
 }
 
-function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictationAutoSend }: Props) {
+function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config, userId, onBack: onBackProp, dictationAutoSend, paneIndex, paneStatus, onPaneMaximize, onPaneClose }: Props) {
+  const isFocused = isFocusedProp ?? isActive
+  const onBack = () => onBackProp(roomId)
   const client = getClient()
   // Read inside the timeline listener, which must not re-subscribe whenever
   // the active room changes.
@@ -367,10 +382,14 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   }, [roomId])
 
   useEffect(() => {
-    if (!isActive) return
+    if (!isFocused) return
     if (window.matchMedia('(max-width: 640px)').matches) return
+    // Something in this pane already has it (a click on a field or button):
+    // leave it there.
+    const el = document.activeElement
+    if (el && el !== document.body && textareaRef.current?.closest('.chat-shell')?.contains(el)) return
     textareaRef.current?.focus()
-  }, [roomId, isActive])
+  }, [roomId, isFocused])
 
   // Model-picker traffic is the header menu's business, not the timeline's;
   // a pick from a lettered list shows as that list's lit option.
@@ -1229,18 +1248,18 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
 
   // ?camera=1 — open camera/file picker after navigation
   useEffect(() => {
-    if (!isActive) return
+    if (!isFocused) return
     const camera = searchParams.get('camera')
     if (!camera) return
     setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete('camera'); return next }, { replace: true })
     setCameraPrompt(true)
-  }, [isActive, roomId, searchParams])
+  }, [isFocused, roomId, searchParams])
 
   // ?event=$id — a message picked in the ⌘K palette: scroll to it and flash it
   // once it has rendered. Messages arrive in stages on a cold open, so this
   // keeps looking for a few seconds. The first look waits out the open's own
   // scroll-to-bottom, which would undo ours.
-  const eventParam = isActive ? searchParams.get('event') : null
+  const eventParam = isFocused ? searchParams.get('event') : null
   useEffect(() => {
     if (!eventParam) return
     // A message you asked for outranks where you left off.
@@ -1262,7 +1281,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
 
   // ?listen=true (or 1) — start dictation after navigation; strip the param (active room only)
   useEffect(() => {
-    if (!isActive) return
+    if (!isFocused) return
     const listen = searchParams.get('listen')
     if (!listen) return
     if (sending) return
@@ -1279,7 +1298,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       startDictation(input, dictationAutoSend ? { autoSend: true } : undefined)
     }, 300)
   }, [
-    isActive,
+    isFocused,
     roomId,
     searchParams,
     sending,
@@ -1478,7 +1497,8 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   // With nothing focused to type into, a letter key picks the open list's
   // option outright. In a focused composer a letter is only ever text.
   useEffect(() => {
-    if (!openChoices) return
+    // Of two panes, only the focused one: the other's list isn't what you're looking at.
+    if (!openChoices || !isFocused) return
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.isComposing) return
       const el = document.activeElement
@@ -1490,7 +1510,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openChoices, pickChoice])
+  }, [openChoices, pickChoice, isFocused])
 
   // What Send, Enter and dictation auto-send do: the composer's text, plus the
   // pending attachment if there is one.
@@ -1922,11 +1942,24 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       <div className="chat-header">
         <div className="chat-header-inner">
           <button className="back" onClick={onBack}>←</button>
+          {paneIndex !== undefined && (
+            <span className="pane-key" title={`${MOD_KEY}${paneIndex + 1} focuses this pane`}>{MOD_KEY === '⌘' ? '⌘' : 'Ctrl '}{paneIndex + 1}</span>
+          )}
           {roomAvatarUrl
             ? <img className="chat-avatar" src={roomAvatarUrl} alt="" />
             : <div className="chat-avatar chat-avatar-fallback">{roomName.slice(0, 1).toUpperCase()}</div>}
           <div className="chat-header-info" onClick={() => setShowEditor(true)} style={{ cursor: 'pointer' }}>
-            <span className="chat-title">{roomName}</span>
+            {paneIndex !== undefined ? (
+              <span className="chat-title-row">
+                <span className={`pane-status-dot pane-status-dot--${paneStatus?.kind ?? 'idle'}`} aria-hidden />
+                <span className="chat-title">{roomName}</span>
+                {paneStatus && paneStatus.kind !== 'idle' && (
+                  <span className={`pane-status pane-status--${paneStatus.kind}`}>{agentStatusLabel(paneStatus)}</span>
+                )}
+              </span>
+            ) : (
+              <span className="chat-title">{roomName}</span>
+            )}
             {/* The activity row above the composer says this better when it's
                 up; don't repeat it in the header. */}
             <span className={`chat-subtitle${typingUsers.length > 0 && !agentActivity ? ' chat-subtitle--thinking' : ''}`}>
@@ -2010,6 +2043,28 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
             <span className="material-symbols-outlined" aria-hidden>side_navigation</span>
           </button>
           {viewKind && <RoomViewToggle showPage={showPage} onChange={setShowPage} />}
+          {paneIndex !== undefined && (
+            <>
+              <button
+                type="button"
+                className="pane-btn"
+                aria-label="Maximize pane"
+                title="Maximize (close the other pane)"
+                onClick={() => onPaneMaximize?.(roomId)}
+              >
+                <span className="material-symbols-outlined" aria-hidden>open_in_full</span>
+              </button>
+              <button
+                type="button"
+                className="pane-btn"
+                aria-label="Close pane"
+                title={`Close pane (${MOD_KEY === '⌘' ? '⌘' : 'Ctrl+'}W)`}
+                onClick={() => onPaneClose?.(roomId)}
+              >
+                <span className="material-symbols-outlined" aria-hidden>close</span>
+              </button>
+            </>
+          )}
         </div>
         {isClaudeRoom && planUsage && (
           <HeaderUsageBar window={planUsage.session} fetchedAt={planUsage.fetchedAt} label="Claude session usage" />
@@ -2560,7 +2615,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder={pageShown ? ROOM_VIEW_COMPOSER_HINT[viewKind] : 'Message…'}
+            placeholder={pageShown ? ROOM_VIEW_COMPOSER_HINT[viewKind] : paneIndex !== undefined && !isFocused ? `Click or ${MOD_KEY === '⌘' ? '⌘' : 'Ctrl+'}${paneIndex + 1} to focus` : 'Message…'}
             enterKeyHint="enter"
             readOnly={dictating}
             aria-readonly={dictating || undefined}

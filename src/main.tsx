@@ -34,6 +34,8 @@ if (location.pathname === '/design') {
   import('./dev/PaletteHarness').then(({ default: Harness }) => root.render(<Harness />))
 } else if (import.meta.env.DEV && new URLSearchParams(location.search).has('sidebar')) {
   import('./dev/SidebarHarness').then(({ default: Harness }) => root.render(<Harness />))
+} else if (import.meta.env.DEV && new URLSearchParams(location.search).has('panes')) {
+  import('./dev/PanesHarness').then(({ default: Harness }) => root.render(<Harness />))
 } else {
   root.render(
     <StrictMode>

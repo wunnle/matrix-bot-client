@@ -102,11 +102,14 @@ export interface RoomNotification {
   receivedAt: number
 }
 
-export function useRoomNotifications(activeRoomId: string | null, clientReady: boolean, userId: string) {
+/** activeRoomIds: every room on screen — one, or each pane of a split. */
+export function useRoomNotifications(activeRoomIds: string[], clientReady: boolean, userId: string) {
+  // A stable key, so a new array with the same rooms re-runs nothing.
+  const activeKey = activeRoomIds.join('\n')
   const [notifications, setNotifications] = useState<RoomNotification[]>([])
   const [toastRoomIds, setToastRoomIds] = useState<Set<string>>(new Set())
   const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-  const activeRoomIdRef = useRef(activeRoomId)
+  const activeRoomIdsRef = useRef(activeRoomIds)
   const notificationsRef = useRef(notifications)
   useEffect(() => { notificationsRef.current = notifications }, [notifications])
   // Rooms whose toast just sent an answer. Its echo must not clear the toast
@@ -115,7 +118,7 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
   const toastRoomIdsRef = useRef(toastRoomIds)
   useEffect(() => { toastRoomIdsRef.current = toastRoomIds }, [toastRoomIds])
 
-  useEffect(() => { activeRoomIdRef.current = activeRoomId }, [activeRoomId])
+  useEffect(() => { activeRoomIdsRef.current = activeKey ? activeKey.split('\n') : [] }, [activeKey])
 
   const clearTimer = useCallback((roomId: string) => {
     const t = toastTimers.current.get(roomId)
@@ -146,7 +149,7 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
 
     const initial: RoomNotification[] = []
     for (const room of client.getRooms()) {
-      if (room.roomId === activeRoomId) continue
+      if (activeRoomIdsRef.current.includes(room.roomId)) continue
       if (getRoomUnreadCount(room, userId) === 0) continue
       const n = notifFromRoom(room, userId)
       if (n) initial.push(n)
@@ -157,12 +160,13 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientReady])
 
-  // Clear notification when its room becomes active
+  // Clear notification when its room comes on screen
   useEffect(() => {
-    if (!activeRoomId) return
-    setNotifications(prev => prev.filter(n => n.roomId !== activeRoomId))
-    hideToast(activeRoomId)
-  }, [activeRoomId, hideToast])
+    if (!activeKey) return
+    const ids = activeKey.split('\n')
+    setNotifications(prev => prev.some(n => ids.includes(n.roomId)) ? prev.filter(n => !ids.includes(n.roomId)) : prev)
+    for (const id of ids) hideToast(id)
+  }, [activeKey, hideToast])
 
   // Dismiss = remove notification + send read receipt so badge clears too
   const dismiss = useCallback((roomId: string) => {
@@ -224,7 +228,7 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
     ) => {
       if (!data?.liveEvent) return
       if (!room) return
-      if (room.roomId === activeRoomIdRef.current) return
+      if (activeRoomIdsRef.current.includes(room.roomId)) return
       if (event.getType() !== 'm.room.message') return
       if (event.isDecryptionFailure()) return
 

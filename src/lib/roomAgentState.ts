@@ -21,6 +21,17 @@ export type RoomAgentState =
   | { kind: 'working'; label: string }
   | { kind: 'idle' }
 
+/** A state in a few words, for a row's preview line or a pane's header. */
+export function agentStatusLabel(agent: RoomAgentState): string | undefined {
+  switch (agent.kind) {
+    case 'approval': return 'Needs approval'
+    case 'question': return 'Has a question'
+    case 'blocked': return 'Usage limit'
+    case 'working': return `${agent.label}…`
+    case 'idle': return undefined
+  }
+}
+
 interface TimelineMessage extends RunMessage {
   body: string
   // A subagent or artifact card (com.construct.subagent / .artifact): a record

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getClient } from '../lib/matrix'
 import { resolveMediaUrl } from '../lib/mediaUrl'
 import type { ConstructArtifact } from '../types'
@@ -33,31 +33,46 @@ export default function ArtifactPreview({ snapshot, title }: {
   snapshot: NonNullable<ConstructArtifact['snapshot']>
   title: string
 }) {
-  const [html, setHtml] = useState<string | null>(null)
+  const [src, setSrc] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
 
   // One page per mount: the sidebar keys this by the copy's mxc, so a new
   // version starts fresh rather than resetting state here.
+  //
+  // The page goes in as a blob: URL, not srcDoc. A copy can be most of a
+  // megabyte of inline data: URI images; as srcDoc that whole string is an
+  // attribute on the app's DOM, held by React and by WebKit's DOM, and copied
+  // again on every navigation of the frame. On the Mac app those frames
+  // piled up across rooms and the web view hung (Dec 3). A blob is held once,
+  // outside the DOM, and is freed when the preview goes away.
   useEffect(() => {
     let live = true
+    let blobUrl: string | null = null
     const encrypted = snapshot.file ? { file: snapshot.file, mimetype: 'text/html' } : undefined
     resolveMediaUrl(getClient(), snapshot.mxc, undefined, undefined, undefined, encrypted)
       .then((url) => (url ? fetch(url).then((r) => r.text()) : null))
-      .then((text) => { if (live) { if (text) setHtml(text); else setFailed(true) } })
+      .then((text) => {
+        if (!live) return
+        if (!text) { setFailed(true); return }
+        blobUrl = URL.createObjectURL(new Blob([wrapArtifactPage(text)], { type: 'text/html;charset=utf-8' }))
+        setSrc(blobUrl)
+      })
       .catch(() => { if (live) setFailed(true) })
-    return () => { live = false }
+    return () => {
+      live = false
+      if (blobUrl) URL.revokeObjectURL(blobUrl)
+    }
   }, [snapshot.mxc, snapshot.file])
 
-  const doc = useMemo(() => (html ? wrapArtifactPage(html) : null), [html])
-
   if (failed) return <p className="artifact-preview-note">Couldn't load the in-app copy. Open it on claude.ai instead.</p>
-  if (!doc) return <div className="artifact-preview-loading" aria-label="Loading" />
+  if (!src) return <div className="artifact-preview-loading" aria-label="Loading" />
   return (
     <iframe
       className="artifact-frame"
       title={title}
+      // No allow-same-origin: the blob is the app's origin, the frame isn't.
       sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-      srcDoc={doc}
+      src={src}
     />
   )
 }

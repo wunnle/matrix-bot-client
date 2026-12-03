@@ -60,6 +60,14 @@ const defaults = {
   MEDIA_BASE_URL: "https://bender.tale-bellatrix.ts.net:6443/_construct/api/media",
   // The agent bot posts in every agent room; titles go by room for it.
   AGENT_BOT_IDS: "@bender:kafagoz.com",
+  // Lobby experts' own rooms: their Lobby pushes show that room's picture
+  // (Bender, Data, Kleiner, Scruffy) instead of the Lobby's.
+  SENDER_AVATAR_ROOMS: [
+    "@generalist:kafagoz.com=!AFWTH3D1MqgVoy95aH:kafagoz.com",
+    "@data:kafagoz.com=!gAjbiJrgWD1u8mFrY7:kafagoz.com",
+    "@professor:kafagoz.com=!EtVsRl0txiDXXzs3g2:kafagoz.com",
+    "@scruffy:kafagoz.com=!UCFzcurdYH9qKGbzpg:kafagoz.com",
+  ].join(","),
   PORT: "8781",
 };
 for (const [k, v] of Object.entries({ ...defaults, ...local })) {

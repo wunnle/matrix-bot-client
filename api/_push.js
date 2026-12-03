@@ -43,19 +43,37 @@ export async function roomStateEvent(roomId, type, stateKey = "") {
   }
 }
 
-// The room's own avatar, falling back to the sender's (covers DM-style rooms
-// with no explicit m.room.avatar). null → the notification stays a plain banner.
-async function resolveRoomAvatarMxc(roomId, sender) {
-  const hit = avatarCache.get(roomId);
+// SENDER_AVATAR_ROOMS ("@user:hs=!room:hs,…"): bots that also have a room of
+// their own. Their pushes show that room's picture, so in a shared room like
+// the Lobby the banner shows who is talking rather than the shared room.
+export function senderAvatarRooms(raw = process.env.SENDER_AVATAR_ROOMS || "") {
+  const map = new Map();
+  for (const pair of raw.split(",")) {
+    const i = pair.indexOf("=");
+    if (i > 0) map.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
+  }
+  return map;
+}
+
+// The sender's own room avatar when configured, else the room's own avatar,
+// falling back to the sender's (covers DM-style rooms with no explicit
+// m.room.avatar). null → the notification stays a plain banner.
+export async function resolveRoomAvatarMxc(roomId, sender) {
+  const ownRoom = sender ? senderAvatarRooms().get(sender) : undefined;
+  const key = ownRoom ? `${roomId}|${sender}` : roomId;
+  const hit = avatarCache.get(key);
   if (hit && Date.now() - hit.ts < AVATAR_TTL_MS) return hit.mxc;
   let mxc = null;
-  const roomAvatar = await roomStateEvent(roomId, "m.room.avatar");
-  if (roomAvatar?.url) mxc = roomAvatar.url;
-  else if (sender) {
-    const member = await roomStateEvent(roomId, "m.room.member", sender);
-    if (member?.avatar_url) mxc = member.avatar_url;
+  if (ownRoom) mxc = (await roomStateEvent(ownRoom, "m.room.avatar"))?.url ?? null;
+  if (!mxc) {
+    const roomAvatar = await roomStateEvent(roomId, "m.room.avatar");
+    if (roomAvatar?.url) mxc = roomAvatar.url;
+    else if (sender) {
+      const member = await roomStateEvent(roomId, "m.room.member", sender);
+      if (member?.avatar_url) mxc = member.avatar_url;
+    }
   }
-  avatarCache.set(roomId, { mxc, ts: Date.now() });
+  avatarCache.set(key, { mxc, ts: Date.now() });
   return mxc;
 }
 

@@ -143,4 +143,24 @@ fake.rules.global.override = []
 fake.pushers = []
 assert.equal((await bot('$enc')).body.reason, 'no devices')
 
+// Lobby experts' pushes show their own room's picture, not the shared room's.
+{
+  const { senderAvatarRooms, resolveRoomAvatarMxc } = await import('../api/_push.js')
+  assert.deepEqual([...senderAvatarRooms(' @a:hs=!ra:hs , junk,@b:hs=!rb:hs')], [['@a:hs', '!ra:hs'], ['@b:hs', '!rb:hs']])
+  assert.equal(senderAvatarRooms('').size, 0)
+  const avatars = { '!lobby:hs': 'mxc://hs/lobby', '!data:hs': 'mxc://hs/data' }
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const m = new URL(url).pathname.match(/\/rooms\/([^/]+)\/state\/m\.room\.avatar\//)
+    const mxc = m && avatars[decodeURIComponent(m[1])]
+    return { ok: !!mxc, status: mxc ? 200 : 404, json: async () => ({ url: mxc }) }
+  }
+  process.env.SENDER_AVATAR_ROOMS = '@data:hs=!data:hs,@ghost:hs=!noavatar:hs'
+  assert.equal(await resolveRoomAvatarMxc('!lobby:hs', '@data:hs'), 'mxc://hs/data', 'expert shows own room picture')
+  assert.equal(await resolveRoomAvatarMxc('!lobby:hs', '@wunnle:hs'), 'mxc://hs/lobby', 'others keep the room picture')
+  assert.equal(await resolveRoomAvatarMxc('!lobby:hs', '@ghost:hs'), 'mxc://hs/lobby', 'own room without a picture falls back')
+  delete process.env.SENDER_AVATAR_ROOMS
+  globalThis.fetch = realFetch
+}
+
 console.log('push format: ok')

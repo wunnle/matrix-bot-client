@@ -313,7 +313,7 @@ const approvals = createApprovalQueue({
   // The card is gone; Construct's approval bar goes with it (room-status.mjs).
   onSettled: (roomId) => updateRoomStatus(roomId, { approval: null }),
   present: (roomId, request, abandon) => {
-    const { toolName, summary, full, lang, allowSession = false, vetoReason, agentType } = request
+    const { toolName, summary, full, lang, allowSession = false, vetoReason, agentType, description } = request
     // "Approve + auto" only while auto mode is off: when it is on, this card is
     // here because auto mode refused the call, and switching it on again would
     // not change that. The deploy skill's approve names what one tap covers.
@@ -330,7 +330,8 @@ const approvals = createApprovalQueue({
     const head = vetoReason
       ? `🔐 Approve \`${toolName}\`${from}? _(auto mode won't answer this one — ${vetoReason})_`
       : `🔐 Approve \`${toolName}\`${from}?`
-    const body = `${head}\n\n${fencedBlock(summary, lang ?? 'cmd')}\n\n${buttons}`
+    const said = cardDescription(description)
+    const body = `${head}${said ? `\n\n> ${said}` : ''}\n\n${fencedBlock(summary, lang ?? 'cmd')}\n\n${buttons}`
     // The card shows a clipped change; the rest rides along for Construct to
     // open in a dialog. Nobody should have to approve a change they can only
     // see part of.
@@ -742,6 +743,17 @@ function markdownToHtml(text) {
 // containing backtick runs can't terminate it early.
 function countLines(text) {
   return String(text).split('\n').length
+}
+
+// The model's description of a Bash call, made safe to sit in the card's text:
+// one line, short, no markdown that could restyle the card, and no [[...]] that
+// Construct would draw as a button standing in for the real ones.
+function cardDescription(text) {
+  if (typeof text !== 'string') return ''
+  const line = text.replace(/\s+/g, ' ').trim()
+    .replace(/\[\[|\]\]/g, (m) => m[0])
+    .replace(/[`*_~<>\\[\]]/g, (c) => `\\${c}`)
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line
 }
 
 function fencedBlock(summary, lang) {

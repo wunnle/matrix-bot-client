@@ -2639,6 +2639,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
         onBrowserUrl={changeBrowserPage}
         roomId={roomId}
         overview={roomOverview}
+        active={isActive}
       />
     )}
     </div>

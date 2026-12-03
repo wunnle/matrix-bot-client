@@ -651,9 +651,12 @@ if (process.argv.includes('--replay')) {
 // wait as long as its own timeout says — fetch used to give up at five minutes
 // whatever that was. APPROVAL_HOOK_SLOW_MS=310000 proves the long case; the
 // default only proves the plumbing.
-async function viaBroker(delayMs, timeoutMs) {
+let lastBrokerBody
+async function viaBroker(delayMs, timeoutMs, toolInput = { command: 'git push' }) {
   const server = http.createServer((req, res) => {
-    req.resume()
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => { lastBrokerBody = body })
     setTimeout(() => res.end('{"decision":"allow","reason":"answered"}'), delayMs)
   })
   server.headersTimeout = 0
@@ -663,7 +666,7 @@ async function viaBroker(delayMs, timeoutMs) {
     const child = execFile('node', [HOOK], {
       env: { ...process.env, AGENT_APPROVAL_URL: `http://127.0.0.1:${server.address().port}/approve`, AGENT_APPROVAL_TIMEOUT_MS: String(timeoutMs) },
     }, (_err, stdout) => resolve(stdout))
-    child.stdin.end(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git push' }, cwd: WORKTREE, session_id: 'test' }))
+    child.stdin.end(JSON.stringify({ tool_name: 'Bash', tool_input: toolInput, cwd: WORKTREE, session_id: 'test' }))
   })
   server.close()
   return JSON.parse(out).hookSpecificOutput.permissionDecision
@@ -677,5 +680,11 @@ for (const [delay, timeout, expected, why] of [
   if (got !== expected) { failed++; console.log(`FAIL  ${why}: want ${expected}, got ${got}`) }
   else console.log(`ok    ${why}: ${got}`)
 }
+
+// The Bash description rides along to the broker so the card can lead with it.
+await viaBroker(0, 5000, { command: 'git push', description: 'Push the branch' })
+const sentDescription = JSON.parse(lastBrokerBody ?? '{}').description
+if (sentDescription !== 'Push the branch') { failed++; console.log(`FAIL  Bash description reaches the broker: got ${sentDescription}`) }
+else console.log('ok    Bash description reaches the broker')
 
 process.exit(failed ? 1 : 0)

@@ -118,8 +118,12 @@ function clampWidth(w: number): number {
   return Math.round(Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - CHAT_MIN)))
 }
 
-export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, onLoadMore, onJump, onOpenImage, onClose, motion, onMotionEnd, tab, onTab, openArtifact, onOpenArtifact, browserUrl, onBrowserUrl, roomId, linearSample, overview }: {
+export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, onLoadMore, onJump, onOpenImage, onClose, motion, onMotionEnd, tab, onTab, openArtifact, onOpenArtifact, browserUrl, onBrowserUrl, roomId, linearSample, overview, active = true }: {
   media: RoomMedia
+  /** False while the room is open but not on screen (another room is). The
+   * artifact's page isn't kept running there: each copy can be most of a
+   * megabyte, and rooms stay mounted once visited. */
+  active?: boolean
   /** The Room tab's contents; without it there is no Room tab. */
   overview?: RoomOverview
   /** Resolved image/file URLs by event id. */
@@ -512,7 +516,7 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
             </a>
           </div>
           {shown.snapshot
-            ? <ArtifactPreview key={shown.snapshot.mxc} snapshot={shown.snapshot} title={shown.title ?? 'Artifact'} />
+            ? active && <ArtifactPreview key={shown.snapshot.mxc} snapshot={shown.snapshot} title={shown.title ?? 'Artifact'} />
             : <p className="artifact-preview-note">There's no in-app copy of this page: it was published with supporting files, its upload failed, or it was posted as a plain link. Open it on claude.ai.</p>}
         </div>
       ) : current === 'artifacts' ? (

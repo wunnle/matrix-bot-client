@@ -35,10 +35,17 @@ const CHATS: Record<string, string[]> = {
     'Publish the page?',
     '🔐 Approve: vercel deploy --prod',
   ],
+  '!c': [
+    'Living room lights are off.',
+    'Turn on the desk lamp',
+    'Desk lamp is on at 60%.',
+  ],
 }
 
 export default function PanesHarness() {
-  const [panes, setPanes] = useState(params.has('single') ? ['!a'] : ['!a', '!b'])
+  const [panes, setPanes] = useState(
+    params.has('single') ? ['!a'] : params.has('three') ? ['!a', '!b', '!c'] : ['!a', '!b'],
+  )
   const [focused, setFocused] = useState(0)
   const [share, setShare] = useState(0.55)
   const split = panes.length > 1
@@ -61,7 +68,9 @@ export default function PanesHarness() {
       <div
         key={id}
         className={split ? `pane${focused === i ? ' pane--focused' : ''}` : undefined}
-        style={split ? { order: i * 2, flex: `${i === 0 ? share : 1 - share} 1 0px` } : { display: 'contents' }}
+        style={split
+          ? { order: i * 2, flex: `${panes.length > 2 ? 1 : i === 0 ? share : 1 - share} 1 0px` }
+          : { display: 'contents' }}
         onPointerDownCapture={() => setFocused(i)}
       >
         <div className="chat-shell">
@@ -146,7 +155,9 @@ export default function PanesHarness() {
         </aside>
         <main className={`main${split ? ' main--split' : ''}`}>
           {panes.map(pane)}
-          {split && <div className="pane-divider" style={{ order: 1 }} onPointerDown={startDrag} />}
+          {panes.slice(1).map((_, i) => (
+            <div key={i} className="pane-divider" style={{ order: i * 2 + 1 }} onPointerDown={startDrag} />
+          ))}
           {params.has('drop') && (
             <div className="pane-drop">
               <div className="pane-drop-zone" />

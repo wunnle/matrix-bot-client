@@ -25,7 +25,7 @@ import { apiUrl } from '../lib/apiUrl'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
 import {
-  BESIDE_PARAM, MAX_PANES, MIN_PANE_SHARE, ROOM_DRAG_TYPE, SPLIT_QUERY,
+  BESIDE_PARAM, MIN_PANE_SHARE, ROOM_DRAG_TYPE, SPLIT_QUERY, THREE_PANES_QUERY,
   loadPaneSizes, normalizePanes, paneUrl, savePaneSizes,
 } from '../lib/panes'
 
@@ -69,6 +69,9 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   // everything is exactly the one-room layout.
   const splitCapable = useMediaQuery(SPLIT_QUERY)
   const canDragOut = useMediaQuery('(pointer: fine)') && splitCapable
+  const maxPanes = useMediaQuery(THREE_PANES_QUERY) ? 3 : 2
+  const maxPanesRef = useRef(maxPanes)
+  useEffect(() => { maxPanesRef.current = maxPanes }, [maxPanes])
   const tab: Tab = pathname.startsWith('/usage') ? 'usage' : pathname.startsWith('/settings') ? 'settings' : 'chats'
   const [roomNames, setRoomNames] = useState<Record<string, string>>({})
   const [clientReady, setClientReady] = useState(false)
@@ -81,7 +84,8 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   const roomsReady = getCachedRooms(auth.userId) !== null
 
   // The rooms on screen, left to right: the route's room, then each `beside`.
-  // An array so more than two is a matter of MAX_PANES and the layout.
+  // Narrowing the window past a breakpoint hides the last panes; the URL keeps
+  // them, so widening it again brings them back.
   const routeRoomId = roomId
     ? resolveRoomIdFromParam(decodeURIComponent(roomId))
     : null
@@ -89,7 +93,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     ? new URLSearchParams(search).getAll(BESIDE_PARAM).map(resolveRoomIdFromParam).join('\n')
     : ''
   const panesKey = routeRoomId
-    ? normalizePanes([routeRoomId, ...(besideKey ? besideKey.split('\n') : [])]).join('\n')
+    ? normalizePanes([routeRoomId, ...(besideKey ? besideKey.split('\n') : [])], maxPanes).join('\n')
     : ''
   const panes = useMemo(() => (panesKey ? panesKey.split('\n') : []), [panesKey])
   const split = panes.length > 1
@@ -108,6 +112,13 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   useEffect(() => { panesRef.current = panes }, [panes])
   const focusedRef = useRef(focused)
   useEffect(() => { focusedRef.current = focused }, [focused])
+  // Rooms in the order their pane last had focus, most recent last: a full
+  // split makes room by replacing the pane you've used least lately.
+  const paneUseRef = useRef<string[]>([])
+  useEffect(() => {
+    if (!activeRoomId) return
+    paneUseRef.current = [...paneUseRef.current.filter((id) => id !== activeRoomId), activeRoomId].slice(-20)
+  }, [activeRoomId])
 
   const { notifications, toasts, dismiss, hold, respond } = useRoomNotifications(panes, clientReady, auth.userId)
   const paneStates = useRoomAgentStates(clientReady && split, split ? panes : [], auth.userId)
@@ -229,20 +240,28 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     const next = current.filter((p) => p !== id)
     if (index < next.length) next[index] = id
     else next.push(id)
-    const panesNext = normalizePanes(next)
+    const panesNext = normalizePanes(next, maxPanesRef.current)
     if (panesNext.join('\n') !== current.join('\n')) navigate(paneUrl(panesNext))
     setFocusedPane(Math.max(panesNext.indexOf(id), 0))
   }, [navigate])
 
-  // ⌘-click: open beside. Already split, it replaces the pane you aren't in.
+  // ⌘-click: open beside. With every pane taken, it replaces the one used
+  // least recently (never the focused one).
   const openBeside = useCallback((id: string, name: string) => {
     setRoomNames((prev) => (prev[id] === name ? prev : { ...prev, [id]: name }))
     const current = panesRef.current
     if (current.includes(id)) { setFocusedPane(current.indexOf(id)); return }
     if (current.length === 0) { handleSelectRoom(id, name); return }
-    const index = current.length < MAX_PANES
-      ? current.length
-      : focusedRef.current === current.length - 1 ? current.length - 2 : current.length - 1
+    let index = current.length
+    if (current.length >= maxPanesRef.current) {
+      const used = paneUseRef.current
+      const candidates = current
+        .slice(0, maxPanesRef.current)
+        .map((room, i) => ({ i, at: used.indexOf(room) }))
+        .filter(({ i }) => i !== focusedRef.current)
+      candidates.sort((a, b) => a.at - b.at)
+      index = candidates[0]?.i ?? current.length - 1
+    }
     placeInPane(index, id)
   }, [handleSelectRoom, placeInPane])
 
@@ -371,7 +390,8 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     return () => document.removeEventListener('visibilitychange', clear)
   }, [panes])
 
-  // ⌘\ splits (beside the most recent other room) or unsplits; ⌘1/⌘2 focus a
+  // ⌘\ adds a pane (the most recent other room) until the split is full, then
+  // goes back to the focused room alone; ⌘1–⌘3 focus a
   // pane; ⌘W closes the focused one. Only where a split can show, and only on
   // Chats. A desktop browser keeps ⌘W (and ⌘1–9) for its tabs; the Mac app
   // and an installed PWA hand them over.
@@ -383,7 +403,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
       if (e.key === '\\' || e.code === 'Backslash') {
         if (current.length === 0) return
         e.preventDefault()
-        if (current.length > 1) { maximizePane(current[focusedRef.current]); return }
+        if (current.length >= maxPanesRef.current) { maximizePane(current[focusedRef.current]); return }
         const other = mostRecentOtherRoom(visitedRoomsRef.current, current)
         if (other) openBeside(other, getClient().getRoom(other)?.name ?? other)
         return
@@ -405,7 +425,18 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   }, [splitCapable, tab, maximizePane, openBeside, focusPane, closePane])
 
   // Pane widths: shares of the split area, remembered per device.
-  const [paneSizes, setPaneSizes] = useState(() => loadPaneSizes(MAX_PANES))
+  // A two-way split and a three-way one each keep their own widths.
+  const [sizesByCount, setSizesByCount] = useState<Record<number, number[]>>(() => ({
+    2: loadPaneSizes(2),
+    3: loadPaneSizes(3),
+  }))
+  const paneSizes = useMemo(
+    () => sizesByCount[panes.length] ?? panes.map(() => 1 / panes.length),
+    [sizesByCount, panes],
+  )
+  const setPaneSizes = useCallback((sizes: number[]) => {
+    setSizesByCount((prev) => ({ ...prev, [sizes.length]: sizes }))
+  }, [])
   const mainRef = useRef<HTMLElement>(null)
   const startDividerDrag = useCallback((index: number, e: React.PointerEvent<HTMLDivElement>) => {
     const main = mainRef.current
@@ -434,16 +465,18 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     handle.addEventListener('pointermove', onMove)
     handle.addEventListener('pointerup', onUp)
     handle.addEventListener('pointercancel', onUp)
-  }, [paneSizes])
+  }, [paneSizes, setPaneSizes])
   const resetPaneSizes = useCallback(() => {
     const even = paneSizes.map(() => 1 / paneSizes.length)
     setPaneSizes(even)
     savePaneSizes(even)
-  }, [paneSizes])
+  }, [paneSizes, setPaneSizes])
 
   // A room dragged from the list onto the chat area: the half (or pane) it is
-  // over says where it goes. Over the right half of a single room, "Open beside".
+  // over says where it goes. Over the right half of a single room, "Open beside";
+  // over the right half of the last pane while there is room for one more, too.
   const [dropTarget, setDropTarget] = useState<number | null>(null)
+  const canAddPane = split && panes.length < maxPanes
   const dropIndexAt = (clientX: number): number => {
     const main = mainRef.current
     if (!main) return 0
@@ -452,13 +485,24 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
       const rect = main.getBoundingClientRect()
       return clientX > rect.left + rect.width / 2 ? 1 : 0
     }
+    const last = current.length - 1
     for (let i = 0; i < current.length; i++) {
       const el = main.querySelector<HTMLElement>(`[data-pane="${i}"]`)
       const r = el?.getBoundingClientRect()
-      if (r && clientX < r.right) return i
+      if (!r) continue
+      if (i === last && current.length < maxPanesRef.current && clientX > r.left + r.width / 2) return current.length
+      if (clientX < r.right) return i
     }
-    return current.length - 1
+    return last
   }
+  // The overlay's zones, as [pane index, flex share]: the panes, the last
+  // halved when a new pane can go beside it.
+  const dropZones: [number, number][] = !split
+    ? [[0, 1], [1, 1]]
+    : panes.flatMap((_, i): [number, number][] => {
+        const share = paneSizes[i] ?? 1
+        return canAddPane && i === panes.length - 1 ? [[i, share / 2], [i + 1, share / 2]] : [[i, share]]
+      })
   const isRoomDrag = (e: React.DragEvent) => canDragOut && e.dataTransfer.types.includes(ROOM_DRAG_TYPE)
   const onMainDragOver = (e: React.DragEvent) => {
     if (!isRoomDrag(e)) return
@@ -685,20 +729,23 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
           ))}
           {dropTarget !== null && (
             <div className={`pane-drop${split ? ' pane-drop--split' : ''}`} aria-hidden>
-              {(split ? panes : [0, 1]).map((_, i) => (
-                <div
-                  key={i}
-                  className={`pane-drop-zone${i === dropTarget ? ' pane-drop-zone--on' : ''}`}
-                  style={split ? { flex: `${paneSizes[i] ?? 1} 1 0px` } : undefined}
-                >
-                  {i === dropTarget && (
-                    <span className="pane-drop-label">
-                      <span className="material-symbols-outlined" aria-hidden>{split || i === 1 ? 'vertical_split' : 'open_in_browser'}</span>
-                      {split ? `Open in pane ${i + 1}` : i === 1 ? 'Open beside' : 'Open here'}
-                    </span>
-                  )}
-                </div>
-              ))}
+              {dropZones.map(([i, share]) => {
+                const beside = i === panes.length || (!split && i === 1)
+                return (
+                  <div
+                    key={i}
+                    className={`pane-drop-zone${i === dropTarget ? ' pane-drop-zone--on' : ''}`}
+                    style={{ flex: `${share} 1 0px` }}
+                  >
+                    {i === dropTarget && (
+                      <span className="pane-drop-label">
+                        <span className="material-symbols-outlined" aria-hidden>{split || beside ? 'vertical_split' : 'open_in_browser'}</span>
+                        {beside ? 'Open beside' : split ? `Open in pane ${i + 1}` : 'Open here'}
+                      </span>
+                    )}
+                  </div>
+                )
+              })}
             </div>
           )}
           {!activeRoomId && (

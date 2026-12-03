@@ -35,10 +35,18 @@ const MODELS = {
 }
 
 const HOOK_PATH = path.join(import.meta.dirname, '..', 'claude-approval-hook.mjs')
+// Claude Code kills a hook after 600 s by default, which was exactly the
+// approval timeout. On that kill it falls back to its own permission check and
+// hands the agent *that* check's reason ("Tilde in assignment value"), so the
+// agent rewrote the command to dodge a problem that wasn't there and asked
+// again. The hook must outlive the broker: up to five queued cards ahead of
+// this one, each with its own clock, plus a minute of slack.
+const APPROVAL_MS = Number(process.env.AGENT_APPROVAL_TIMEOUT_MS ?? 10 * 60 * 1000)
+export const HOOK_TIMEOUT_S = Math.ceil((APPROVAL_MS * 7 + 120_000) / 1000)
 const APPROVAL_SETTINGS = JSON.stringify({
   hooks: {
     PreToolUse: [
-      { matcher: '*', hooks: [{ type: 'command', command: `node ${HOOK_PATH}` }] },
+      { matcher: '*', hooks: [{ type: 'command', command: `node ${HOOK_PATH}`, timeout: HOOK_TIMEOUT_S }] },
     ],
   },
   // Every listed skill's description rides along in each room session. These

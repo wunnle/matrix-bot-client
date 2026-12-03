@@ -10,7 +10,7 @@ import * as fs from 'node:fs'
 import * as http from 'node:http'
 import * as path from 'node:path'
 import {
-  AUTO_ALLOW, PATH_SCOPED, SAFE_SKILLS, artifactIsSafe, bashIsSafe, commandWords, isPreapprovedWrite,
+  AUTO_ALLOW, PATH_SCOPED, SAFE_SKILLS, agentIsSafe, artifactIsSafe, bashIsSafe, commandWords, isPreapprovedWrite,
   isSandboxPath, linksToSecret, stripHeredocs, toolReadsSecret,
 } from './approval-rules.mjs'
 
@@ -133,6 +133,10 @@ if (toolName === 'Skill' && SAFE_SKILLS.has(toolInput.skill)) {
   decide('allow', `Pre-approved skill: ${toolInput.skill}.`)
 }
 
+if (toolName === 'Agent' && agentIsSafe(toolInput)) {
+  decide('allow', `Read-only subagent: ${toolInput.subagent_type}.`)
+}
+
 const writeTarget = PATH_SCOPED.has(toolName)
   ? toolInput.file_path ?? toolInput.path ?? toolInput.notebook_path
   : undefined
@@ -195,7 +199,11 @@ try {
       target: writeTarget,
       // Set only when a subagent made the call, so the card can say whose it is.
       agentType: typeof payload.agent_type === 'string' ? payload.agent_type : undefined,
-  }), TIMEOUT_MS)
+  // The broker always answers itself ("Timed out waiting for approval." after
+  // TIMEOUT_MS on screen), so this socket deadline only guards against a dead
+  // broker. It covers a full queue of cards ahead of this one and stays under
+  // the hook timeout set in providers/claude.mjs.
+  }), TIMEOUT_MS * 7)
 } catch (e) {
   decide('deny', `Could not reach the approval broker (${e.message}). Denied by default.`)
 }

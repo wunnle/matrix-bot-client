@@ -89,13 +89,26 @@ const ADB_SHELL_READS = {
 // dumpsys hands its arguments to the service, and a few services take commands
 // that way (`dumpsys battery set level 5`, `dumpsys deviceidle force-idle`).
 const DUMPSYS_MUTATES = /^(set|reset|unplug|enable|disable|step|force\S*|whitelist|tempwhitelist|except-idle-whitelist|clear|add|remove|put|delete)$/
+// Driving the TV box's UI — key presses, taps, launching an app, dumping the
+// view tree — on the one device Sinan said to (approval audit, 2026-12). Only
+// when the command names that device, so a phone plugged in later still asks.
+const ADB_TV = /^192\.168\.1\.122(:\d+)?$/
+const ADB_SHELL_UI = { input: ['keyevent', 'tap', 'swipe', 'text', 'press'], am: ['start'], uiautomator: ['dump'] }
 function adbIsRead(tokens) {
   let at = 1
+  let serial = null
   while (at < tokens.length && tokens[at].startsWith('-')) {
+    if (tokens[at] === '-s') serial = tokens[at + 1]
     at += ADB_GLOBAL_FLAGS_WITH_ARG.has(tokens[at]) ? 2 : 1
   }
   const sub = tokens[at]
   if (ADB_READS.has(sub)) return true
+  if (sub === 'connect') return tokens.length === at + 2 && ADB_TV.test(tokens[at + 1])
+  if (sub === 'shell' && ADB_TV.test(serial ?? '')) {
+    const rest = tokens.slice(at + 1)
+    const ui = ADB_SHELL_UI[rest[0]]
+    if (ui && ui.includes(rest[1]) && !rest.some((t) => /[;&|`$()<>"'\\]/.test(t))) return true
+  }
   if (sub !== 'shell') return false
   const rest = tokens.slice(at + 1)
   // The remote side runs its own shell: a quote or metacharacter here would let
@@ -109,6 +122,53 @@ function adbIsRead(tokens) {
   if (verb === 'logcat') return rest.includes('-d') && !rest.some((t) => /^(-c|--clear|-G|-P|--prune|-f|--file)$/.test(t))
   if (verb === 'dumpsys') return !rest.slice(1).some((t) => DUMPSYS_MUTATES.test(t))
   return true
+}
+
+// User services Sinan said agents may bounce (approval audit, 2026-12): each is
+// his own small daemon with nothing else depending on it. hermes-gateway and the
+// selfhost-* stack stay out — restarting those drops every room.
+const RESTARTABLE_USER_UNITS = new Set(['launcher-items', 'whatsapp-collector', 'whatsapp-viewer', 'boot-notice'])
+function systemctlRestartIsSafe(tokens) {
+  const args = tokens.slice(1)
+  if (!args.includes('--user')) return false
+  const words = args.filter((a) => a !== '--user' && a !== '--no-pager' && a !== '-q' && a !== '--quiet')
+  const [verb, ...units] = words
+  if (!['restart', 'start', 'stop', 'reload', 'try-restart'].includes(verb) || !units.length) return false
+  return units.every((u) => RESTARTABLE_USER_UNITS.has(u.replace(/\.service$/, '')))
+}
+
+// ffmpeg reads anything (secrets are caught by the word check like any read)
+// and writes its outputs: every word that looks like a file and is not an input
+// must land in a sandbox root, and so must the last word, which is always one.
+function ffmpegIsSafe(tokens, effCwd, cwd) {
+  const args = tokens.slice(1)
+  if (!args.length) return false
+  const last = args[args.length - 1]
+  if (last.startsWith('-') || !isSandboxPathFrom(last, effCwd, cwd)) return false
+  return args.every((a, i) => args[i - 1] === '-i' || a.startsWith('-')
+    || !/\/|\.[A-Za-z0-9]{2,4}$/.test(a) || isSandboxPathFrom(a, effCwd, cwd))
+}
+
+// A script that lives in the projects tree or a room's worktree, run by node or
+// python. `npm test` there already runs whatever the package says, so a file
+// run directly is no wider. /tmp stays out: it holds nothing worth running that
+// could not be put in a worktree, and anything can be dropped there.
+const NODE_FLAGS = /^(--test|--test-reporter=\S+|--test-name-pattern=\S+|--no-warnings|--experimental-[\w-]+|--enable-source-maps|--env-file=\S+|-u|-B|-X\S*)$/
+function localScriptIsSafe(tokens, effCwd) {
+  const args = tokens.slice(1)
+  let i = 0
+  while (i < args.length && args[i].startsWith('-')) {
+    if (!NODE_FLAGS.test(args[i])) return false
+    i++
+  }
+  const files = tokens[0].split('/').pop() === 'node' && args.includes('--test') ? args.slice(i).filter((a) => !a.startsWith('-')) : [args[i]]
+  if (!files.length) return args.includes('--test') && inRunnableTree(effCwd)
+  return files.every((f) => f && f !== '-' && !hasExpansion(f)
+    && inRunnableTree(path.resolve(effCwd, f.replace(/^~(?=\/|$)/, HOME))))
+}
+function inRunnableTree(p) {
+  const r = path.resolve(p)
+  return inProjects(r) || r.startsWith(path.resolve(WORKTREES_ROOT) + path.sep)
 }
 
 // tailscale's read-only verbs, and the read-only half of the ones that also
@@ -140,8 +200,20 @@ export const PATH_SCOPED = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit'
 // grants nothing the skill's own calls would not have to earn separately.
 // The artifact and chart skills are pure guidance, and the Artifact tool's own
 // instructions say to load them before every page.
+// The second line is the rest of the skills rooms load routinely (approval
+// audit, 2026-12): each is instructions plus calls that come back through here.
+// `deploy` stays out — it is the one whose whole purpose is going live.
 export const SAFE_SKILLS = new Set(['linear', 'next', 'room-rename', 'ship', 'newproject',
-  'artifact-design', 'artifact-capabilities', 'artifact-diagramming', 'dataviz'])
+  'artifact-design', 'artifact-capabilities', 'artifact-diagramming', 'dataviz',
+  'home-assistant', 'events-page', 'obsidian', 'kafagoz-list', 'claude-api', 'simplify', 'code-review', 'run'])
+
+// Subagents that can only read: web-fetch has nothing but WebFetch, Explore no
+// tool that writes. Their own calls come back through this hook regardless, so
+// starting one grants nothing; asking cost a tap per page read.
+const SAFE_AGENT_TYPES = new Set(['web-fetch', 'Explore'])
+export function agentIsSafe(input) {
+  return SAFE_AGENT_TYPES.has(input?.subagent_type) && !input?.isolation
+}
 
 // Claude's Artifact tool publishes a page to Sinan's own claude.ai account,
 // private until he shares it, and rooms are told to use it freely; a tap per
@@ -185,6 +257,8 @@ const SAFE_BASH_BINS = new Set([
   // Stream editors used as filters. `sed -i` edits in place and `awk` can open
   // files for writing, so both are guarded below rather than trusted outright.
   'awk', 'gawk', 'seq',
+  // Media inspection; prints and writes nothing.
+  'ffprobe',
 ])
 // Shell keywords that introduce a compound command. `for i in 1 2; do cmd; done`
 // arrives as three segments — the header, `do cmd`, and `done` — and only the
@@ -237,16 +311,18 @@ const GUARDED_BINS = {
 // Hermes verbs that only print. The session-start note tells every agent to
 // query these rather than recall them, so asking for each one was asking for
 // the instruction to be followed. `--profile X` / `-p X` picks whose state.
-const HERMES_READS = new Set(['status', 'cron list', 'webhook list', 'sessions list',
+const HERMES_READS = new Set(['status', 'version', 'cron list', 'webhook list', 'sessions list',
   'profile list', 'model list', 'skills list', 'memory status'])
 function hermesIsReadOnly(args) {
   const words = []
   for (let i = 0; i < args.length; i++) {
+    // `hermes status 2>&1 | head` — the redirect is not a verb.
+    if (/^\d*>&?\d*$|^\d*>&?\S+$/.test(args[i])) continue
     if (args[i] === '--profile' || args[i] === '-p') { i++; continue }
     if (/^--profile=/.test(args[i])) continue
     words.push(args[i])
   }
-  if (words.includes('--help') || words.includes('-h')) return true
+  if (words.includes('--help') || words.includes('-h') || words.includes('--version')) return true
   const verbs = words.filter((w) => !w.startsWith('-'))
   return HERMES_READS.has(verbs.slice(0, 2).join(' ')) || (verbs.length === 1 && verbs[0] === 'status')
 }
@@ -301,7 +377,10 @@ const PREAPPROVED_BINS = new Set(['linear', 'obsidian'])
 // `tailscale serve` (never Funnel, so never the public internet) and opens it.
 // `construct-rename` sets the name of the agent's own room, through the bot,
 // and `construct-issue` the Linear issue its status names; `construct-plan` its plan.
-const HELPER_BINS = new Set(['wait-for', 'page-grep', 'page', 'linear-gql', 'construct-activity', 'construct-browse', 'construct-preview', 'construct-rename', 'construct-issue', 'construct-plan'])
+const HELPER_BINS = new Set(['wait-for', 'page-grep', 'page', 'linear-gql', 'construct-activity', 'construct-browse', 'construct-preview', 'construct-rename', 'construct-issue', 'construct-plan',
+  // vercel-wait polls a deploy; wa reads the WhatsApp cache (its dismiss/done
+  // only hide items in that cache); approval-audit replays this file over the log.
+  'vercel-wait', 'wa', 'approval-audit'])
 function isHelperBin(token) {
   return !token.includes('/') && HELPER_BINS.has(token)
 }
@@ -367,7 +446,7 @@ const SCRIPT_INTERPRETERS = new Set(['node', 'python3', 'python'])
 const SAFE_SUBCOMMANDS = {
   git: new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'describe',
     'blame', 'cat-file', 'shortlog', 'symbolic-ref', 'for-each-ref', 'branch', 'remote',
-    'worktree']),
+    'worktree', 'ls-tree', 'merge-base', 'tag']),
   // install/i/ci run package lifecycle scripts, i.e. arbitrary code, so they are
   // accepted only inside the projects tree (see the npm guard in bashIsSafe).
   npm: new Set(['test', 'ls', 'list', 'outdated', 'view', 'why', 'run', 'install', 'i', 'ci']),
@@ -380,6 +459,9 @@ const SAFE_SUBCOMMANDS = {
     'list-units', 'list-unit-files', 'list-timers', 'list-sockets', 'list-jobs',
     'show-environment', 'get-default']),
   hermes: new Set(['status']),
+  loginctl: new Set(['show-session', 'show-user', 'show-seat', 'list-sessions', 'list-users', 'list-seats',
+    'session-status', 'user-status', 'seat-status']),
+  ddcutil: new Set(['detect', 'getvcp', 'capabilities', '--version', 'environment']),
 }
 const SAFE_NPM_SCRIPTS = new Set(['build', 'test', 'lint', 'typecheck'])
 // Git commands that change only the agent's own worktree and the branch it is
@@ -647,6 +729,15 @@ function outsideSingleQuotes(seg) {
 const NAMED_READERS = new Set(['cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'wc', 'cut', 'sort', 'uniq',
   'tr', 'jq', 'echo', 'printf', 'pwd', 'ls', 'stat', 'file', 'du', 'tree', 'date', 'sleep', 'true', 'false',
   'test', '[', '[[', 'nl', 'tac', 'comm', 'column', 'basename', 'dirname', 'awk', 'gawk', 'sed', 'diff'])
+// Programs that open no file their caller names: they print system or service
+// state. `cd ~ && hermes status` stands in a directory full of secrets, but
+// hermes reads its own config, not `.env` because the shell is beside it. The
+// cd is the one Hermes needs before `hermes chat`, and agents copied it onto
+// everything after (22 cards in one week).
+const OPENS_NO_NAMED_FILES = new Set(['hermes', 'systemctl', 'journalctl', 'ps', 'pgrep', 'free', 'uptime',
+  'df', 'which', 'whoami', 'id', 'hostname', 'uname', 'git', 'linear', 'obsidian', 'tailscale', 'vcgencmd',
+  'loginctl', 'ddcutil', 'timedatectl', 'nproc', 'crontab', 'ss', 'ip', 'lsblk', 'vercel-wait', 'wa',
+  'approval-audit', 'construct-rename', 'construct-plan', 'construct-issue', 'construct-activity', 'construct-browse'])
 // True when a segment, run inside a directory that holds secrets, could read a
 // file it does not name. A named file is judged by the word checks; these are
 // the ways round them: `ls | xargs cat`, `cat $(ls)`, `grep -r token`, an awk
@@ -664,7 +755,10 @@ function readsUnnamed(seg) {
   }
   if (hasExpansion(outsideSingleQuotes(seg))) return true
   if (!words.length) return false
+  if (words[0] === 'timeout' && /^\d+[smh]?$/.test(words[1] ?? '')) words = words.slice(2)
   const base = words[0]
+  // A program without a slash, so PATH finds it rather than a script in cwd.
+  if (OPENS_NO_NAMED_FILES.has(base)) return /(^|[^<])<(?![<(])/.test(unquoted(seg))
   if (!NAMED_READERS.has(base)) return true
   const args = words.slice(1)
   if ((GREP_BINS.has(base) || base === 'diff')
@@ -721,6 +815,26 @@ function fileOperands(seg) {
 // grep 429 bot.log` reads only bot.log. But once the command stands in a
 // directory that holds secrets (or one it cannot name), every later segment
 // must name what it reads — see readsUnnamed.
+// The pattern or program text of grep/sed/awk/jq when it was quoted: never a
+// file, but `grep "focus=.*"` gave the word `.*`, a glob that matches `.env`.
+// Returned as commandWords would split it, so each can be taken out once.
+function quotedPatternWords(seg) {
+  const m = /^\s*(?:\S*\/)?(grep|egrep|fgrep|sed|awk|gawk|jq)\s+((?:-[A-Za-z]+\s+)*)(['"])/.exec(seg)
+  if (!m) return []
+  // A flag that takes a value (`-A 3`, `-f file`) would shift which word is the pattern.
+  if (/(^|\s)-[A-Za-z]*[ABCmefd]\s/.test(m[2])) return []
+  const q = m[3]
+  const start = m.index + m[0].length
+  const end = seg.indexOf(q, start)
+  if (end === -1) return []
+  return commandWords(seg.slice(start - 1, end + 1))
+}
+function withoutOnce(words, drop) {
+  const out = [...words]
+  for (const d of drop) { const i = out.indexOf(d); if (i !== -1) out.splice(i, 1) }
+  return out
+}
+
 export function commandTouchesSecret(command, cwd) {
   let effCwd = cwd ?? '.'
   let prevCwd = null
@@ -737,7 +851,7 @@ export function commandTouchesSecret(command, cwd) {
       inSecrets = blind(effCwd)
       return false
     }
-    const all = commandWords(seg)
+    const all = withoutOnce(commandWords(seg), quotedPatternWords(seg))
     if (inSecrets) {
       if (readsUnnamed(seg)) return true
       // Paths spelled out in full are judged as anywhere else; relative words
@@ -1157,6 +1271,31 @@ export function blankLinearText(cmd) {
   })
 }
 
+// `git branch`/`tag`/`remote` list, or create, delete and rename. Read only
+// with listing flags; a bare word is a name to create unless a listing flag
+// (`--list`, `--contains`) makes it a pattern or a commit.
+const GIT_LIST_FLAGS = /^(-a|--all|-r|--remotes|-v|-vv|--verbose|--show-current|-l|--list|-n\d*|--no-color|--color(=\S+)?|--sort=\S+|--format=\S+|--column(=\S+)?|--no-column|--abbrev=\d+|--no-abbrev|-i|--ignore-case)$/
+const GIT_LIST_VALUED = /^(--contains|--no-contains|--merged|--no-merged|--points-at|--sort|--format)$/
+function gitListIsRead(sub, args) {
+  if (sub === 'remote') {
+    if (!args.length || args.every((a) => a === '-v' || a === '--verbose')) return true
+    return (args[0] === 'get-url' || args[0] === 'show') && args.slice(1).every((a) => !a.startsWith('-') || a === '--all' || a === '-n')
+  }
+  let listing = false
+  let names = 0
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--show-current') listing = true
+    if (a === '-l' || a === '--list') { listing = true; continue }
+    if (GIT_LIST_VALUED.test(a)) { listing = true; i++; continue }
+    if (/^--(contains|no-contains|merged|no-merged|points-at)=/.test(a)) { listing = true; continue }
+    if (GIT_LIST_FLAGS.test(a)) continue
+    if (a.startsWith('-')) return false
+    names++
+  }
+  return names === 0 || listing
+}
+
 export function bashIsSafe(command, cwd) {
   let cmd = (command ?? '').trim()
   if (!cmd) return false
@@ -1229,6 +1368,8 @@ export function bashIsSafe(command, cwd) {
     }
     if (base === 'curl' || base === 'wget') return httpIsRead(tokens, effCwd, cwd)
     if (base === 'adb') return adbIsRead(tokens)
+    if (base === 'ffmpeg') return ffmpegIsSafe(tokens, effCwd, cwd)
+    if (base === 'systemctl' && systemctlRestartIsSafe(tokens)) return true
     if (base === 'tailscale') return tailscaleIsRead(tokens)
     if (CHROMIUM_BINS.has(base)) return chromiumIsRender(tokens, effCwd, cwd)
     if (isHelperBin(tokens[0])) return true
@@ -1259,6 +1400,7 @@ export function bashIsSafe(command, cwd) {
         // can write unprompted, or the entry becomes a bypass of itself.
         if (PREAPPROVED_SCRIPT_PATHS.has(script) && !isSandboxPath(script, cwd)) return true
       }
+      if (localScriptIsSafe(tokens, effCwd)) return true
     }
     if (PATH_ARG_BINS.has(base)) {
       const guard = GUARDED_BINS[base]
@@ -1286,6 +1428,8 @@ export function bashIsSafe(command, cwd) {
     let at = 1
     let gitCwd = effCwd
     while (at < tokens.length && tokens[at].startsWith('-') && !subs.has(tokens[at])) {
+      // ddcutil's display selectors take a value: `ddcutil --bus 3 getvcp 10`.
+      if (base === 'ddcutil' && /^(-b|--bus|-d|--display|-n|--sn)$/.test(tokens[at])) at++
       if (base === 'git' && tokens[at] === '-C') {
         const dir = (tokens[at + 1] ?? '').replace(/['"]/g, '')
         gitCwd = dir && !hasExpansion(dir) ? path.resolve(gitCwd, expandHome(dir)) : null
@@ -1294,6 +1438,10 @@ export function bashIsSafe(command, cwd) {
       at++
     }
     const sub = tokens[at]
+    // A bare `systemctl [--user] [--failed] …` is list-units.
+    if (base === 'systemctl' && sub === undefined) return true
+    // A tag listing is read anywhere; creating one is judged with the worktree verbs.
+    if (base === 'git' && sub === 'tag' && gitListIsRead(sub, tokens.slice(at + 1))) return true
     if (base === 'git' && GIT_WORKTREE_SUBCOMMANDS.has(sub)) {
       // Every -C is already folded into gitCwd, so it is judged with none left.
       return gitCwd !== null && (gitStaysInWorktree([base, sub], gitCwd) || inProjects(gitCwd))
@@ -1305,8 +1453,7 @@ export function bashIsSafe(command, cwd) {
     if (!subs.has(sub)) return false
     if (base === 'npm' && sub === 'run') return SAFE_NPM_SCRIPTS.has(tokens[at + 1])
     if (base === 'npm' && (sub === 'install' || sub === 'i' || sub === 'ci')) return inProjects(effCwd)
-    // `git branch`/`git remote` list only with no extra args (branch -d, remote add mutate).
-    if (base === 'git' && (sub === 'branch' || sub === 'remote')) return tokens.length === at + 1
+    if (base === 'git' && (sub === 'branch' || sub === 'remote' || sub === 'tag')) return gitListIsRead(sub, tokens.slice(at + 1))
     // `git worktree` also adds, moves and prunes; only the listing is read-only.
     if (base === 'git' && sub === 'worktree') return tokens[at + 1] === 'list'
     return true

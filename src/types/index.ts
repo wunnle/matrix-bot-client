@@ -121,6 +121,9 @@ export interface Message {
   // A page an agent opened in the sidebar's Browser tab (com.construct.browser).
   browser?: ConstructBrowserPage
   timestamp: number
+  // Set when this message is a reply (m.in_reply_to); body has the quote
+  // fallback already stripped. See lib/reply.ts.
+  replyTo?: { eventId: string, sender?: string, text?: string }
   isOwnMessage: boolean
   // A third sender class beside you and the room's bot: another member making
   // requests in a room you share. Rendered attributed so their messages don't

@@ -67,7 +67,8 @@ import { ROOM_VIEW_COMPOSER_HINT } from '../lib/roomView'
 import { hapticPress, hapticSend, hapticSuccess, hapticTick, hapticWarning } from '../lib/haptics'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { useAgentBlocked, formatResetsAt, blockedHeadline } from '../hooks/useAgentBlocked'
-import { sameDay, formatSentAt } from '../lib/chatFormat'
+import { sameDay, formatSentAt, shortUserId } from '../lib/chatFormat'
+import { replyFallbackBody } from '../lib/reply'
 import { sanitizeHtml } from '../lib/sanitizeHtml'
 import { threadMd } from '../lib/threadMarkdown'
 import { isBotToolProgress, parseToolProgressMessage, summarizeToolLines } from '../lib/toolProgress'
@@ -398,6 +399,31 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       .filter((m) => !isModelPickerTraffic(m) && !choiceReplies.has(m.eventId)),
     [messages, renderStart, choiceReplies],
   )
+
+  // Reply: the message picked from the action sheet or the hover row, quoted
+  // above the composer until sent or dismissed. A snapshot, so it survives
+  // that message leaving the loaded window; it belongs to the room it was
+  // picked in.
+  const messagesById = useMemo(() => new Map(messages.map((m) => [m.eventId, m])), [messages])
+  const messagesByIdRef = useRef(messagesById)
+  messagesByIdRef.current = messagesById
+  const [replyDraft, setReplyDraft] = useState<{ roomId: string, msg: Message } | null>(null)
+  const replyMsg = replyDraft?.roomId === roomId ? replyDraft.msg : null
+  const clearReply = useCallback(() => setReplyDraft(null), [])
+  // How a quoted message reads in a reply's quote and the composer preview.
+  const quoteAuthor = (m: Message) => (m.isOwnMessage ? 'You' : m.authorName || shortUserId(m.sender))
+  const quoteText = (m: Message) => (m.imageMxc ? (m.caption || 'Photo')
+    : m.fileMxc ? (m.fileName || 'File')
+    : m.location ? 'Location'
+    : (m.isOwnMessage ? m.body : parseActions(m.body).text).trim() || m.cards?.[0]?.title || 'Message')
+  const startReply = useCallback((eventId: string) => {
+    const msg = messagesByIdRef.current.get(eventId)
+    if (!msg) return
+    setReplyDraft({ roomId, msg })
+    // Synchronously, inside the tap: iOS only raises the keyboard for a focus
+    // that happens in the user's gesture.
+    textareaRef.current?.focus()
+  }, [roomId])
 
   // Tool group IDs: each tool message maps to the eventId its group starts at,
   // and a group is "collapsible" once something non-tool follows it (i.e. the
@@ -1313,11 +1339,12 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // follow: false is for the quick-command pills, which you tap from wherever
   // you are reading. The sent message lands at the end without taking you there.
   // extra: more keys for the event, e.g. which form this message answers.
+  // reply: the message this answers; resolves true once sent.
   const sendMessage = useCallback(async (
     text: string,
-    { follow = true, extra }: { follow?: boolean, extra?: Record<string, unknown> } = {},
-  ) => {
-    if (!text.trim() || sending) return
+    { follow = true, extra, reply }: { follow?: boolean, extra?: Record<string, unknown>, reply?: Message } = {},
+  ): Promise<boolean> => {
+    if (!text.trim() || sending) return false
     hapticSend()
     // Keep the keyboard up only if the composer was already focused (i.e. the
     // user was typing and hit Enter/Send). Tapping a pill on a blurred input
@@ -1341,16 +1368,21 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     try {
       await client.sendMessage(roomId, {
         msgtype: 'm.text',
-        body: text,
+        // A reply quotes the whole message in body as well as naming it in the
+        // relation: Hermes reads what you replied to from that quote alone.
+        body: reply ? replyFallbackBody(reply.sender, reply.body, text) : text,
+        ...(reply ? { 'm.relates_to': { 'm.in_reply_to': { event_id: reply.eventId } } } : {}),
         'com.construct.capabilities': ['actionable'],
         'com.construct.client': 'construct-web',
         'com.construct.version': __CONSTRUCT_VERSION__,
         ...extra,
       } as any)
+      return true
     } catch (err: any) {
       if (clearedComposer) setInput(text) // restore input so message isn't lost
       setSendError(sendErrorMessage(err, 'Failed to send'))
       setTimeout(() => setSendError(''), 4000)
+      return false
     } finally {
       setSending(false)
       if (keepFocus) textareaRef.current?.focus()
@@ -1407,8 +1439,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
 
   // One event for file and text: Matrix puts the caption in body and the
   // original name in filename, which is also how the bot tells them apart.
-  const sendFile = useCallback(async (file: File, caption: string, previewUrl?: string) => {
-    if (sending) return
+  const sendFile = useCallback(async (file: File, caption: string, previewUrl?: string, reply?: Message): Promise<boolean> => {
+    if (sending) return false
     hapticSend()
     stopDictation()
     const text = caption.trim()
@@ -1443,6 +1475,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         ...(text ? { filename: file.name } : {}),
         ...media,
         info: { mimetype: file.type, size: file.size },
+        // No quote fallback here: body is the caption or the file's name.
+        ...(reply ? { 'm.relates_to': { 'm.in_reply_to': { event_id: reply.eventId } } } : {}),
         'com.construct.capabilities': ['actionable'],
         'com.construct.client': 'construct-web',
         'com.construct.version': __CONSTRUCT_VERSION__,
@@ -1460,12 +1494,14 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       }
       await client.sendMessage(roomId, msgContent as any)
       if (previewUrl) URL.revokeObjectURL(previewUrl)
+      return true
     } catch (err: any) {
       // Put both back so nothing typed or picked is lost.
       setPending({ file, previewUrl })
       setInput(caption)
       setSendError(sendErrorMessage(err, 'Failed to send file'))
       setTimeout(() => setSendError(''), 4000)
+      return false
     } finally {
       setSending(false)
       textareaRef.current?.focus()
@@ -1514,10 +1550,14 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
 
   // What Send, Enter and dictation auto-send do: the composer's text, plus the
   // pending attachment if there is one.
+  // A reply in progress goes with it, and is dropped once it has been sent.
   const sendComposer = useCallback((text: string) => {
-    if (pending) void sendFile(pending.file, text, pending.previewUrl)
-    else void sendMessage(text)
-  }, [pending, sendFile, sendMessage])
+    const reply = replyMsg ?? undefined
+    const sent = pending
+      ? sendFile(pending.file, text, pending.previewUrl, reply)
+      : sendMessage(text, { reply })
+    if (reply) void sent.then((ok) => { if (ok) setReplyDraft((d) => (d?.msg === reply ? null : d)) })
+  }, [pending, sendFile, sendMessage, replyMsg])
 
   const handleDragEnter = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -1558,6 +1598,11 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   }, [sendComposer])
 
   function handleKeyDown(e: React.KeyboardEvent) {
+    if (e.key === 'Escape' && replyMsg) {
+      e.preventDefault()
+      clearReply()
+      return
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       sendComposer(input)
@@ -1909,6 +1954,9 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     if (!window.matchMedia(WIDE).matches) setShowSidebar(false)
     row.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
+  const jumpToMessageRef = useRef(jumpToMessage)
+  jumpToMessageRef.current = jumpToMessage
+  const jumpToQuoted = useCallback((eventId: string) => jumpToMessageRef.current(eventId), [])
 
   const footerError = sendError || dictationError || pinError
   const dismissFooterError = () => {
@@ -2105,6 +2153,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           onSelectText={selectMessageText}
           onTogglePin={togglePinById}
           onInspect={inspectMessage}
+          onReply={startReply}
         />
       )}
 
@@ -2227,7 +2276,24 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
 
           {((() => {
             const { toolGroupId, collapsibleGroups } = toolGroups
+            let lastOwnId: string | undefined
             return <>{visibleMessages.map((msg, i) => {
+            const ownBefore = lastOwnId
+            if (msg.isOwnMessage) lastOwnId = msg.eventId
+            // A reply's quote, unless it's the bot answering your latest
+            // message: that one is right above it already, so it says nothing.
+            let replyAuthor: string | undefined
+            let replyText: string | undefined
+            // A quick-answer pick is hidden (it lights its option instead), so a
+            // reply to one counts the same.
+            const answersLastTurn = !msg.isOwnMessage && !!msg.replyTo
+              && (msg.replyTo.eventId === ownBefore || choiceReplies.has(msg.replyTo.eventId))
+            if (msg.replyTo && !answersLastTurn) {
+              const target = messagesById.get(msg.replyTo.eventId)
+              replyAuthor = target ? quoteAuthor(target)
+                : msg.replyTo.sender ? (msg.replyTo.sender === userId ? 'You' : shortUserId(msg.replyTo.sender)) : undefined
+              replyText = target ? quoteText(target) : (msg.replyTo.text || 'Message not loaded')
+            }
             const showDateDivider = i === 0 || !sameDay(visibleMessages[i - 1].timestamp, msg.timestamp)
             const imageUrl = msg.imageUrl ?? (msg.imageMxc ? imageUrls[msg.eventId] : undefined)
             const fileUrl = msg.fileMxc ? imageUrls[msg.eventId] : undefined
@@ -2298,6 +2364,10 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
                 onCopy={copyMessage}
                 onTogglePin={togglePinById}
                 onInspect={inspectMessage}
+                onReply={startReply}
+                replyAuthor={replyAuthor}
+                replyText={replyText}
+                onJumpTo={jumpToQuoted}
               />
             )
             })}</>
@@ -2509,6 +2579,30 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
             {dictationAutoSend
               ? (userSpeaking ? 'Hearing' : 'Silence — auto-send on pause')
               : (userSpeaking ? 'Hearing' : 'Silence')}
+          </div>
+        )}
+
+        {replyMsg && (
+          <div className="composer-reply">
+            <span className="material-symbols-outlined composer-reply-icon" aria-hidden>reply</span>
+            <button
+              type="button"
+              className="composer-reply-quote"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => jumpToQuoted(replyMsg.eventId)}
+            >
+              <span className="reply-quote-author">Replying to {quoteAuthor(replyMsg)}</span>
+              <span className="reply-quote-text">{quoteText(replyMsg)}</span>
+            </button>
+            <button
+              type="button"
+              className="composer-attachment-remove"
+              aria-label="Cancel reply"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={clearReply}
+            >
+              <span className="material-symbols-outlined" aria-hidden>close</span>
+            </button>
           </div>
         )}
 

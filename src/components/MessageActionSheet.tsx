@@ -20,6 +20,7 @@ interface Props {
   onSelectText: (eventId: string) => void
   onTogglePin: (eventId: string) => void
   onInspect: (eventId: string) => void
+  onReply: (eventId: string) => void
 }
 
 /**
@@ -39,6 +40,7 @@ export default function MessageActionSheet({
   onSelectText,
   onTogglePin,
   onInspect,
+  onReply,
 }: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -104,6 +106,10 @@ export default function MessageActionSheet({
         </div>
 
         <div className="message-sheet-actions">
+          <button type="button" className="message-sheet-action" onClick={act(() => onReply(msg.eventId))}>
+            <span className="material-symbols-outlined" aria-hidden>reply</span>
+            Reply
+          </button>
           <button type="button" className="message-sheet-action" onClick={act(() => onCopy(msg.body))}>
             <span className="material-symbols-outlined" aria-hidden>content_copy</span>
             Copy

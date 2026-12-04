@@ -61,6 +61,8 @@ const rowDefaults: Omit<MessageRowProps, 'msg'> = {
   onCopy: noop,
   onTogglePin: noop,
   onInspect: noop,
+  onReply: noop,
+  onJumpTo: noop,
 }
 const Row = (props: Partial<MessageRowProps> & { msg: Message }) => <MessageRow {...rowDefaults} {...props} />
 
@@ -299,6 +301,15 @@ export default function DesignLibrary() {
             <Row msg={MESSAGES.place} />
             <Row msg={MESSAGES.tool} isTool toolSummary="Bash ×3 · Edit ×2" />
           </div>
+        </Frame>
+      </Section>
+
+      <Section title="Replies" note="A reply quotes the message it answers above the bubble; tapping the quote scrolls to it.">
+        <Frame>
+          <Row msg={{ ...own('Is this one fixed now, or still happening?'), replyTo: { eventId: '$alert' } }}
+            replyAuthor="Colonist" replyText={'🚨 Sentry: TypeError in board.ts\nhttps://sentry.io/issues/123\nLinear: BEN-412'} />
+          <Row msg={{ ...bot('Fixed in 1.4.2 — the last event was before the deploy.'), replyTo: { eventId: '$q' } }}
+            replyAuthor="You" replyText="Which version had the fix?" />
         </Frame>
       </Section>
 

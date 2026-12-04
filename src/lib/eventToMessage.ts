@@ -8,6 +8,7 @@ import { extractFormBlock, formResponseFromContent } from './form'
 import { extractLocationBlocks, locationFromContent } from './location'
 import { sanitizeHtml } from './sanitizeHtml'
 import { shortUserId } from './chatFormat'
+import { inReplyToId, splitReplyFallback, stripReplyHtml, type ReplyRef } from './reply'
 
 export function getMaxReadTs(room: sdk.Room, userId: string): number {
   let max = 0
@@ -57,10 +58,22 @@ export function eventToMessage(
     body = content.body ?? ''
   }
 
+  // A reply: the relation names the message, and the body's "> " fallback is
+  // for clients that can't show it. Show the quote ourselves, not those lines.
+  // The relation lives on the original event, not in an edit's m.new_content.
+  const replyId = isFailure ? undefined : inReplyToId(rawContent)
+  let replyTo: ReplyRef | undefined
+  if (replyId) {
+    const split = splitReplyFallback(String(body))
+    body = split.body
+    replyTo = { eventId: replyId, sender: split.quote?.sender, text: split.quote?.text || undefined }
+  }
+
   // An agent's ```location blocks become map cards; the text around them stays.
-  const rawHtml = !isFailure && content?.format === 'org.matrix.custom.html' && typeof content?.formatted_body === 'string'
+  let rawHtml = !isFailure && content?.format === 'org.matrix.custom.html' && typeof content?.formatted_body === 'string'
     ? content.formatted_body as string
     : undefined
+  if (replyId && rawHtml) rawHtml = stripReplyHtml(rawHtml)
   const placed = isFailure ? undefined : extractLocationBlocks(String(body), rawHtml)
   if (placed?.locations.length) body = placed.body
   let html = placed?.locations.length ? placed.html : rawHtml
@@ -194,6 +207,7 @@ export function eventToMessage(
     artifact,
     browser,
     timestamp: event.getTs(),
+    replyTo,
     isOwnMessage,
     isPeerMessage,
     senderName,

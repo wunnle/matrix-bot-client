@@ -56,6 +56,21 @@ export interface MessageRowProps {
   onCopy: (body: string) => void
   onTogglePin: (eventId: string) => void
   onInspect: (eventId: string) => void
+  onReply: (eventId: string) => void
+  /** For a reply: who wrote the message it answers, and its text. Unset when
+   *  the parent decided the quote adds nothing (a bot answering your last turn). */
+  replyAuthor?: string
+  replyText?: string
+  onJumpTo: (eventId: string) => void
+}
+
+function ReplyQuote({ eventId, author, text, onJumpTo }: { eventId: string, author?: string, text: string, onJumpTo: (eventId: string) => void }) {
+  return (
+    <button type="button" className="reply-quote" onClick={(e) => { e.stopPropagation(); onJumpTo(eventId) }}>
+      {author && <span className="reply-quote-author">{author}</span>}
+      <span className="reply-quote-text">{text}</span>
+    </button>
+  )
 }
 
 /**
@@ -105,7 +120,14 @@ function MessageRowInner({
   onCopy,
   onTogglePin,
   onInspect,
+  onReply,
+  replyAuthor,
+  replyText,
+  onJumpTo,
 }: MessageRowProps) {
+  const quote = msg.replyTo && replyText !== undefined
+    ? <ReplyQuote eventId={msg.replyTo.eventId} author={replyAuthor} text={replyText} onJumpTo={onJumpTo} />
+    : null
   return (
               <div
                 data-event-id={msg.eventId}
@@ -136,6 +158,7 @@ function MessageRowInner({
                     {msg.isOwnMessage ? (
                       <>
                         <div className="message-pin-surface message-pin-surface--own">
+                          {quote}
                           <div className={`bubble ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${imageUrl ? (msg.caption ? 'bubble-image-captioned' : 'bubble-image') : ''} ${msg.source === 'voice' ? 'bubble-voice' : ''}`}>
                             {msg.source === 'voice' && (
                               <span className="material-icons bubble-voice-icon" title="Voice input">mic</span>
@@ -225,6 +248,7 @@ function MessageRowInner({
                           return (
                             <>
                               <div className="message-pin-surface">
+                                {quote}
                                 <div
                                   className={`bot-text ${cleanHtml ? 'bot-text-rich' : ''} ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${msg.machine && !msg.subagent && !msg.artifact && !msg.browser ? 'bot-text-machine' : ''}${msg.subagent || msg.artifact || msg.browser ? ' bot-text-card' : ''}`}
                                   onClick={cleanHtml ? onRichClick : undefined}
@@ -351,6 +375,14 @@ function MessageRowInner({
                       // actions in a sheet (see handleMessagesPointerDown).
                       <div className="message-meta">
                         <span className="message-meta-actions">
+                          <button
+                            type="button"
+                            className="message-meta-btn"
+                            aria-label="Reply"
+                            onClick={() => onReply(msg.eventId)}
+                          >
+                            <span className="material-symbols-outlined">reply</span>
+                          </button>
                           <button
                             type="button"
                             className="message-meta-btn"

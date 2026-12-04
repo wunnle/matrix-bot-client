@@ -57,5 +57,33 @@ export function savePaneSizes(sizes: number[]) {
   try { localStorage.setItem(sizesKey(sizes.length), JSON.stringify(sizes)) } catch { /* not remembered */ }
 }
 
+/**
+ * The rooms kept mounted: `mru` is most recently used last (what gets evicted,
+ * what ⌘\ reaches for), `order` is the order they sit in the DOM.
+ *
+ * The two are kept apart because moving an element in the DOM resets the
+ * scroll position of every scroller inside it. If the DOM followed `mru`,
+ * React would move a room's node each time you went back to it, and a visible
+ * pane each time another pane took focus, putting it back at the top. So a
+ * room keeps its place in `order` for as long as it stays mounted: new rooms
+ * are appended and evicted ones dropped, and nothing already there ever moves.
+ * Layout never depends on this order (hidden rooms are display: none; panes
+ * are placed with CSS `order`).
+ */
+export type MountedRooms = { mru: string[]; order: string[] }
+
+/** `want`: the rooms on screen, the focused one last. */
+export function visitRooms(prev: MountedRooms, want: string[], max: number): MountedRooms {
+  const tail = prev.mru.slice(-want.length)
+  const atEnd = tail.length === want.length && tail.every((id, i) => id === want[i])
+  if (atEnd && prev.mru.length <= max) return prev
+  const mru = [...prev.mru.filter((id) => !want.includes(id)), ...want].slice(-max)
+  const order = [
+    ...prev.order.filter((id) => mru.includes(id)),
+    ...mru.filter((id) => !prev.order.includes(id)),
+  ]
+  return { mru, order }
+}
+
 /** Narrowest a pane may be dragged, as a share of the split area. */
 export const MIN_PANE_SHARE = 0.2

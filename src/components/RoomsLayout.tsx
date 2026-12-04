@@ -26,7 +26,7 @@ import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
 import {
   BESIDE_PARAM, MIN_PANE_SHARE, ROOM_DRAG_TYPE, SPLIT_QUERY, THREE_PANES_QUERY,
-  loadPaneSizes, normalizePanes, paneUrl, savePaneSizes,
+  loadPaneSizes, normalizePanes, paneUrl, savePaneSizes, visitRooms, type MountedRooms,
 } from '../lib/panes'
 
 interface Props {
@@ -75,9 +75,11 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   const tab: Tab = pathname.startsWith('/usage') ? 'usage' : pathname.startsWith('/settings') ? 'settings' : 'chats'
   const [roomNames, setRoomNames] = useState<Record<string, string>>({})
   const [clientReady, setClientReady] = useState(false)
-  const [visitedRooms, setVisitedRooms] = useState<string[]>([])
-  const visitedRoomsRef = useRef(visitedRooms)
-  useEffect(() => { visitedRoomsRef.current = visitedRooms }, [visitedRooms])
+  // Rendered in `order`, which never reorders a mounted room: see visitRooms.
+  const [mounted, setMounted] = useState<MountedRooms>({ mru: [], order: [] })
+  const visitedRooms = mounted.order
+  const visitedRoomsRef = useRef(mounted.mru)
+  useEffect(() => { visitedRoomsRef.current = mounted.mru }, [mounted.mru])
   const [dictationAutoSend, setDictationAutoSendState] = useState(() =>
     getDictationAutoSend(auth.userId),
   )
@@ -188,19 +190,11 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     setDictationAutoSend(auth.userId, value)
   }, [auth.userId])
 
-  // Most recently used last; every pane is mounted, the focused one last.
+  // Every pane is mounted; most recently used last, the focused one last of all.
   useEffect(() => {
     if (!activeRoomId || !clientReady) return
     const want = [...panes.filter((id) => id !== activeRoomId), activeRoomId]
-    setVisitedRooms((prev) => {
-      const tail = prev.slice(-want.length)
-      const alreadyAtEnd = tail.length === want.length && tail.every((id, i) => id === want[i])
-      if (alreadyAtEnd && prev.length <= MAX_MOUNTED_ROOMS) return prev
-      const next = [...prev.filter((id) => !want.includes(id)), ...want]
-      return next.length > MAX_MOUNTED_ROOMS
-        ? next.slice(next.length - MAX_MOUNTED_ROOMS)
-        : next
-    })
+    setMounted((prev) => visitRooms(prev, want, MAX_MOUNTED_ROOMS))
   }, [activeRoomId, panes, clientReady])
 
   function getRoomName(id: string): string {

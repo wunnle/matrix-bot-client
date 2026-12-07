@@ -2,7 +2,7 @@ import * as sdk from 'matrix-js-sdk'
 import type { AuthState } from '../types'
 import { loadAuth } from './auth'
 import { deviceToken } from './deviceToken'
-import { AGENT_ROOM_TYPE, ARCHIVED_EVENT, isHiddenRoom, seedAgentPills } from './roomMeta'
+import { AGENT_ROOM_TYPE, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom, seedAgentPills } from './roomMeta'
 import { isBotAgentInvite } from './agentInvite'
 import { loggingFetch, startConnectionLog } from './connectionLog'
 import { startHangRecorder } from './hangRecorder'
@@ -74,6 +74,8 @@ export interface RoomSummary {
   agent?: boolean
   /** Archived with !end: listed under "Archived" until a message brings it back. */
   archived?: boolean
+  /** The isolated scope an agent room works in ("colonist"); absent for personal. */
+  scope?: string
   parentAgentRoomId?: string
   parentAgentName?: string
   agentTreeDepth?: number
@@ -260,6 +262,7 @@ export function toRoomSummary(room: sdk.Room, userId: string): RoomSummary {
     agent: room.currentState.getStateEvents('m.room.create', '')?.getContent()?.type === AGENT_ROOM_TYPE,
     // The bot sets it on !end and empties it when the room is used again.
     archived: room.currentState.getStateEvents(ARCHIVED_EVENT, '')?.getContent()?.archived_at != null,
+    scope: room.currentState.getStateEvents(SCOPE_EVENT, '')?.getContent()?.scope || undefined,
     // An unjoined room has no readable timeline, so a count would be meaningless.
     unreadCount: invited ? 0 : getRoomUnreadCount(room, userId),
     avatarMxc,

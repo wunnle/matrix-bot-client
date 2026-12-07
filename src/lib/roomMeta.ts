@@ -38,6 +38,9 @@ export function isHiddenRoom(room: { currentState: { getStateEvents(type: string
 // Room state the bot sets on !end ({ archived_at }) and empties when the room
 // is used again. Keep in sync with ARCHIVED_EVENT in the bot.
 export const ARCHIVED_EVENT = 'com.construct.archived'
+// { scope: "colonist" } on an agent room spawned in an isolated scope (BEN-389);
+// absent on personal rooms. Keep in sync with SCOPE_EVENT in the bot.
+export const SCOPE_EVENT = 'com.construct.scope'
 
 // The command set every agent room shares. Seeded on accept because the bot
 // cannot write them: pills live in the user's account data, writable only with

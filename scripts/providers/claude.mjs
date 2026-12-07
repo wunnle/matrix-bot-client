@@ -47,6 +47,15 @@ export const HOOK_TIMEOUT_S = Math.ceil((APPROVAL_MS * 7 + 120_000) / 1000)
 export function isIsolatedScope(cwd) {
   try { return !!cwd && fs.existsSync(path.join(cwd, '.construct-scope')) } catch { return false }
 }
+// The scope's id is the file's first line ("colonist"); Construct files the
+// room under a tab of that name. Null for a personal room.
+export function scopeOf(cwd) {
+  if (!isIsolatedScope(cwd)) return null
+  try {
+    const id = fs.readFileSync(path.join(cwd, '.construct-scope'), 'utf8').split('\n')[0].trim().toLowerCase()
+    return /^[a-z0-9-]{1,32}$/.test(id) ? id : null
+  } catch { return null }
+}
 
 const APPROVAL_SETTINGS = JSON.stringify({
   hooks: {

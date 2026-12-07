@@ -16,6 +16,7 @@ import { createAgentFamily, createParentWaker, FAMILY_EVENT, FAMILY_INSTRUCTION 
 import { createFamilyHandler } from './agent-family-http.mjs'
 import { execFile } from 'node:child_process'
 import { providerFor, resolveModel, allModelAliases, DEFAULT_PROVIDER, PROVIDERS } from './providers/index.mjs'
+import { scopeOf } from './providers/claude.mjs'
 import { createApprovalQueue } from './approval-queue.mjs'
 import { createQuestionQueue } from './question-queue.mjs'
 import { parseTrusted, inviteAllowed, mayPrompt, mayAnswer, isOwnAgentRoom } from './sender-policy.mjs'
@@ -1613,6 +1614,9 @@ const WORKER_ENDABLE = ['done', 'failed', 'stopped']
 // for real by the sweep below. The state event is what Construct reads; the
 // session's archivedAt is what the sweep reads, and survives a restart.
 const ARCHIVED_EVENT = 'com.construct.archived'
+// { scope: "colonist" } on a room spawned in an isolated scope. Keep in sync
+// with SCOPE_EVENT in src/lib/roomMeta.ts.
+const SCOPE_EVENT = 'com.construct.scope'
 const ARCHIVE_KEEP_DAYS = 5
 const ARCHIVE_KEEP_MS = ARCHIVE_KEEP_DAYS * 24 * 3600_000
 // Daily is plenty for a multi-day limit; a restart also runs one pass.
@@ -1764,6 +1768,8 @@ async function spawnRoom(cwd, model, provider, worktreeFrom = null, { encrypted 
         content: { url: avatarMxc[provider][0] },
       }] : []),
       { type: MODELS_EVENT, state_key: '', content: modelsContent(provider) },
+      // Which scope the room works in (BEN-389), so Construct can tab it.
+      ...(scopeOf(cwd) ? [{ type: SCOPE_EVENT, state_key: '', content: { scope: scopeOf(cwd) } }] : []),
     ],
   })
   let room_id
@@ -2792,6 +2798,24 @@ async function backfillAvatars() {
   }
 }
 await backfillAvatars()
+
+// Scoped rooms spawned before rooms carried their scope get it now.
+async function backfillScopes() {
+  for (const [roomId, entry] of Object.entries(sessions)) {
+    try {
+      const scope = scopeOf(entry.cwd)
+      if (!scope) continue
+      const room = client.getRoom(roomId)
+      if (!room || room.getMyMembership() !== 'join') continue
+      if (room.currentState.getStateEvents(SCOPE_EVENT, '')?.getContent()?.scope === scope) continue
+      await client.sendStateEvent(roomId, SCOPE_EVENT, { scope }, '')
+      log(`Set scope ${scope} on ${roomId}`)
+    } catch (e) {
+      log(`Could not set scope on ${roomId}: ${e.message}`)
+    }
+  }
+}
+await backfillScopes()
 
 // Rooms spawned under the old naming keep names like "agent: matrix-pwa".
 // Renaming is server-side state, so it lands on every device without a client

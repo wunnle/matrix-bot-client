@@ -5,11 +5,11 @@ import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@d
 import { CSS } from '@dnd-kit/utilities'
 import type { AuthState } from '../types'
 import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, cacheRooms, getClient, getRoomOrder, getRemoteRoomOrder, setRoomOrder, cacheRoomOrder, applyRoomOrder, ROOM_ORDER_EVENT, getRoomUnreadCount, isInvite, acceptInvite, toRoomSummary, toRoomSummaries, listedRoomsKey, sendErrorMessage, type RoomSummary } from '../lib/matrix'
-import { seedAgentPills, backfillAgentPills, ARCHIVED_EVENT, isHiddenRoom } from '../lib/roomMeta'
+import { seedAgentPills, backfillAgentPills, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom } from '../lib/roomMeta'
 import { canSpawnFrom, ensureSpawnHostRoom, spawnAgentRoom } from '../lib/spawnAgent'
 import SpawnSheet from './SpawnSheet'
 import { agentTree } from '../lib/agentTree'
-import { createSpawnGate, type AgentProvider } from '../lib/spawnCommand'
+import { createSpawnGate, scopeLabel, SPAWN_SCOPES, type AgentProvider } from '../lib/spawnCommand'
 import { resolveMediaUrl } from '../lib/mediaUrl'
 import { donateShareTargets, cacheRoomAvatars } from '../lib/liveActivity'
 import { getDisabledShareRooms, isShareableRoom } from '../lib/shareRooms'
@@ -306,15 +306,34 @@ export default function RoomList({
   // Hermes and other rooms are tiles in the order you arranged; agent rooms
   // are chat rows below them, most recently active first.
   const tileRooms = useMemo(() => joinedRooms.filter((r) => !r.agent), [joinedRooms])
+  // Agent rooms are tabbed by scope (Personal, Colonist…, BEN-389). The tabs
+  // show only once there is a second scope to switch to: every known scope,
+  // plus any a room carries that this build doesn't know yet.
+  const scopeTabs = useMemo(() => {
+    const ids = SPAWN_SCOPES.map((s) => s.id)
+    for (const r of joinedRooms) if (r.agent && r.scope && !ids.includes(r.scope)) ids.push(r.scope)
+    return ids
+  }, [joinedRooms])
+  const [agentScope, setAgentScope] = useState(() => {
+    try { return localStorage.getItem(AGENT_SCOPE_KEY) ?? 'personal' } catch { return 'personal' }
+  })
+  const activeScope = scopeTabs.includes(agentScope) ? agentScope : 'personal'
+  const pickAgentScope = (id: string) => {
+    setAgentScope(id)
+    try { localStorage.setItem(AGENT_SCOPE_KEY, id) } catch { /* kept for this session only */ }
+  }
+  const inScope = (r: RoomSummary) => (r.scope ?? 'personal') === activeScope
   const agentRooms = useMemo(
-    () => agentTree(joinedRooms.filter((r) => r.agent && !r.archived).sort((a, b) => (b.lastTs ?? 0) - (a.lastTs ?? 0))),
-    [joinedRooms],
+    () => agentTree(joinedRooms.filter((r) => r.agent && !r.archived && inScope(r)).sort((a, b) => (b.lastTs ?? 0) - (a.lastTs ?? 0))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [joinedRooms, activeScope],
   )
   // Archived with !end: out of the way, below the agents, folded by default.
   // A message in one brings it back up; left alone the bot ends it.
   const archivedRooms = useMemo(
-    () => agentTree(joinedRooms.filter((r) => r.agent && r.archived).sort((a, b) => (b.lastTs ?? 0) - (a.lastTs ?? 0))),
-    [joinedRooms],
+    () => agentTree(joinedRooms.filter((r) => r.agent && r.archived && inScope(r)).sort((a, b) => (b.lastTs ?? 0) - (a.lastTs ?? 0))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [joinedRooms, activeScope],
   )
   const [showArchived, setShowArchived] = useState(false)
   const paneNumberOf = (roomId: string) => {
@@ -486,7 +505,7 @@ export default function RoomList({
     const onEvent = (event: sdk.MatrixEvent, room: sdk.Room | undefined) => {
       if (!room) return
       const type = event.getType()
-      if (type === 'com.construct.agent.lineage' || type === 'm.room.avatar' || type === ARCHIVED_EVENT) {
+      if (type === 'com.construct.agent.lineage' || type === 'm.room.avatar' || type === ARCHIVED_EVENT || type === SCOPE_EVENT) {
         setRooms(prev => prev.map(r => r.roomId === room.roomId ? toRoomSummary(room, auth.userId) : r))
         return
       }
@@ -906,7 +925,25 @@ export default function RoomList({
         </DndContext>
         {(agentRooms.length > 0 || canSpawn) && (
           <section className="room-rows" aria-label="Agents">
-            <h2 className="room-rows-title">Agents</h2>
+            <div className="room-rows-head">
+              <h2 className="room-rows-title">Agents</h2>
+              {scopeTabs.length > 1 && (
+                <div className="agent-scope-tabs" role="tablist" aria-label="Agent scope">
+                  {scopeTabs.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeScope === id}
+                      className={`agent-scope-tab${activeScope === id ? ' is-active' : ''}`}
+                      onClick={() => pickAgentScope(id)}
+                    >
+                      {scopeLabel(id)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             {agentRooms.map((room) => (
               <AgentRoomRow
                 key={room.roomId}
@@ -930,12 +967,15 @@ export default function RoomList({
                   disabled={spawning !== null}
                   onSpawn={setAskingSpawn}
                 />
-                <SpawnTile
-                  provider="codex"
-                  busy={spawning === 'codex'}
-                  disabled={spawning !== null}
-                  onSpawn={setAskingSpawn}
-                />
+                {/* Scopes are Claude-only: a Codex room would be personal. */}
+                {activeScope === 'personal' && (
+                  <SpawnTile
+                    provider="codex"
+                    busy={spawning === 'codex'}
+                    disabled={spawning !== null}
+                    onSpawn={setAskingSpawn}
+                  />
+                )}
               </>
             )}
           </section>
@@ -969,6 +1009,7 @@ export default function RoomList({
         {askingSpawn && (
           <SpawnSheet
             provider={askingSpawn}
+            initialScope={activeScope}
             onClose={() => setAskingSpawn(null)}
             onStart={(prompt, scope) => {
               const provider = askingSpawn
@@ -987,6 +1028,9 @@ export default function RoomList({
   )
 }
 
+
+// The Agents tab last picked on this device.
+const AGENT_SCOPE_KEY = 'construct.agentScope'
 
 function roomInitial(name: string): string {
   return name.trim()[0]?.toUpperCase() ?? '#'

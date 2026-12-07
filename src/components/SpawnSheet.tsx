@@ -22,15 +22,21 @@ function rememberedScope(): string {
  * Claude rooms also pick a scope (Personal, Colonist, see SPAWN_SCOPES); the
  * last one picked is remembered on this device.
  */
-export default function SpawnSheet({ provider, onStart, onClose }: {
+export default function SpawnSheet({ provider, initialScope, onStart, onClose }: {
   provider: AgentProvider
+  /** The Agents tab it was opened from; preselected when it is a known scope. */
+  initialScope?: string
   /** `prompt` is null when skipped. */
   onStart: (prompt: string | null, scope: string) => void
   onClose: () => void
 }) {
   const [prompt, setPrompt] = useState('')
   const hasScopes = provider === 'claude'
-  const [scope, setScope] = useState(() => (hasScopes ? rememberedScope() : 'personal'))
+  const [scope, setScope] = useState(() => {
+    if (!hasScopes) return 'personal'
+    if (initialScope && SPAWN_SCOPES.some((s) => s.id === initialScope)) return initialScope
+    return rememberedScope()
+  })
   const label = provider === 'codex' ? 'Codex' : 'Claude Code'
   const trimmed = prompt.trim()
   const pick = (id: string) => {

@@ -13,6 +13,11 @@ export const SPAWN_SCOPES: SpawnScope[] = [
   { id: 'colonist', label: 'Colonist', path: '~/scopes/colonist' },
 ]
 
+/** A scope's tab label; one this build doesn't list is shown capitalised. */
+export function scopeLabel(id: string): string {
+  return SPAWN_SCOPES.find((s) => s.id === id)?.label ?? id.charAt(0).toUpperCase() + id.slice(1)
+}
+
 export function spawnCommand(provider: AgentProvider, scope: string = 'personal'): string {
   if (provider === 'claude') {
     const where = SPAWN_SCOPES.find((s) => s.id === scope)?.path

@@ -205,6 +205,35 @@
   text-transform: uppercase;
   color: var(--text-muted);
 }
+/* "Agents" with its scope tabs (Personal | Colonist) on the same line. */
+.room-rows-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.agent-scope-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--bg-hover);
+}
+.agent-scope-tab {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-muted);
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.agent-scope-tab:hover { color: var(--text); }
+.agent-scope-tab.is-active {
+  background: var(--bg-input);
+  color: var(--text-strong);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
 .room-rows-toggle {
   display: flex;
   align-items: center;

@@ -49,6 +49,8 @@ import { useAgentRun } from '../hooks/useAgentActivity'
 import { useRoomAgents } from '../hooks/useRoomAgents'
 import { AgentActivityBar } from './AgentActivityBar'
 import MessageActionSheet from './MessageActionSheet'
+import VoiceMode from './VoiceMode'
+import { createVoiceAudioContext } from '../lib/voice/audio'
 import ApprovalBar from './ApprovalBar'
 import ModelMenu from './ModelMenu'
 import { artifactIdOf, parseArtifact } from '../lib/artifact'
@@ -198,6 +200,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const [input, setInput] = useState('')
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [showEditor, setShowEditor] = useState(false)
+  // Voice mode (BEN-390): the AudioContext made in the tap that opened it.
+  const [voiceCtx, setVoiceCtx] = useState<AudioContext | null>(null)
   const [pills, setPills] = useRoomPills(client, roomId)
   const [currentModel, setCurrentModel] = useState<string | null>(() => getRoomModel(roomId))
   // MouseSensor, not PointerSensor: a finger fires pointerdown too, and the
@@ -2082,6 +2086,20 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           )}
           <button
             type="button"
+            className="header-sidebar header-voice"
+            aria-label="Talk to this room"
+            title="Voice mode"
+            onClick={() => {
+              hapticTick()
+              stopDictation()
+              // Made here, inside the tap, or iOS leaves it suspended.
+              setVoiceCtx(createVoiceAudioContext())
+            }}
+          >
+            <span className="material-symbols-outlined" aria-hidden>graphic_eq</span>
+          </button>
+          <button
+            type="button"
             className={`header-sidebar${showSidebar ? ' header-sidebar--open' : ''}${unseenArtifacts ? ' header-sidebar--unseen' : ''}`}
             aria-pressed={showSidebar}
             aria-label={showSidebar ? 'Hide side panel' : unseenArtifacts ? 'Show side panel, new artifacts' : 'Show side panel'}
@@ -2124,6 +2142,15 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
 
       {viewKind && showPage && <RoomPage kind={viewKind} client={client} roomId={roomId} />}
 
+      {voiceCtx && (
+        <VoiceMode
+          client={client}
+          roomId={roomId}
+          roomName={roomName}
+          audioContext={voiceCtx}
+          onClose={() => setVoiceCtx(null)}
+        />
+      )}
       {showEditor &&<RoomEditor roomId={roomId} onClose={() => { setShowEditor(false); loadPills(client, roomId).then(setPills) }} onLeave={() => { setShowEditor(false); onBack() }} />}
       {approvalDialog && (
         <div className="room-editor-overlay" onClick={() => setApprovalDialog(null)}>

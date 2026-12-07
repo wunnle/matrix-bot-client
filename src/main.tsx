@@ -36,6 +36,8 @@ if (location.pathname === '/design') {
   import('./dev/SidebarHarness').then(({ default: Harness }) => root.render(<Harness />))
 } else if (import.meta.env.DEV && new URLSearchParams(location.search).has('panes')) {
   import('./dev/PanesHarness').then(({ default: Harness }) => root.render(<Harness />))
+} else if (import.meta.env.DEV && new URLSearchParams(location.search).has('voice')) {
+  import('./dev/VoiceHarness').then(({ default: Harness }) => root.render(<Harness />))
 } else if (import.meta.env.DEV && new URLSearchParams(location.search).has('scrollkeep')) {
   import('./dev/ScrollKeepHarness').then(({ default: Harness }) => root.render(<Harness />))
 } else {

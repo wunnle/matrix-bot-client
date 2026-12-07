@@ -1,0 +1,120 @@
+import { useState } from 'react'
+import type * as sdk from 'matrix-js-sdk'
+import VoiceMode from '../components/VoiceMode'
+import { createVoiceAudioContext, toBase64PCM16 } from '../lib/voice/audio'
+
+// Dev only (main.tsx mounts it for ?voice under `vite`): voice mode with a
+// scripted fake xAI socket, a fake mic and a fake Matrix room, so the whole
+// loop (speech → ask_room → room message → agent reply → spoken answer) runs
+// without a key, a login or a microphone. ?voice=real skips the fakes for the
+// socket and token (needs the API, so only on a deployment).
+//
+// window.__voice records what the client sent, for scripted checks.
+
+type Sent = { type: string; [k: string]: unknown }
+const log: { sent: Sent[]; roomMessages: string[]; appended: number } = { sent: [], roomMessages: [], appended: 0 }
+;(window as unknown as { __voice: typeof log }).__voice = log
+
+const real = new URLSearchParams(location.search).get('voice') === 'real'
+const idleMs = Number(new URLSearchParams(location.search).get('idle')) || undefined
+const agentDelayMs =Number(new URLSearchParams(location.search).get('agentDelay') ?? 3000)
+
+function tone(ms: number): string {
+  const n = Math.round(24000 * ms / 1000)
+  const f = new Float32Array(n)
+  for (let i = 0; i < n; i++) f[i] = 0.2 * Math.sin(2 * Math.PI * 220 * i / 24000)
+  return toBase64PCM16(f)
+}
+
+class FakeXai {
+  static OPEN = 1
+  readyState = 0
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  onclose: ((e: { code: number; reason: string }) => void) | null = null
+  constructor() {
+    setTimeout(() => { this.readyState = 1; this.onopen?.(); this.script() }, 300)
+  }
+  private emit(ev: Record<string, unknown>, at: number) {
+    setTimeout(() => { if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(ev) }) }, at)
+  }
+  private say(item: string, text: string, at: number) {
+    this.emit({ type: 'response.created' }, at)
+    this.emit({ type: 'response.output_audio_transcript.delta', item_id: item, delta: text }, at + 50)
+    this.emit({ type: 'response.output_audio.delta', item_id: item, delta: tone(600) }, at + 80)
+  }
+  private script() {
+    this.emit({ type: 'input_audio_buffer.speech_started' }, 800)
+    this.emit({ type: 'input_audio_buffer.speech_stopped' }, 2000)
+    this.emit({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'u1', transcript: 'Salonun ışıklarını kapatır mısın?' }, 2200)
+    this.say('g1', 'Bakıyorum.', 2400)
+    this.emit({ type: 'response.function_call_arguments.done', call_id: 'c1', name: 'ask_room', arguments: JSON.stringify({ request: 'Salonun ışıklarını kapat' }) }, 2700)
+    this.emit({ type: 'response.done' }, 2800)
+  }
+  send(raw: string) {
+    const msg = JSON.parse(raw) as Sent
+    if (msg.type === 'input_audio_buffer.append') { log.appended++; return }
+    log.sent.push(msg)
+    if (msg.type === 'response.create') {
+      const nudge = (msg.response as { instructions?: string } | undefined)?.instructions
+      if (nudge) this.say(`n${log.sent.length}`, 'Hâlâ üzerinde çalışıyor.', 100)
+      else this.say('g2', 'Tamam, salonun ışıkları kapandı.', 200)
+      this.emit({ type: 'response.done' }, 900)
+    }
+  }
+  close() { this.readyState = 3 }
+}
+
+function fakeClient(): sdk.MatrixClient {
+  const handlers = new Map<string, Set<(...a: unknown[]) => void>>()
+  const me = '@sinan:example.org'
+  const roomId = '!demo:example.org'
+  const event = (id: string, content: Record<string, unknown>) => ({
+    getRoomId: () => roomId, getType: () => 'm.room.message', getSender: () => '@agent:example.org',
+    isRedacted: () => false, getTs: () => Date.now(), getRelation: () => null, getId: () => id, getContent: () => content,
+  })
+  const fire = (ev: unknown) => handlers.get('Room.timeline')?.forEach((h) => h(ev, { roomId }, false))
+  return {
+    getUserId: () => me,
+    getRoom: () => ({ getMembersWithMembership: () => [] }),
+    on: (name: string, h: (...a: unknown[]) => void) => { if (!handlers.has(name)) handlers.set(name, new Set()); handlers.get(name)!.add(h) },
+    off: (name: string, h: (...a: unknown[]) => void) => { handlers.get(name)?.delete(h) },
+    sendMessage: async (_room: string, content: { body: string }) => {
+      log.roomMessages.push(content.body)
+      setTimeout(() => fire(event('$p', { body: '⏺ Bash...', 'com.construct.tool_progress': [{ tool: 'Bash' }] })), 500)
+      setTimeout(() => fire(event('$r', { msgtype: 'm.text', body: 'Done: **living room lights** are off.' })), agentDelayMs)
+      return { event_id: '$q' }
+    },
+  } as unknown as sdk.MatrixClient
+}
+
+if (!real) {
+  ;(window as unknown as { WebSocket: unknown }).WebSocket = FakeXai
+  // A mic that hums, from a second context.
+  navigator.mediaDevices.getUserMedia = async () => {
+    const c = new AudioContext()
+    const o = c.createOscillator()
+    const g = c.createGain()
+    g.gain.value = 0.05
+    const d = c.createMediaStreamDestination()
+    o.connect(g).connect(d)
+    o.start()
+    return d.stream
+  }
+}
+
+const fakeToken = async () => 'fake'
+
+export default function VoiceHarness() {
+  const [ctx, setCtx] = useState<AudioContext | null>(null)
+  const [client] = useState(fakeClient)
+  return (
+    <div style={{ padding: 16, color: 'var(--text)' }}>
+      <button type="button" id="open-voice" onClick={() => setCtx(createVoiceAudioContext())}>Open voice mode</button>
+      {ctx && (
+        <VoiceMode client={client} roomId="!demo:example.org" roomName="Home" audioContext={ctx} onClose={() => setCtx(null)}
+          getToken={real ? undefined : fakeToken} idleMs={idleMs} />
+      )}
+    </div>
+  )
+}

@@ -718,7 +718,7 @@ export default function RoomList({
     }
   }
 
-  async function handleSpawn(provider: AgentProvider, prompt: string | null = null) {
+  async function handleSpawn(provider: AgentProvider, prompt: string | null = null, scope = 'personal') {
     if (!spawnGate.current.begin()) return
     setInviteError('')
     setSpawning(provider)
@@ -729,7 +729,7 @@ export default function RoomList({
         setInviteError('No room to spawn from — open an agent room first.')
         return
       }
-      const roomId = await spawnAgentRoom(client, host, provider, prompt)
+      const roomId = await spawnAgentRoom(client, host, provider, prompt, scope)
       // The invite's own name is what the bot chose (named from the prompt, or
       // BenderDev-N); accepting here rather than leaving the ghost invite tile
       // behind is the whole point of the button — one tap, one room.
@@ -970,10 +970,10 @@ export default function RoomList({
           <SpawnSheet
             provider={askingSpawn}
             onClose={() => setAskingSpawn(null)}
-            onStart={(prompt) => {
+            onStart={(prompt, scope) => {
               const provider = askingSpawn
               setAskingSpawn(null)
-              void handleSpawn(provider, prompt)
+              void handleSpawn(provider, prompt, scope)
             }}
           />
         )}

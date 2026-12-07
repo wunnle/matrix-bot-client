@@ -11,7 +11,7 @@ import * as http from 'node:http'
 import * as path from 'node:path'
 import {
   AUTO_ALLOW, PATH_SCOPED, SAFE_SKILLS, agentIsSafe, artifactIsSafe, bashIsSafe, commandWords, isPreapprovedWrite,
-  isSandboxPath, linksToSecret, stripHeredocs, toolReadsSecret,
+  isSandboxPath, linksToSecret, mcpIsReadOnly, stripHeredocs, toolReadsSecret,
 } from './approval-rules.mjs'
 
 const BROKER_URL = process.env.AGENT_APPROVAL_URL ?? 'http://127.0.0.1:8787/approve'
@@ -123,6 +123,10 @@ const realpath = (p) => fs.realpathSync(p)
 const readTargets = [toolInput.file_path, toolInput.notebook_path, toolInput.path]
 if (AUTO_ALLOW.has(toolName) && !toolReadsSecret(toolName, toolInput, cwd) && !linksToSecret(readTargets, cwd, realpath)) {
   decide('allow', 'Read-only tool.')
+}
+
+if (mcpIsReadOnly(toolName)) {
+  decide('allow', 'Read-only MCP tool of an isolated scope.')
 }
 
 if (toolName === 'Artifact' && artifactIsSafe(toolInput, cwd)) {

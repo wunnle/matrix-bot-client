@@ -234,6 +234,24 @@ export const PATH_SCOPED = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit'
 // The second line is the rest of the skills rooms load routinely (approval
 // audit, 2026-12): each is instructions plus calls that come back through here.
 // `deploy` stays out — it is the one whose whole purpose is going live.
+// MCP tools that only read, from the servers an isolated scope wires in
+// (~/scopes/colonist, BEN-389). The list lives here, not in the scope repo, so a
+// repo can't grant itself tools. `colonist` is read-only end to end (Linear,
+// GitHub, Metabase replica, Sentry, New Relic, notes, code); alerts_mute only
+// writes its own local state. Of `discord`, only the reading tools: following
+// channels and marking threads done still ask.
+const READONLY_MCP = {
+  colonist: '*',
+  discord: ['thread_summaries', 'alerts', 'recent_messages', 'search_messages', 'find_threads',
+    'read_thread', 'channel_levels', 'pending_list'],
+}
+export function mcpIsReadOnly(toolName) {
+  const [prefix, server, tool, ...extra] = String(toolName ?? '').split('__')
+  if (prefix !== 'mcp' || !tool || extra.length || !Object.hasOwn(READONLY_MCP, server)) return false
+  const allowed = READONLY_MCP[server]
+  return allowed === '*' || allowed.includes(tool)
+}
+
 export const SAFE_SKILLS = new Set(['linear', 'next', 'room-rename', 'ship', 'newproject',
   'artifact-design', 'artifact-capabilities', 'artifact-diagramming', 'dataviz',
   'home-assistant', 'events-page', 'obsidian', 'kafagoz-list', 'claude-api', 'simplify', 'code-review', 'run'])

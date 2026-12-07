@@ -43,6 +43,11 @@ const HOOK_PATH = path.join(import.meta.dirname, '..', 'claude-approval-hook.mjs
 // this one, each with its own clock, plus a minute of slack.
 const APPROVAL_MS = Number(process.env.AGENT_APPROVAL_TIMEOUT_MS ?? 10 * 60 * 1000)
 export const HOOK_TIMEOUT_S = Math.ceil((APPROVAL_MS * 7 + 120_000) / 1000)
+// A repo with a `.construct-scope` file is an isolated scope (BEN-389).
+export function isIsolatedScope(cwd) {
+  try { return !!cwd && fs.existsSync(path.join(cwd, '.construct-scope')) } catch { return false }
+}
+
 const APPROVAL_SETTINGS = JSON.stringify({
   hooks: {
     PreToolUse: [
@@ -403,6 +408,10 @@ export const claude = {
       '--settings', APPROVAL_SETTINGS,
     ]
     if (family) args.push('--mcp-config', JSON.stringify({mcpServers:{agent_rooms:{command:process.execPath,args:[path.join(import.meta.dirname, '..', 'agent-family-mcp.mjs')]}}}))
+    // An isolated scope gets none of ~/.claude: no global CLAUDE.md, skills,
+    // hooks or allow rules. The approval hook still applies, since it comes in
+    // through --settings, and so do the room instructions.
+    if (isIsolatedScope(cwd)) args.push('--setting-sources', 'project,local')
     if (sessionId) args.push('--resume', sessionId)
     // One combined flag: repeating --append-system-prompt only keeps the last.
     if (instructions.length) args.push('--append-system-prompt', instructions.join('\n\n'))

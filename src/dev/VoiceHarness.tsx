@@ -12,12 +12,22 @@ import { createVoiceAudioContext, toBase64PCM16 } from '../lib/voice/audio'
 // window.__voice records what the client sent, for scripted checks.
 
 type Sent = { type: string; [k: string]: unknown }
-const log: { sent: Sent[]; roomMessages: string[]; appended: number } = { sent: [], roomMessages: [], appended: 0 }
+const log: {
+  sent: Sent[]; roomMessages: string[]; appended: number
+  /** Sockets opened and closed: parking closes one, waking opens another. */
+  opened: number; closed: number
+  /** When the fake agent's answer landed, and when it went back to Grok. */
+  replyAt?: number; deliveredAt?: number
+  /** Make the fake mic loud for `ms`, as if Sinan were talking. */
+  speak: (ms?: number) => void
+} = { sent: [], roomMessages: [], appended: 0, opened: 0, closed: 0, speak: () => {} }
 ;(window as unknown as { __voice: typeof log }).__voice = log
 
 const real = new URLSearchParams(location.search).get('voice') === 'real'
 const idleMs = Number(new URLSearchParams(location.search).get('idle')) || undefined
-const agentDelayMs =Number(new URLSearchParams(location.search).get('agentDelay') ?? 3000)
+const agentDelayMs = Number(new URLSearchParams(location.search).get('agentDelay') ?? 3000)
+const typesWhileWorking = new URLSearchParams(location.search).has('typing')
+let agentTyping = false
 
 function tone(ms: number): string {
   const n = Math.round(24000 * ms / 1000)
@@ -33,7 +43,9 @@ class FakeXai {
   onmessage: ((e: { data: string }) => void) | null = null
   onclose: ((e: { code: number; reason: string }) => void) | null = null
   constructor() {
-    setTimeout(() => { this.readyState = 1; this.onopen?.(); this.script() }, 300)
+    // Only the first socket plays the scripted user turn; reconnects just answer.
+    const first = log.opened++ === 0
+    setTimeout(() => { this.readyState = 1; this.onopen?.(); if (first) this.script() }, 300)
   }
   private emit(ev: Record<string, unknown>, at: number) {
     setTimeout(() => { if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(ev) }) }, at)
@@ -55,14 +67,17 @@ class FakeXai {
     const msg = JSON.parse(raw) as Sent
     if (msg.type === 'input_audio_buffer.append') { log.appended++; return }
     log.sent.push(msg)
+    if (msg.type === 'conversation.item.create' || (msg.type === 'response.create' && String((msg.response as { instructions?: string } | undefined)?.instructions).includes('has just answered'))) {
+      log.deliveredAt ??= Date.now()
+    }
     if (msg.type === 'response.create') {
-      const nudge = (msg.response as { instructions?: string } | undefined)?.instructions
-      if (nudge) this.say(`n${log.sent.length}`, 'Hâlâ üzerinde çalışıyor.', 100)
-      else this.say('g2', 'Tamam, salonun ışıkları kapandı.', 200)
+      const instr = (msg.response as { instructions?: string } | undefined)?.instructions
+      if (instr && !instr.includes('has just answered')) this.say(`n${log.sent.length}`, 'Hâlâ üzerinde çalışıyor.', 100)
+      else this.say(`g${log.sent.length}`, 'Tamam, salonun ışıkları kapandı.', 200)
       this.emit({ type: 'response.done' }, 900)
     }
   }
-  close() { this.readyState = 3 }
+  close() { if (this.readyState !== 3) log.closed++; this.readyState = 3 }
 }
 
 function fakeClient(): sdk.MatrixClient {
@@ -76,13 +91,19 @@ function fakeClient(): sdk.MatrixClient {
   const fire = (ev: unknown) => handlers.get('Room.timeline')?.forEach((h) => h(ev, { roomId }, false))
   return {
     getUserId: () => me,
-    getRoom: () => ({ getMembersWithMembership: () => [] }),
+    // ?typing: the agent shows a typing indicator while it works, like Hermes.
+    getRoom: () => ({ getMembersWithMembership: () => (agentTyping ? [{ userId: '@agent:example.org', typing: true }] : []) }),
     on: (name: string, h: (...a: unknown[]) => void) => { if (!handlers.has(name)) handlers.set(name, new Set()); handlers.get(name)!.add(h) },
     off: (name: string, h: (...a: unknown[]) => void) => { handlers.get(name)?.delete(h) },
     sendMessage: async (_room: string, content: { body: string }) => {
       log.roomMessages.push(content.body)
+      agentTyping = typesWhileWorking
       setTimeout(() => fire(event('$p', { body: '⏺ Bash...', 'com.construct.tool_progress': [{ tool: 'Bash' }] })), 500)
-      setTimeout(() => fire(event('$r', { msgtype: 'm.text', body: 'Done: **living room lights** are off.' })), agentDelayMs)
+      setTimeout(() => {
+        log.replyAt = Date.now()
+        fire(event('$r', { msgtype: 'm.text', body: 'Done: **living room lights** are off.' }))
+        agentTyping = false
+      }, agentDelayMs)
       return { event_id: '$q' }
     },
   } as unknown as sdk.MatrixClient
@@ -95,7 +116,11 @@ if (!real) {
     const c = new AudioContext()
     const o = c.createOscillator()
     const g = c.createGain()
-    g.gain.value = 0.05
+    g.gain.value = 0.01 // room noise: below the parked wake threshold
+    log.speak = (ms = 1000) => {
+      g.gain.value = 0.3
+      setTimeout(() => { g.gain.value = 0.01 }, ms)
+    }
     const d = c.createMediaStreamDestination()
     o.connect(g).connect(d)
     o.start()

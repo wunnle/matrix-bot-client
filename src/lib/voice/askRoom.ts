@@ -8,11 +8,18 @@ import { isThinkingMessage } from '../matrix'
 // edits), post interim "on it" notes, tool-progress lines, sometimes several
 // messages in a row. So "the reply" is every real message from someone else
 // since ours, and it is done once nobody else is typing and nothing new has
-// arrived for SETTLE_MS.
+// arrived for a settle time.
+//
+// The settle time depends on the agent. Hermes and the Claude bot keep a
+// typing indicator up for their whole run (refreshed every couple of
+// seconds), so once we've seen one typing and it has stopped with a reply in
+// hand, that reply is the answer: settle almost at once. An agent we never saw
+// typing might still be about to send a second message, so give it longer.
 
 export const ASK_TIMEOUT_MS = 3 * 60 * 1000
-const SETTLE_MS = 2500
-const CHECK_MS = 500
+const SETTLE_TYPED_MS = 400
+const SETTLE_UNTYPED_MS = 2500
+const CHECK_MS = 200
 // A reply that keeps "typing" forever still has to end: after this long with
 // an answer in hand, take what we have.
 const MAX_TYPING_AFTER_REPLY_MS = 45 * 1000
@@ -28,6 +35,8 @@ export interface AskOptions {
   onProgress?: (note?: string) => void
   signal?: AbortSignal
   timeoutMs?: number
+  /** The reply will be one message (a fast command's receipt): settle on it at once. */
+  oneMessage?: boolean
 }
 
 type Verdict = { kind: 'reply'; text: string } | { kind: 'progress'; text?: string } | { kind: 'skip' }
@@ -48,7 +57,7 @@ export async function askRoom(
   client: sdk.MatrixClient,
   roomId: string,
   request: string,
-  { onProgress, signal, timeoutMs = ASK_TIMEOUT_MS }: AskOptions = {},
+  { onProgress, signal, timeoutMs = ASK_TIMEOUT_MS, oneMessage = false }: AskOptions = {},
 ): Promise<AskResult> {
   const me = client.getUserId()
   // event id → text, in arrival order. Edits rewrite their target's entry.
@@ -117,13 +126,16 @@ export async function askRoom(
 
     return await new Promise<AskResult>((resolve) => {
       const started = Date.now()
+      let sawTyping = false
       onAbort = () => resolve({ status: 'error', error: 'cancelled' })
       signal?.addEventListener('abort', onAbort)
       timer = setInterval(() => {
         const now = Date.now()
+        const typing = othersTyping()
+        if (typing) sawTyping = true
         if (replies.size) {
-          const quiet = now - lastAt >= SETTLE_MS
-          if (quiet && (!othersTyping() || now - firstReplyAt > MAX_TYPING_AFTER_REPLY_MS)) {
+          const quiet = now - lastAt >= (sawTyping || oneMessage ? SETTLE_TYPED_MS : SETTLE_UNTYPED_MS)
+          if (quiet && (!typing || now - firstReplyAt > MAX_TYPING_AFTER_REPLY_MS)) {
             resolve({ status: 'answered', reply: collected() })
             return
           }

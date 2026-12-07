@@ -188,6 +188,37 @@ function inProjects(cwd) {
   const here = path.resolve(cwd ?? '.')
   return here === root || here.startsWith(root + path.sep)
 }
+
+// `git worktree add` and `remove` are how every agent task starts and ends, and
+// asked a human 16 times a week (approval audit, 2026-12). Allowed when the
+// checkout lands somewhere made for throwaway checkouts: under the room
+// worktrees root, at a repo's `.claude/worktrees/<name>`, or in the projects
+// tree. Refused: any force (remove would drop uncommitted work, add would steal
+// a branch checked out elsewhere), `-B` (resets an existing branch and loses
+// its commits), and `move`/`prune`/`lock`, which no agent has needed.
+const WORKTREE_ADD_FLAGS = new Set(['-q', '--quiet', '--no-track', '--track', '--detach', '-d',
+  '--checkout', '--no-checkout', '--guess-remote', '--no-guess-remote'])
+function gitWorktreeIsSafe(args, gitCwd) {
+  const [verb, ...rest] = args.map((t) => t.replace(/^(['"])(.*)\1$/, '$2'))
+  if (verb === 'list') return true
+  if ((verb !== 'add' && verb !== 'remove') || gitCwd === null) return false
+  const positional = []
+  for (let i = 0; i < rest.length; i++) {
+    const t = rest[i]
+    if (verb === 'add' && t === '-b') { i++; continue }
+    if (verb === 'add' && WORKTREE_ADD_FLAGS.has(t)) continue
+    if (t.startsWith('-')) return false
+    positional.push(t)
+  }
+  const target = positional[0]
+  if (!target || hasExpansion(target)) return false
+  if (verb === 'remove' && positional.length !== 1) return false
+  const resolved = path.resolve(gitCwd, expandHome(target))
+  if (resolved.startsWith(path.resolve(WORKTREES_ROOT) + path.sep)) return true
+  const m = /^(.+)\/\.claude\/worktrees\/[^/]+$/.exec(resolved)
+  if (m && m[1].startsWith(`${HOME}/`)) return true
+  return inProjects(resolved) && resolved !== path.resolve(PROJECTS_ROOT)
+}
 // Read-only inspection of the local checkout — no side effects worth a prompt.
 // ToolSearch only loads a deferred tool's schema into the turn; calling that
 // tool afterwards is still judged on its own.
@@ -1454,8 +1485,7 @@ export function bashIsSafe(command, cwd) {
     if (base === 'npm' && sub === 'run') return SAFE_NPM_SCRIPTS.has(tokens[at + 1])
     if (base === 'npm' && (sub === 'install' || sub === 'i' || sub === 'ci')) return inProjects(effCwd)
     if (base === 'git' && (sub === 'branch' || sub === 'remote' || sub === 'tag')) return gitListIsRead(sub, tokens.slice(at + 1))
-    // `git worktree` also adds, moves and prunes; only the listing is read-only.
-    if (base === 'git' && sub === 'worktree') return tokens[at + 1] === 'list'
+    if (base === 'git' && sub === 'worktree') return gitWorktreeIsSafe(tokens.slice(at + 1), gitCwd)
     return true
   })
 }

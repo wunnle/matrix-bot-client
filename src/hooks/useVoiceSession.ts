@@ -12,6 +12,13 @@ import { ASK_TIMEOUT_MS, askRoom, type AskResult } from '../lib/voice/askRoom'
 // server VAD decides turns, and playback is cut the instant the user starts
 // talking. The socket and audio handling is a port of the sandbox's /voice
 // page, which is proven fast on the phone.
+//
+// Parking: most of a session's minutes went to waiting on the room's agent
+// with the socket open. So once Grok has said its "let me check" and gone
+// quiet, the socket is closed ("parked") until the answer lands, then a new
+// one is opened with the conversation so far in its instructions and the
+// answer handed over. While parked the mic keeps listening locally; if Sinan
+// starts talking, it reconnects at once and sends what it heard meanwhile.
 
 const MODEL = 'grok-voice-latest'
 const VOICE = 'eve'
@@ -20,6 +27,17 @@ export const IDLE_HANGUP_MS = 60 * 1000
 /** First "still working" nudge while the agent is busy, then every NUDGE_EVERY_MS. */
 const NUDGE_FIRST_MS = 20 * 1000
 const NUDGE_EVERY_MS = 35 * 1000
+/** Waiting on the agent and quiet for this long: close the socket. Long
+    enough that a fast command's answer (about a second, plus askRoom's
+    settle) still lands on the open socket instead of paying for a reconnect. */
+const PARK_AFTER_MS = 3000
+/** A client secret minted while parked is reused if it's younger than this (they live 300 s). */
+const SPARE_TOKEN_MAX_AGE_MS = 240 * 1000
+/** Local speech detection while parked: RMS of a 100 ms mic chunk, and how many in a row. */
+const WAKE_RMS = 0.04
+const WAKE_CHUNKS = 3
+/** Mic audio kept from before the wake trigger, so the first words aren't lost. */
+const PREROLL_CHUNKS = 6
 
 export type VoiceStatus =
   | 'connecting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'waiting' | 'ended' | 'error'
@@ -30,6 +48,13 @@ export type VoiceLine =
 
 export type EndReason = 'user' | 'idle' | 'error' | null
 
+/** Hermes's fast commands (the fast-commands plugin's exact-match table):
+    these skip the agent's model entirely, in rooms whose agent has the plugin. */
+const FAST_PHRASES = [
+  'turn on the lights', 'turn off the lights', 'turn on the ac', 'turn off the ac',
+  'turn on the tv', 'turn off the tv', 'pause music', 'resume music', 'next track',
+]
+
 function instructions(roomName: string): string {
   return [
     `You are the voice of Construct, Sinan's chat app. Sinan is talking to you out loud from the chat room "${roomName}".`,
@@ -38,9 +63,25 @@ function instructions(roomName: string): string {
     'When to answer yourself: greetings, small talk, and simple general questions that need no personal context.',
     "When to call ask_room: anything about this room's work or its project, Sinan's own data (files, notes, email, messages, accounts), his home (lights, AC, devices, who is home), his calendar or schedule, reminders, or any request to do something. When unsure, call ask_room.",
     "Before calling ask_room, say a very short acknowledgement first (\"Bakıyorum.\" / \"Let me check.\"). Pass Sinan's request faithfully, in his own words and language, with enough context from the conversation to stand on its own.",
+    `Exception, simple home commands: the room answers these exact English phrases instantly, so when Sinan asks for one of them (in any language or wording), pass exactly that phrase as the request and nothing else: ${FAST_PHRASES.map((p) => `"${p}"`).join(', ')}. Anything more specific (one particular light, a temperature, a song) goes in his own words as usual.`,
     "When ask_room returns, say a spoken-friendly version of the agent's reply: short and natural, no markdown, no lists read out, don't spell out URLs, code or long IDs; summarise them instead. If it timed out, say the agent is still on it and the answer will be in the chat.",
     '',
     'Always reply in the language Sinan is speaking: Turkish or English. Keep replies to one to three sentences unless asked for more.',
+  ].join('\n')
+}
+
+/** The conversation so far, for a reconnected socket that starts with no memory. */
+function history(lines: VoiceLine[]): string {
+  const recent = lines.slice(-16).map((l) => {
+    const text = l.text.length > 400 ? `${l.text.slice(0, 400)}…` : l.text
+    if (l.who !== 'tool') return l.who === 'you' ? `Sinan: ${text}` : `You: ${text}`
+    return `(You asked the room's agent: "${text}"; ${l.state === 'pending' ? 'still waiting for its answer' : l.state})`
+  })
+  if (!recent.length) return ''
+  return [
+    '',
+    'The conversation so far (the connection was paused while the room\'s agent worked; carry on naturally, never mention the pause):',
+    ...recent,
   ].join('\n')
 }
 
@@ -89,6 +130,12 @@ function toolOutput(res: AskResult): string {
   }
 }
 
+function rms(f: Float32Array): number {
+  let s = 0
+  for (let i = 0; i < f.length; i++) s += f[i] * f[i]
+  return Math.sqrt(s / f.length)
+}
+
 interface Options {
   client: sdk.MatrixClient
   roomId: string
@@ -103,8 +150,9 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
   const [status, setStatus] = useState<VoiceStatus>('connecting')
   const [error, setError] = useState('')
   const [lines, setLines] = useState<VoiceLine[]>([])
-  const [startedAt, setStartedAt] = useState<number | null>(null)
-  const [endedAt, setEndedAt] = useState<number | null>(null)
+  /** Connected time already used, plus when the current connection opened. */
+  const [usedMs, setUsedMs] = useState(0)
+  const [connectedAt, setConnectedAt] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [muted, setMutedState] = useState(false)
   const [endReason, setEndReason] = useState<EndReason>(null)
@@ -126,6 +174,24 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
   /** ask_room calls in flight: call id → abort + when it started + nudge bookkeeping. */
   const asks = useRef(new Map<string, { abort: AbortController; since: number; nextNudge: number; note?: string }>())
   const orbEl = useRef<HTMLDivElement | null>(null)
+  const linesRef = useRef<VoiceLine[]>([])
+  const connectedAtRef = useRef<number | null>(null)
+
+  // Parking (see the top of the file).
+  /** 'live': socket open or opening on purpose; 'parked': closed while waiting; 'waking': reopening. */
+  const phase = useRef<'live' | 'parked' | 'waking'>('live')
+  /** Function calls opened on the current socket; an answer to one of these goes back as its output. */
+  const callsOnSocket = useRef(new Set<string>())
+  /** Mic chunks not sent yet: the pre-roll while parked, everything while waking. */
+  const heldAudio = useRef<Float32Array[]>([])
+  const loudRun = useRef(0)
+  /** Things to do once the reopened socket is up. */
+  const afterOpen = useRef<Array<() => void>>([])
+  const spareToken = useRef<{ value: string; at: number } | null>(null)
+  /** connect() lives in a ref so the socket's handlers can reconnect without a dependency cycle. */
+  const connectRef = useRef<(resume: boolean) => Promise<void>>(async () => {})
+
+  useEffect(() => { linesRef.current = lines }, [lines])
 
   const upsert = useCallback((id: string, who: 'you' | 'grok', text: string, append = false) => {
     setLines((ls) => {
@@ -198,10 +264,30 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
     }
   }, [])
 
-  const teardown = useCallback(() => {
+  /** Stop the minutes clock (the socket closed). */
+  const stopClock = useCallback(() => {
+    const c = connectedAtRef.current
+    if (c === null) return
+    connectedAtRef.current = null
+    setUsedMs((u) => u + (Date.now() - c))
+    setConnectedAt(null)
+  }, [])
+
+  /** Close the socket and forget per-socket state, without ending the session. */
+  const dropSocket = useCallback(() => {
     const ws = wsRef.current
-    wsRef.current = null
+    wsRef.current = null // first, so its onclose knows it was us
     ws?.close(1000)
+    stopClock()
+    callsOnSocket.current.clear()
+    itemRef.current = null
+    cursorRef.current = 0
+    responseActive.current = false
+    wantResponse.current = null
+  }, [stopClock])
+
+  const teardown = useCallback(() => {
+    dropSocket()
     for (const a of asks.current.values()) a.abort.abort()
     asks.current.clear()
     streamRef.current?.getTracks().forEach((t) => t.stop())
@@ -211,21 +297,47 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
     micAnRef.current = null
     outAnRef.current = null
     sourcesRef.current.clear()
-    itemRef.current = null
-    responseActive.current = false
-    wantResponse.current = null
     userSpeaking.current = false
+    phase.current = 'live'
+    heldAudio.current = []
+    loudRun.current = 0
+    afterOpen.current = []
+    spareToken.current = null
     releaseAudioSession()
-  }, [])
+  }, [dropSocket])
 
   const end = useCallback((reason: Exclude<EndReason, null> = 'user', message = '') => {
     if (!ctxRef.current && !wsRef.current) return
     teardown()
     setEndReason(reason)
-    setEndedAt(Date.now())
     if (message) setError(message)
     setStatus(reason === 'error' ? 'error' : 'ended')
   }, [teardown])
+
+  const park = useCallback(() => {
+    if (phase.current !== 'live' || !wsRef.current) return
+    dropSocket()
+    phase.current = 'parked'
+    heldAudio.current = []
+    loudRun.current = 0
+    userSpeaking.current = false
+    setStatus('waiting')
+    // Mint the next secret now so waking doesn't wait on it.
+    void getToken().then((value) => { spareToken.current = { value, at: Date.now() } }).catch(() => {})
+  }, [dropSocket, getToken])
+
+  const wake = useCallback(() => {
+    if (phase.current !== 'parked') return
+    phase.current = 'waking'
+    void connectRef.current(true)
+  }, [])
+
+  /** Run `fn` on a live socket: now, after the reopening one is up, or after waking a parked one. */
+  const whenLive = useCallback((fn: () => void) => {
+    if (phase.current === 'live' && wsRef.current?.readyState === WebSocket.OPEN) { fn(); return }
+    afterOpen.current.push(fn)
+    wake()
+  }, [wake])
 
   const runAsk = useCallback((callId: string, args: string) => {
     let request = ''
@@ -251,21 +363,152 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
     void askRoom(client, roomId, request, {
       signal: entry.abort.signal,
       onProgress: (note) => { if (note) entry.note = note },
+      oneMessage: FAST_PHRASES.includes(request.toLowerCase().replace(/[.!?]+$/, '')),
     }).then((res) => {
       if (!asks.current.delete(callId)) return // session ended
       lastActivity.current = Date.now()
       setToolState(callId, res.status === 'answered' ? 'answered' : res.status)
       setStatus((s) => (s === 'waiting' ? 'thinking' : s))
-      reply(toolOutput(res))
+      whenLive(() => {
+        // Still the socket the call was made on: answer the call itself.
+        if (callsOnSocket.current.has(callId)) { reply(toolOutput(res)); return }
+        // A newer socket never saw the call, so hand the answer over as this
+        // response's instructions (the history already has the request).
+        requestResponse({
+          instructions:
+            `${instructions(roomName)}${history(linesRef.current)}\n\n` +
+            `The room's agent has just answered Sinan's request "${request}". Its result, as JSON: ${toolOutput(res)}\n` +
+            'Tell Sinan now, following the rules above. Do not call any tools.',
+        })
+      })
     })
-  }, [client, roomId, send, requestResponse, setToolState])
+  }, [client, roomId, roomName, send, requestResponse, setToolState, whenLive])
+
+  const handleEvent = useCallback((ev: Record<string, any>) => { // eslint-disable-line @typescript-eslint/no-explicit-any -- server events, loosely shaped
+    switch (ev.type) {
+      case 'input_audio_buffer.speech_started':
+        userSpeaking.current = true
+        lastActivity.current = Date.now()
+        interrupt()
+        setStatus('hearing')
+        break
+      case 'input_audio_buffer.speech_stopped':
+        userSpeaking.current = false
+        lastActivity.current = Date.now()
+        setStatus('thinking')
+        break
+      case 'conversation.item.input_audio_transcription.completed':
+      case 'conversation.item.input_audio_transcription.updated':
+        if (ev.transcript) upsert(ev.item_id, 'you', ev.transcript)
+        break
+      case 'response.created':
+        responseActive.current = true
+        break
+      case 'response.output_audio.delta':
+        lastActivity.current = Date.now()
+        setStatus('speaking')
+        play(ev.delta, ev.item_id)
+        break
+      case 'response.output_audio_transcript.delta':
+        upsert(ev.item_id, 'grok', ev.delta, true)
+        break
+      case 'response.function_call_arguments.done':
+        callsOnSocket.current.add(ev.call_id)
+        if (ev.name === 'ask_room') runAsk(ev.call_id, ev.arguments)
+        else {
+          send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify({ error: `unknown tool ${ev.name}` }) } })
+          requestResponse()
+        }
+        break
+      case 'response.done': {
+        responseActive.current = false
+        lastActivity.current = Date.now()
+        const queued = wantResponse.current
+        wantResponse.current = null
+        if (queued) requestResponse(queued)
+        else if (sourcesRef.current.size === 0) {
+          setStatus((s) => (s === 'thinking' || s === 'speaking' ? (asks.current.size ? 'waiting' : 'listening') : s))
+        }
+        break
+      }
+      case 'error': {
+        const text = JSON.stringify(ev.error ?? ev)
+        // Cancelling a finished response is harmless noise, and a nudge the
+        // server won't take while a tool call is open is not worth a banner.
+        const nudgeRefused = Date.now() - nudgeAt.current < 3000
+        if (nudgeRefused) responseActive.current = false
+        if (nudgeRefused || /cancel/i.test(text)) break
+        setError(ev.error?.message ?? text)
+        break
+      }
+    }
+  }, [interrupt, upsert, play, runAsk, send, requestResponse])
+
+  /** Open a socket. `resume`: a reconnect after parking, so seed it with the conversation. */
+  const connect = useCallback(async (resume: boolean) => {
+    const ctx = ctxRef.current
+    let token: string
+    const spare = spareToken.current
+    spareToken.current = null
+    try {
+      token = spare && Date.now() - spare.at < SPARE_TOKEN_MAX_AGE_MS ? spare.value : await getToken()
+    } catch (err) {
+      if (ctxRef.current === ctx) end('error', err instanceof Error ? err.message : String(err))
+      return
+    }
+    if (!ctx || ctxRef.current !== ctx) return // ended meanwhile
+
+    const ws = new WebSocket(`wss://api.x.ai/v1/realtime?model=${MODEL}`, [`xai-client-secret.${token}`])
+    wsRef.current = ws
+    callsOnSocket.current.clear()
+
+    ws.onopen = () => {
+      if (wsRef.current !== ws) return
+      ws.send(JSON.stringify({
+        type: 'session.update',
+        session: {
+          voice: VOICE,
+          instructions: instructions(roomName) + (resume ? history(linesRef.current) : ''),
+          turn_detection: { type: 'server_vad' },
+          audio: {
+            input: { format: { type: 'audio/pcm', rate: VOICE_RATE } },
+            output: { format: { type: 'audio/pcm', rate: VOICE_RATE } },
+          },
+          tools: TOOLS,
+        },
+      }))
+      // What the mic heard while there was no socket (speech that woke us).
+      for (const chunk of heldAudio.current) ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: toBase64PCM16(chunk) }))
+      heldAudio.current = []
+      phase.current = 'live'
+      const t = Date.now()
+      lastActivity.current = t
+      connectedAtRef.current = t
+      setConnectedAt(t)
+      if (!resume) setStatus('listening')
+      const todo = afterOpen.current
+      afterOpen.current = []
+      for (const fn of todo) fn()
+    }
+    ws.onmessage = (e) => {
+      if (wsRef.current !== ws) return
+      try { handleEvent(JSON.parse(e.data)) } catch { /* not JSON */ }
+    }
+    ws.onclose = (e) => {
+      if (wsRef.current !== ws) return
+      const clean = e.code === 1000 || e.code === 1005
+      end(clean ? 'user' : 'error', clean ? '' : `Connection closed (${e.code}${e.reason ? `: ${e.reason}` : ''})`)
+    }
+  }, [getToken, roomName, handleEvent, end])
+
+  useEffect(() => { connectRef.current = connect }, [connect])
 
   const start = useCallback(async (ctx: AudioContext) => {
     teardown()
     setError('')
     setEndReason(null)
-    setEndedAt(null)
-    setStartedAt(null)
+    setUsedMs(0)
+    setConnectedAt(null)
     setLines([])
     setMutedState(false)
     setStatus('connecting')
@@ -303,116 +546,44 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
       outRef.current = out
       outAnRef.current = outAn
 
-      const ws = new WebSocket(`wss://api.x.ai/v1/realtime?model=${MODEL}`, [`xai-client-secret.${token}`])
-      wsRef.current = ws
-
-      ws.onopen = () => {
-        ws.send(JSON.stringify({
-          type: 'session.update',
-          session: {
-            voice: VOICE,
-            instructions: instructions(roomName),
-            turn_detection: { type: 'server_vad' },
-            audio: {
-              input: { format: { type: 'audio/pcm', rate: VOICE_RATE } },
-              output: { format: { type: 'audio/pcm', rate: VOICE_RATE } },
-            },
-            tools: TOOLS,
-          },
-        }))
-        cap.port.onmessage = (e: MessageEvent<Float32Array>) => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: toBase64PCM16(e.data) }))
-          }
+      cap.port.onmessage = (e: MessageEvent<Float32Array>) => {
+        const ws = wsRef.current
+        if (phase.current === 'live' && ws?.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: toBase64PCM16(e.data) }))
+          return
         }
-        const t = Date.now()
-        lastActivity.current = t
-        setStartedAt(t)
-        setStatus('listening')
-      }
-
-      ws.onmessage = (e) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- server events, loosely shaped
-        let ev: Record<string, any>
-        try { ev = JSON.parse(e.data) } catch { return }
-        switch (ev.type) {
-          case 'input_audio_buffer.speech_started':
-            userSpeaking.current = true
-            lastActivity.current = Date.now()
-            interrupt()
-            setStatus('hearing')
-            break
-          case 'input_audio_buffer.speech_stopped':
-            userSpeaking.current = false
-            lastActivity.current = Date.now()
-            setStatus('thinking')
-            break
-          case 'conversation.item.input_audio_transcription.completed':
-          case 'conversation.item.input_audio_transcription.updated':
-            if (ev.transcript) upsert(ev.item_id, 'you', ev.transcript)
-            break
-          case 'response.created':
-            responseActive.current = true
-            break
-          case 'response.output_audio.delta':
-            lastActivity.current = Date.now()
-            setStatus('speaking')
-            play(ev.delta, ev.item_id)
-            break
-          case 'response.output_audio_transcript.delta':
-            upsert(ev.item_id, 'grok', ev.delta, true)
-            break
-          case 'response.function_call_arguments.done':
-            if (ev.name === 'ask_room') runAsk(ev.call_id, ev.arguments)
-            else {
-              send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify({ error: `unknown tool ${ev.name}` }) } })
-              requestResponse()
-            }
-            break
-          case 'response.done': {
-            responseActive.current = false
-            const queued = wantResponse.current
-            wantResponse.current = null
-            if (queued) requestResponse(queued)
-            else if (sourcesRef.current.size === 0) {
-              setStatus((s) => (s === 'thinking' || s === 'speaking' ? (asks.current.size ? 'waiting' : 'listening') : s))
-            }
-            break
-          }
-          case 'error': {
-            const text = JSON.stringify(ev.error ?? ev)
-            // Cancelling a finished response is harmless noise, and a nudge the
-            // server won't take while a tool call is open is not worth a banner.
-            const nudgeRefused = Date.now() - nudgeAt.current < 3000
-            if (nudgeRefused) responseActive.current = false
-            if (nudgeRefused || /cancel/i.test(text)) break
-            setError(ev.error?.message ?? text)
-            break
-          }
+        if (phase.current === 'waking') { heldAudio.current.push(e.data); return }
+        if (phase.current !== 'parked') return
+        // Parked: keep a short pre-roll and wake on sustained speech.
+        heldAudio.current.push(e.data)
+        if (heldAudio.current.length > PREROLL_CHUNKS) heldAudio.current.shift()
+        loudRun.current = rms(e.data) >= WAKE_RMS ? loudRun.current + 1 : 0
+        if (loudRun.current >= WAKE_CHUNKS) {
+          loudRun.current = 0
+          setStatus('hearing')
+          wake()
         }
       }
 
-      ws.onclose = (e) => {
-        if (wsRef.current !== ws) return
-        const clean = e.code === 1000 || e.code === 1005
-        end(clean ? 'user' : 'error', clean ? '' : `Connection closed (${e.code}${e.reason ? `: ${e.reason}` : ''})`)
-      }
+      spareToken.current = { value: token, at: Date.now() }
+      await connect(false)
     } catch (err) {
       if (ctxRef.current !== ctx) return
       const msg = err instanceof Error ? err.message : String(err)
       end('error', /denied|NotAllowed/i.test(msg) ? 'Microphone access was denied.' : msg)
     }
-  }, [teardown, getToken, roomName, interrupt, upsert, play, runAsk, send, requestResponse, end])
+  }, [teardown, getToken, connect, wake, end])
 
-  // One clock drives the timer display, idle hang-up and "still working" nudges.
+  // One clock drives the timer display, parking, idle hang-up and "still working" nudges.
   const live = status !== 'ended' && status !== 'error'
   useEffect(() => {
     if (!live) return
     const id = setInterval(() => {
       const t = Date.now()
       setNow(t)
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return
+      if (phase.current !== 'live' || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return
       const busy = responseActive.current || sourcesRef.current.size > 0 || userSpeaking.current
+      if (asks.current.size && !busy && t - lastActivity.current >= PARK_AFTER_MS) { park(); return }
       for (const a of asks.current.values()) {
         if (t >= a.nextNudge && !busy && t - a.since < ASK_TIMEOUT_MS) {
           a.nextNudge = t + NUDGE_EVERY_MS
@@ -425,11 +596,11 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
         }
       }
       // Waiting on the agent is not silence: the user is waiting on us.
-      if (asks.current.size || busy) { lastActivity.current = t; return }
+      if (asks.current.size || busy) return
       if (t - lastActivity.current >= idleMs) end('idle')
     }, 1000)
     return () => clearInterval(id)
-  }, [live, idleMs, requestResponse, end])
+  }, [live, idleMs, requestResponse, end, park])
 
   // The orb reacts to whichever side is louder; written straight to a CSS
   // variable so React doesn't re-render 60 times a second.
@@ -454,7 +625,8 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
     setMutedState(m)
   }, [])
 
-  const elapsedMs = startedAt ? (endedAt ?? now) - startedAt : 0
+  /** Minutes billed: only time with a socket open, so parked waits don't count. */
+  const elapsedMs = usedMs + (connectedAt !== null ? Math.max(0, now - connectedAt) : 0)
   const waitingSince = lines.reduce<number | null>((acc, l) => (l.who === 'tool' && l.state === 'pending' ? l.since : acc), null)
 
   return {

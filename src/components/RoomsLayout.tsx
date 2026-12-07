@@ -36,6 +36,9 @@ interface Props {
 
 const MAX_MOUNTED_ROOMS = 5
 
+/** What a deep link asks the room to do on arrival: dictate, or open voice mode. */
+type DeepLinkMode = 'listen' | 'voice'
+
 // Per app launch, not per mount — see the getLaunchUrl call below.
 let launchUrlConsumed = false
 
@@ -553,16 +556,20 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
 
   // Native deep links:
   // - construct://listen?room=... from the Control Center "Listen" control.
+  // - construct://voice?room=... from the Action Button (ListenInLobbyIntent),
+  //   which has already started the mic natively (VoicePreroll.swift).
   // - construct://room?room=... from notification taps.
   // The listener attaches immediately (a cold launch from the control can
   // deliver the URL before the client is ready); the navigation is queued
   // in pendingDeepLinkRef and applied once clientReady flips true.
-  const pendingDeepLinkRef = useRef<{ room: string, listen: boolean } | null>(null)
+  const pendingDeepLinkRef = useRef<{ room: string, mode?: DeepLinkMode } | null>(null)
   const clientReadyRef = useRef(false)
   clientReadyRef.current = clientReady
 
-  const goToRoom = useCallback((room: string, listen = false) => {
-    const query = listen ? `?listen=${Date.now()}` : ''
+  const goToRoom = useCallback((room: string, mode?: DeepLinkMode) => {
+    // ChatView acts on the param once and strips it; the timestamp is what
+    // makes a second press of the same control a new navigation.
+    const query = mode ? `?${mode}=${Date.now()}` : ''
     // A deep link is a deliberate tap, so it overrides the back suppression.
     lastBack = null
     // Replace whatever we launched into with the room list, then push the room
@@ -576,14 +583,14 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     if (!Capacitor.isNativePlatform()) return
 
     const handleUrl = (url: string) => {
-      const match = url.match(/^construct:\/\/(listen|room)\?room=([^&]+)/)
+      const match = url.match(/^construct:\/\/(listen|room|voice)\?room=([^&]+)/)
       if (!match) return
       const action = match[1]!
       const room = decodeURIComponent(match[2]!)
-      const listen = action === 'listen'
+      const mode = action === 'room' ? undefined : (action as DeepLinkMode)
       // Ready → navigate now (warm); otherwise queue for the drain effect (cold).
-      if (clientReadyRef.current) goToRoom(room, listen)
-      else pendingDeepLinkRef.current = { room, listen }
+      if (clientReadyRef.current) goToRoom(room, mode)
+      else pendingDeepLinkRef.current = { room, mode }
     }
 
     const sub = CapacitorApp.addListener('appUrlOpen', ({ url }) => handleUrl(url))
@@ -605,9 +612,9 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
 
   useEffect(() => {
     if (!clientReady || !pendingDeepLinkRef.current) return
-    const { room, listen } = pendingDeepLinkRef.current
+    const { room, mode } = pendingDeepLinkRef.current
     pendingDeepLinkRef.current = null
-    goToRoom(room, listen)
+    goToRoom(room, mode)
   }, [clientReady, goToRoom])
 
   return (

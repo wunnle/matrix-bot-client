@@ -1061,25 +1061,30 @@ struct SendToLobbyIntent: AppIntent {
     }
 }
 
-/// Opens Construct over a Siri-style listening overlay (LobbyVoice.swift):
-/// talk, it sends to the Lobby on a pause, then shows and reads the expert's
-/// answer. Use this on the Action Button for one press → talking. Before the
-/// app has a homeserver session saved it falls back to the in-chat dictation
-/// (the same construct://listen path as the Control Center "Listen" control).
+/// Opens the Lobby in voice mode (src/components/VoiceMode.tsx): a real
+/// conversation with the room's agent through xAI's realtime API, with
+/// barge-in, rather than the one-shot dictate-and-read overlay this used to
+/// present (LobbyVoice.swift, now unused). Use it on the Action Button for one
+/// press → talking.
+///
+/// The mic is opened here, before the WebView exists, because the web side
+/// needs a WebView, a Matrix client, a token and a socket before it can
+/// listen; voice mode collects what this heard meanwhile (VoicePreroll.swift).
 @available(iOS 17.0, *)
 struct ListenInLobbyIntent: AppIntent {
     static let title: LocalizedStringResource = "Listen in Lobby"
-    static let description = IntentDescription("Open the Lobby and start dictating a message.")
+    static let description = IntentDescription("Open the Lobby and talk to it.")
     static let openAppWhenRun = true
 
     init() {}
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        if LobbyVoice.canRun {
-            LobbyVoice.present()
-        } else if let url = LobbyVoice.lobbyURL("listen") {
+        VoicePreroll.shared.start()
+        if let url = LobbyVoice.lobbyURL("voice") {
             await UIApplication.shared.open(url)
+        } else {
+            VoicePreroll.shared.stop(releaseSession: true)
         }
         return .result()
     }

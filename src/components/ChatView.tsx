@@ -1339,6 +1339,31 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     setSearchParams,
   ])
 
+  // ?voice=<ts> — construct://voice from the Action Button landed here: open
+  // voice mode without a tap. Making the AudioContext outside a gesture is
+  // only safe because the app's WebView allows it (Capacitor clears
+  // mediaTypesRequiringUserActionForPlayback); where a browser refuses, the
+  // session says so instead of listening to silence. The mic is already
+  // running natively by now — useVoiceSession collects what it heard, so the
+  // words spoken during the launch are not lost.
+  useEffect(() => {
+    if (!isFocused) return
+    if (!searchParams.get('voice')) return
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        next.delete('voice')
+        return next
+      },
+      { replace: true },
+    )
+    stopDictation()
+    // Deferred like the dictation effect above, and for the same reason: the
+    // AudioContext and the socket should not open inside the render that
+    // mounted the room. No words are lost waiting a beat — the native
+    // pre-roll is still holding everything the mic heard.
+    setTimeout(() => setVoiceCtx((ctx) => ctx ?? createVoiceAudioContext()), 0)
+  }, [isFocused, searchParams, setSearchParams, stopDictation])
 
   // follow: false is for the quick-command pills, which you tap from wherever
   // you are reading. The sent message lands at the end without taking you there.

@@ -6,6 +6,7 @@ import {
   VOICE_RATE, addCaptureWorklet, analyserLevel, fromBase64PCM16, releaseAudioSession, toBase64PCM16,
 } from '../lib/voice/audio'
 import { ASK_TIMEOUT_MS, askRoom, type AskResult } from '../lib/voice/askRoom'
+import { discardPreroll, takePreroll, type Preroll } from '../lib/voice/preroll'
 
 // Voice mode (BEN-390): xAI's Grok Voice Agent API is the ears and mouth, the
 // room's own agent is the brain. One WebSocket, PCM16 @ 24 kHz both ways,
@@ -38,6 +39,9 @@ const WAKE_RMS = 0.04
 const WAKE_CHUNKS = 3
 /** Mic audio kept from before the wake trigger, so the first words aren't lost. */
 const PREROLL_CHUNKS = 6
+/** Ceiling on mic audio held while there is no socket to send it on (10 s), so a
+    slow connect can't hand the server minutes of room noise as one turn. */
+const HELD_MAX_CHUNKS = 100
 
 export type VoiceStatus =
   | 'connecting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'waiting' | 'ended' | 'error'
@@ -144,9 +148,13 @@ interface Options {
   getToken?: () => Promise<string>
   /** Silence before hanging up; the dev harness shortens it. */
   idleMs?: number
+  /** Mic audio from before this screen existed; the dev harness fakes it. */
+  preroll?: () => Promise<Preroll | null>
 }
 
-export function useVoiceSession({ client, roomId, roomName, getToken = mintSecret, idleMs = IDLE_HANGUP_MS }: Options) {
+export function useVoiceSession({
+  client, roomId, roomName, getToken = mintSecret, idleMs = IDLE_HANGUP_MS, preroll = takePreroll,
+}: Options) {
   const [status, setStatus] = useState<VoiceStatus>('connecting')
   const [error, setError] = useState('')
   const [lines, setLines] = useState<VoiceLine[]>([])
@@ -168,6 +176,8 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
   const itemRef = useRef<{ id: string; start: number } | null>(null)
   const responseActive = useRef(false)
   const wantResponse = useRef<Record<string, unknown> | null>(null)
+  /** A response.create we have sent that the server hasn't confirmed with response.created. */
+  const createPending = useRef(false)
   const userSpeaking = useRef(false)
   const lastActivity = useRef(0)
   const nudgeAt = useRef(0)
@@ -182,7 +192,8 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
   const phase = useRef<'live' | 'parked' | 'waking'>('live')
   /** Function calls opened on the current socket; an answer to one of these goes back as its output. */
   const callsOnSocket = useRef(new Set<string>())
-  /** Mic chunks not sent yet: the pre-roll while parked, everything while waking. */
+  /** Mic chunks not sent yet: the pre-roll while parked, everything heard while
+      a socket is opening (waking, or the first connect). */
   const heldAudio = useRef<Float32Array[]>([])
   const loudRun = useRef(0)
   /** Things to do once the reopened socket is up. */
@@ -220,6 +231,7 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
       return
     }
     responseActive.current = true // the server's response.created confirms it
+    createPending.current = true
     send(Object.keys(response).length ? { type: 'response.create', response } : { type: 'response.create' })
   }, [send])
 
@@ -283,6 +295,7 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
     itemRef.current = null
     cursorRef.current = 0
     responseActive.current = false
+    createPending.current = false
     wantResponse.current = null
   }, [stopClock])
 
@@ -309,6 +322,9 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
   const end = useCallback((reason: Exclude<EndReason, null> = 'user', message = '') => {
     if (!ctxRef.current && !wsRef.current) return
     teardown()
+    // A native pre-roll leaves the audio session active for the handover; this
+    // is where it goes back. A no-op when there was no pre-roll.
+    void discardPreroll()
     setEndReason(reason)
     if (message) setError(message)
     setStatus(reason === 'error' ? 'error' : 'ended')
@@ -403,6 +419,7 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
         break
       case 'response.created':
         responseActive.current = true
+        createPending.current = false
         break
       case 'response.output_audio.delta':
         lastActivity.current = Date.now()
@@ -422,6 +439,7 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
         break
       case 'response.done': {
         responseActive.current = false
+        createPending.current = false
         lastActivity.current = Date.now()
         const queued = wantResponse.current
         wantResponse.current = null
@@ -433,10 +451,18 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
       }
       case 'error': {
         const text = JSON.stringify(ev.error ?? ev)
+        // A response.create the server refuses never gets a response.done, so
+        // the optimistic flag has to come off here. Left on, the session looks
+        // busy for good: no parking, no idle hang-up, minutes burning on an
+        // open socket until Sinan hits End.
+        const refusedCreate = createPending.current
+        if (refusedCreate) {
+          responseActive.current = false
+          createPending.current = false
+        }
         // Cancelling a finished response is harmless noise, and a nudge the
         // server won't take while a tool call is open is not worth a banner.
-        const nudgeRefused = Date.now() - nudgeAt.current < 3000
-        if (nudgeRefused) responseActive.current = false
+        const nudgeRefused = refusedCreate && Date.now() - nudgeAt.current < 3000
         if (nudgeRefused || /cancel/i.test(text)) break
         setError(ev.error?.message ?? text)
         break
@@ -516,6 +542,18 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser has no microphone access.')
       if (!ctx.audioWorklet) throw new Error('This browser has no AudioWorklet support.')
+      // The Action Button opened the mic before this screen existed. Collect
+      // what it heard first: that hands the mic back, and two capture paths in
+      // one process would fight over the audio session. The chunks are the
+      // worklet's own shape, so they just join the queue the socket flushes.
+      const pre = await preroll()
+      if (ctxRef.current !== ctx) return // ended meanwhile
+      if (pre) {
+        for (const chunk of pre.chunks) heldAudio.current.push(fromBase64PCM16(chunk))
+        if (heldAudio.current.length > HELD_MAX_CHUNKS) {
+          heldAudio.current.splice(0, heldAudio.current.length - HELD_MAX_CHUNKS)
+        }
+      }
       const [stream, token] = await Promise.all([
         navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
@@ -524,8 +562,16 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
       ])
       // Already asked for in the opening tap. Not awaited: where the browser
       // won't allow it the promise never settles, and the session should
-      // still come up (and resume with the next tap) rather than hang.
+      // still come up (and resume with the next tap) rather than hang. Which
+      // is also why the check below is on a timer: a context that never
+      // starts would look connected and hear nothing, and voice mode opened
+      // from a deep link (?voice) never had a tap to start it.
       void ctx.resume().catch(() => {})
+      setTimeout(() => {
+        if (ctxRef.current === ctx && ctx.state !== 'running') {
+          setError('The browser kept audio suspended. End the call and tap Talk again.')
+        }
+      }, 1000)
       if (ctxRef.current !== ctx) { stream.getTracks().forEach((t) => t.stop()); return } // ended meanwhile
       streamRef.current = stream
 
@@ -547,22 +593,29 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
       outAnRef.current = outAn
 
       cap.port.onmessage = (e: MessageEvent<Float32Array>) => {
+        if (!ctxRef.current) return // the session is over; the worklet hasn't stopped yet
         const ws = wsRef.current
         if (phase.current === 'live' && ws?.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'input_audio_buffer.append', audio: toBase64PCM16(e.data) }))
           return
         }
-        if (phase.current === 'waking') { heldAudio.current.push(e.data); return }
-        if (phase.current !== 'parked') return
-        // Parked: keep a short pre-roll and wake on sustained speech.
-        heldAudio.current.push(e.data)
-        if (heldAudio.current.length > PREROLL_CHUNKS) heldAudio.current.shift()
-        loudRun.current = rms(e.data) >= WAKE_RMS ? loudRun.current + 1 : 0
-        if (loudRun.current >= WAKE_CHUNKS) {
-          loudRun.current = 0
-          setStatus('hearing')
-          wake()
+        if (phase.current === 'parked') {
+          // Keep a short pre-roll and wake on sustained speech.
+          heldAudio.current.push(e.data)
+          if (heldAudio.current.length > PREROLL_CHUNKS) heldAudio.current.shift()
+          loudRun.current = rms(e.data) >= WAKE_RMS ? loudRun.current + 1 : 0
+          if (loudRun.current >= WAKE_CHUNKS) {
+            loudRun.current = 0
+            setStatus('hearing')
+            wake()
+          }
+          return
         }
+        // Waking, or the first socket still opening: hold what the mic hears so
+        // the opening words survive the connect, capped so a slow one can't
+        // flush minutes of audio at the server in a single turn.
+        heldAudio.current.push(e.data)
+        if (heldAudio.current.length > HELD_MAX_CHUNKS) heldAudio.current.shift()
       }
 
       spareToken.current = { value: token, at: Date.now() }
@@ -572,7 +625,7 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
       const msg = err instanceof Error ? err.message : String(err)
       end('error', /denied|NotAllowed/i.test(msg) ? 'Microphone access was denied.' : msg)
     }
-  }, [teardown, getToken, connect, wake, end])
+  }, [teardown, getToken, connect, wake, end, preroll])
 
   // One clock drives the timer display, parking, idle hang-up and "still working" nudges.
   const live = status !== 'ended' && status !== 'error'
@@ -618,7 +671,9 @@ export function useVoiceSession({ client, roomId, roomName, getToken = mintSecre
     return () => cancelAnimationFrame(raf)
   }, [])
 
-  useEffect(() => teardown, [teardown])
+  // Closing voice mode with the X unmounts without going through end(), so the
+  // pre-roll's audio session has to be given back here too.
+  useEffect(() => () => { teardown(); void discardPreroll() }, [teardown])
 
   const setMuted = useCallback((m: boolean) => {
     streamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !m })

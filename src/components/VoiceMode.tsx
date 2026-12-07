@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type * as sdk from 'matrix-js-sdk'
 import { useVoiceSession, type VoiceStatus } from '../hooks/useVoiceSession'
 import { createVoiceAudioContext } from '../lib/voice/audio'
+import type { Preroll } from '../lib/voice/preroll'
 import { hapticTick } from '../lib/haptics'
 
 // Full-screen voice mode for a room (BEN-390). Opened from the header's voice
@@ -32,15 +33,17 @@ interface Props {
   /** Dev harness only: a fake xAI client secret. */
   getToken?: () => Promise<string>
   idleMs?: number
+  /** Dev harness only: fake mic audio from before the screen opened. */
+  preroll?: () => Promise<Preroll | null>
   /** Made in the tap that opened voice mode. */
   audioContext: AudioContext
   onClose: () => void
 }
 
-export default function VoiceMode({ client, roomId, roomName, audioContext, onClose, getToken, idleMs }: Props) {
+export default function VoiceMode({ client, roomId, roomName, audioContext, onClose, getToken, idleMs, preroll }: Props) {
   const {
     status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now, start, end, orbRef,
-  } = useVoiceSession({ client, roomId, roomName, getToken, idleMs })
+  } = useVoiceSession({ client, roomId, roomName, getToken, idleMs, preroll })
   const logRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => { void start(audioContext) }, [start, audioContext])

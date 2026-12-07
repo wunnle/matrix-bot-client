@@ -130,6 +130,13 @@ if (!real) {
 
 const fakeToken = async () => 'fake'
 
+// ?preroll=<ms>: pretend the Action Button's native capture heard this much
+// before the screen opened (VoicePreroll.swift), in the same 100 ms chunks.
+const prerollMs = Number(new URLSearchParams(location.search).get('preroll')) || 0
+const fakePreroll = async () => (prerollMs
+  ? { chunks: Array.from({ length: Math.round(prerollMs / 100) }, () => tone(100)), capturedMs: prerollMs, droppedMs: 0 }
+  : null)
+
 export default function VoiceHarness() {
   const [ctx, setCtx] = useState<AudioContext | null>(null)
   const [client] = useState(fakeClient)
@@ -138,7 +145,8 @@ export default function VoiceHarness() {
       <button type="button" id="open-voice" onClick={() => setCtx(createVoiceAudioContext())}>Open voice mode</button>
       {ctx && (
         <VoiceMode client={client} roomId="!demo:example.org" roomName="Home" audioContext={ctx} onClose={() => setCtx(null)}
-          getToken={real ? undefined : fakeToken} idleMs={idleMs} />
+          getToken={real ? undefined : fakeToken} idleMs={idleMs}
+          preroll={real ? undefined : fakePreroll} />
       )}
     </div>
   )

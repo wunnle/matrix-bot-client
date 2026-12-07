@@ -123,4 +123,31 @@ assert.equal(ws.r.agentWakePending,undefined,'a parent blocked on the user keeps
 ws.p.agentWakePending = false
 waker.schedule('p'); await tick(40)
 assert.equal(wakeStarts.length,1,'a turn that already carried the reports cancels the wake')
+// An independent agent is a top-level room: no lineage parent, no reports, no wakes.
+const indep = {lead:{provider:'claude'}, kid:{parentRoomId:'lead',agentTitle:'Kid',agentStatus:'working'}}
+const indepEvents = []; const indepWoken = []; const indepRuns = []
+const indepFamily = createAgentFamily({sessions:indep,save(){},spawn:async()=>({room_id:'solo'}),start:(id,p)=>indepRuns.push(id),
+  publish:async(id,content)=>indepEvents.push({id,content}),notify:async(id,text)=>indepEvents.push({id,text}),wake:id=>indepWoken.push(id)})
+await assert.rejects(()=>indepFamily.spawn('lead',{task_key:'x',title:'X',prompt:'p',mode:'detached'}),/mode/)
+const solo = await indepFamily.spawn('lead',{task_key:'solo',title:'Solo',prompt:'Do a separate thing',mode:'independent'})
+assert.equal(solo.mode,'independent')
+assert.equal(solo.parent_room_id,null,'the UI files it at top level')
+assert.equal(indep.solo.parentRoomId,undefined)
+assert.equal(indep.solo.spawnedFromRoomId,'lead')
+assert.equal(indep.solo.rootRoomId,'solo')
+assert.deepEqual(indepRuns,['solo'])
+assert.ok(indepEvents.some(e=>e.id==='solo'&&e.content?.spawned_from_room_id==='lead'))
+assert.ok(indepEvents.some(e=>e.id==='lead'&&/won't report back/.test(e.text)))
+assert.equal((await indepFamily.spawn('lead',{task_key:'solo',title:'Again',prompt:'dup',mode:'independent'})).room_id,'solo','task_key still dedupes')
+assert.deepEqual(indepFamily.list('lead').map(c=>c.mode).sort(),['child','independent'])
+await indepFamily.working('solo')
+assert.equal(indep.solo.agentStatus,'working','status tracked for capacity')
+const before = indepEvents.length
+await indepFamily.report('kid','done','Kid finished')
+assert.deepEqual(indepWoken,['lead'],'a busy independent agent does not hold back its sibling children')
+await indepFamily.report('solo','done','Solo finished')
+assert.equal(indep.solo.agentStatus,'done')
+assert.deepEqual(indepWoken,['lead'],'an independent agent never wakes the room that started it')
+assert.ok(!indepEvents.slice(before).some(e=>e.id==='lead'&&/Solo finished/.test(e.text??'')),'and never reports there')
+assert.ok(!indep.lead.agentReports.some(r=>r.child_room_id==='solo'))
 console.log('agent-family: persistent lineage, idempotency, quota pause, authorization, recovery, reports and parent wakes OK')

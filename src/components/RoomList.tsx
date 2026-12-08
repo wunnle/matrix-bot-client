@@ -4,7 +4,7 @@ import { DndContext, PointerSensor, TouchSensor, closestCenter, useSensor, useSe
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import type { AuthState } from '../types'
-import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, cacheRooms, getClient, getRoomOrder, getRemoteRoomOrder, setRoomOrder, cacheRoomOrder, applyRoomOrder, ROOM_ORDER_EVENT, getRoomUnreadCount, isInvite, acceptInvite, toRoomSummary, toRoomSummaries, listedRoomsKey, sendErrorMessage, type RoomSummary } from '../lib/matrix'
+import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, lastActivityTs, byRecentActivity, cacheRooms, getClient, getRoomOrder, getRemoteRoomOrder, setRoomOrder, cacheRoomOrder, applyRoomOrder, ROOM_ORDER_EVENT, getRoomUnreadCount, isInvite, acceptInvite, toRoomSummary, toRoomSummaries, listedRoomsKey, sendErrorMessage, type RoomSummary } from '../lib/matrix'
 import { seedAgentPills, backfillAgentPills, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom } from '../lib/roomMeta'
 import { canSpawnFrom, ensureSpawnHostRoom, spawnAgentRoom } from '../lib/spawnAgent'
 import SpawnSheet from './SpawnSheet'
@@ -324,14 +324,14 @@ export default function RoomList({
   }
   const inScope = (r: RoomSummary) => (r.scope ?? 'personal') === activeScope
   const agentRooms = useMemo(
-    () => agentTree(joinedRooms.filter((r) => r.agent && !r.archived && inScope(r)).sort((a, b) => (b.lastTs ?? 0) - (a.lastTs ?? 0))),
+    () => agentTree(joinedRooms.filter((r) => r.agent && !r.archived && inScope(r)).sort(byRecentActivity)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [joinedRooms, activeScope],
   )
   // Archived with !end: out of the way, below the agents, folded by default.
   // A message in one brings it back up; left alone the bot ends it.
   const archivedRooms = useMemo(
-    () => agentTree(joinedRooms.filter((r) => r.agent && r.archived && inScope(r)).sort((a, b) => (b.lastTs ?? 0) - (a.lastTs ?? 0))),
+    () => agentTree(joinedRooms.filter((r) => r.agent && r.archived && inScope(r)).sort(byRecentActivity)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [joinedRooms, activeScope],
   )
@@ -512,13 +512,14 @@ export default function RoomList({
       if (type !== 'm.room.message' && type !== 'm.room.encrypted') return
       const newCount = onScreenRef.current.includes(room.roomId) ? 0 : getRoomUnreadCount(room, auth.userId)
       const last = lastPreviewMessage(room)
+      const activeTs = lastActivityTs(room)
       setRooms((prev) => {
         let changed = false
         const next = prev.map((r) => {
           if (r.roomId !== room.roomId) return r
-          if (r.unreadCount === newCount && r.lastMessage === last?.body && r.lastTs === last?.ts) return r
+          if (r.unreadCount === newCount && r.lastMessage === last?.body && r.lastTs === last?.ts && r.activeTs === activeTs) return r
           changed = true
-          return { ...r, unreadCount: newCount, lastMessage: last?.body, lastTs: last?.ts }
+          return { ...r, unreadCount: newCount, lastMessage: last?.body, lastTs: last?.ts, activeTs }
         })
         return changed ? next : prev
       })
@@ -672,9 +673,9 @@ export default function RoomList({
           let patched = false
           const next = prev.map((r) => {
             const f = byId.get(r.roomId)
-            if (!f || (f.name === r.name && f.agent === r.agent && f.archived === r.archived && f.lastMessage === r.lastMessage && f.lastTs === r.lastTs)) return r
+            if (!f || (f.name === r.name && f.agent === r.agent && f.archived === r.archived && f.lastMessage === r.lastMessage && f.lastTs === r.lastTs && f.activeTs === r.activeTs)) return r
             patched = true
-            return { ...r, name: f.name, agent: f.agent, archived: f.archived, lastMessage: f.lastMessage, lastTs: f.lastTs }
+            return { ...r, name: f.name, agent: f.agent, archived: f.archived, lastMessage: f.lastMessage, lastTs: f.lastTs, activeTs: f.activeTs }
           })
           return patched ? next : prev
         }

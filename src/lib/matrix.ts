@@ -70,6 +70,9 @@ export interface RoomSummary {
   name: string
   lastMessage?: string
   lastTs?: number
+  /** Newest event of any kind, so rooms whose recent history has no previewable
+   *  message (only tool progress, edits, state) still sort by when they were used. */
+  activeTs?: number
   /** A Claude Code / Codex agent room: listed as a chat row, not an app tile. */
   agent?: boolean
   /** Archived with !end: listed under "Archived" until a message brings it back. */
@@ -248,6 +251,17 @@ export function lastPreviewMessage(room: sdk.Room): { body: string; ts: number }
   return undefined
 }
 
+export function lastActivityTs(room: sdk.Room): number | undefined {
+  const ts = room.getLastActiveTimestamp()
+  return ts > 0 ? ts : undefined
+}
+
+// Last used first. Falls back to the preview message's time for rooms that
+// have no live timeline loaded yet.
+export function byRecentActivity(a: RoomSummary, b: RoomSummary): number {
+  return (b.activeTs ?? b.lastTs ?? 0) - (a.activeTs ?? a.lastTs ?? 0)
+}
+
 export function toRoomSummary(room: sdk.Room, userId: string): RoomSummary {
   const invited = room.getMyMembership() === 'invite'
   const last = invited ? undefined : lastPreviewMessage(room)
@@ -259,6 +273,7 @@ export function toRoomSummary(room: sdk.Room, userId: string): RoomSummary {
     parentAgentRoomId: room.currentState.getStateEvents('com.construct.agent.lineage', '')?.getContent()?.parent_room_id ?? undefined,
     lastMessage: last?.body,
     lastTs: last?.ts,
+    activeTs: invited ? undefined : lastActivityTs(room),
     agent: room.currentState.getStateEvents('m.room.create', '')?.getContent()?.type === AGENT_ROOM_TYPE,
     // The bot sets it on !end and empties it when the room is used again.
     archived: room.currentState.getStateEvents(ARCHIVED_EVENT, '')?.getContent()?.archived_at != null,

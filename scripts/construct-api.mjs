@@ -15,6 +15,7 @@
  *
  *   /api/<route>     the Vercel handler of the same name (ROUTES below)
  *   /device-token    mints a device token (BEN-378, see api/_device-token.js)
+ *   /voice-snapshot  voice mode's context snapshot (BEN-390, voice-snapshot.mjs)
  *
  * Config, read before the handlers load (they read process.env at import):
  *   ~/.hermes/.env                   CONSTRUCT_INTENT_SECRET → INTENT_SECRET
@@ -175,6 +176,25 @@ async function parseBody(req) {
   return raw;
 }
 
+/**
+ * GET /voice-snapshot (BEN-390): a few hundred tokens of calendar, home,
+ * reminders and Linear state that voice mode reads at session start. Pi-only
+ * (it calls the Hermes helpers), read-only, cached ~45 s, and authed like
+ * the intent endpoints. See voice-snapshot.mjs.
+ */
+const { cors } = await import("../api/_cors.js");
+const { authorized } = await import("../api/_auth.js");
+const { voiceSnapshot, startVoiceSnapshot } = await import("./voice-snapshot.mjs");
+startVoiceSnapshot();
+
+async function voiceSnapshotRoute(req, res) {
+  if (cors(req, res)) return;
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "GET") return res.status(405).json({ error: "method not allowed" });
+  if (!(await authorized(req))) return res.status(401).json({ error: "unauthorized" });
+  return res.status(200).json(await voiceSnapshot());
+}
+
 const handlers = new Map();
 async function handlerFor(route) {
   if (!handlers.has(route)) {
@@ -242,6 +262,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (path === "/device-token") return await deviceToken(req, res);
     if (path === NOTIFY_PATH) return await notify(req, res);
+    if (path === "/voice-snapshot") return await voiceSnapshotRoute(req, res);
     const route = path.match(/^\/api\/([a-z-]+)$/)?.[1];
     if (!route || !ROUTES.has(route)) return res.status(404).json({ error: "not found" });
     const { fn, rawBody } = await handlerFor(route);

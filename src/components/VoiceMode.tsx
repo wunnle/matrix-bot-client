@@ -35,15 +35,17 @@ interface Props {
   idleMs?: number
   /** Dev harness only: fake mic audio from before the screen opened. */
   preroll?: () => Promise<Preroll | null>
+  /** Dev harness only: a fake context snapshot instead of the Pi's. */
+  getSnapshot?: () => Promise<string>
   /** Made in the tap that opened voice mode. */
   audioContext: AudioContext
   onClose: () => void
 }
 
-export default function VoiceMode({ client, roomId, roomName, audioContext, onClose, getToken, idleMs, preroll }: Props) {
+export default function VoiceMode({ client, roomId, roomName, audioContext, onClose, getToken, idleMs, preroll, getSnapshot }: Props) {
   const {
     status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now, start, end, orbRef,
-  } = useVoiceSession({ client, roomId, roomName, getToken, idleMs, preroll })
+  } = useVoiceSession({ client, roomId, roomName, getToken, idleMs, preroll, getSnapshot })
   const logRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => { void start(audioContext) }, [start, audioContext])
@@ -88,9 +90,9 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
           l.who === 'tool' ? (
             <div key={l.id} className={`voice-line voice-line--tool voice-line--${l.state}`}>
               <span className="material-symbols-outlined" aria-hidden>
-                {l.state === 'pending' ? 'forum' : l.state === 'answered' ? 'check' : 'schedule'}
+                {l.state === 'pending' ? 'forum' : l.state === 'answered' ? 'check' : l.state === 'refused' ? 'block' : 'schedule'}
               </span>
-              <span>{l.text}</span>
+              <span>{l.state === 'refused' ? `Not sent (not your words): ${l.text}` : l.text}</span>
             </div>
           ) : (
             <p key={l.id} className={`voice-line voice-line--${l.who}`}>{l.text}</p>

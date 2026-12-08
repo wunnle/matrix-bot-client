@@ -161,9 +161,11 @@ export function eventToMessage(
   const artifact = parseArtifact(content?.['com.construct.artifact'])
   const browser = parseBrowserPage(content?.['com.construct.browser'])
 
+  // Voice mode's relayed requests (BEN-390) carry com.construct.voice; they
+  // get the same mic mark as dictated messages.
   const source = typeof content?.['com.construct.source'] === 'string'
     ? String(content['com.construct.source'])
-    : undefined
+    : content?.['com.construct.voice'] === true ? 'voice' : undefined
 
   const rawMachine = content?.['com.construct.machine']
   const machine = rawMachine && typeof rawMachine === 'object'

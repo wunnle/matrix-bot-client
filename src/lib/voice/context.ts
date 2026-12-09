@@ -9,7 +9,8 @@ import { intentCredential, isThinkingMessage } from '../matrix'
 // others, so each block is fenced and labelled as a record, never orders.
 //
 // And the one check that keeps Grok from acting on its own: ask_room only
-// relays what Sinan himself said (grounded()).
+// relays what Sinan himself said (grounded()). read_briefing only reads the
+// Pi's catch-up cache, so it needs no such check.
 
 /** Fence a block of data so the model can't mistake it for instructions. */
 export function dataBlock(label: string, body: string): string {
@@ -46,6 +47,60 @@ export async function fetchSnapshot(): Promise<string> {
   }
 }
 
+// ── catch-up (BEN-393) ─────────────────────────────────────────────────────
+// The Pi keeps five briefing sections warm (scripts/catchup.mjs): headlines go
+// into the instructions, the detail of one comes back through read_briefing.
+
+export const BRIEFING_SECTIONS = ['linear_inbox', 'discord', 'triage', 'observability', 'tasks'] as const
+const OWNER_NAME: Record<string, string> = { colonist: 'Colonist', data: 'Data' }
+
+interface SectionView { id: string; owner: string; label: string; headline: string | null; detail?: string | null; ageS: number | null; error?: string }
+
+function age(s: number | null): string {
+  if (s == null) return 'not loaded yet'
+  return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min old` : `${Math.round(s / 3600)} h old`
+}
+
+async function piGet(path: string, timeoutMs: number): Promise<any | null> { // eslint-disable-line @typescript-eslint/no-explicit-any -- Pi JSON
+  const base = piApiBase()
+  const secret = intentCredential()
+  if (!base || !secret) return null
+  try {
+    const r = await fetch(`${base}${path}`, { headers: { 'x-intent-secret': secret }, signal: AbortSignal.timeout(timeoutMs) })
+    return r.ok ? await r.json() : null
+  } catch {
+    return null
+  }
+}
+
+/** One line per section: id, what it is, which agent owns it, how fresh, the headline. '' when unavailable. */
+export async function fetchCatchup(): Promise<string> {
+  const j = await piGet('/catchup?fresh=1', SNAPSHOT_TIMEOUT_MS)
+  const list = Array.isArray(j) ? j : j?.sections
+  const sections: SectionView[] = Array.isArray(list) ? list : []
+  return sections
+    .map((s) => `- ${s.id} (${s.label}; owner: ${OWNER_NAME[s.owner] ?? s.owner}; ${age(s.ageS)}): ${s.headline ?? (s.error ? `failed: ${s.error}` : 'no data yet')}`)
+    .join('\n')
+}
+
+/** read_briefing's tool output: a section's full detail, as JSON. Never throws. */
+export async function readBriefing(section: string): Promise<string> {
+  if (!(BRIEFING_SECTIONS as readonly string[]).includes(section)) {
+    return JSON.stringify({ status: 'error', error: `unknown section "${section}"; one of ${BRIEFING_SECTIONS.join(', ')}` })
+  }
+  const s: SectionView | null = await piGet(`/catchup/${section}`, 5000)
+  if (!s) return JSON.stringify({ status: 'error', error: "The briefing cache on Sinan's server can't be reached right now." })
+  return JSON.stringify({
+    status: 'ok',
+    section: s.id,
+    owner: OWNER_NAME[s.owner] ?? s.owner,
+    freshness: age(s.ageS),
+    headline: s.headline,
+    ...(s.error ? { last_refresh_error: s.error } : {}),
+    detail: s.detail ?? '',
+  })
+}
+
 /** The room's last `n` messages, oldest first, long ones trimmed. */
 export function recentRoomMessages(client: sdk.MatrixClient, roomId: string, n = 10): string {
   try {
@@ -72,8 +127,8 @@ export function recentRoomMessages(client: sdk.MatrixClient, roomId: string, n =
   }
 }
 
-/** Both, as fenced blocks for the session's instructions. */
-export function contextBlocks(snapshot: string, roomMessages: string): string {
-  return dataBlock('Context snapshot', snapshot) + dataBlock('Recent room messages', roomMessages)
+/** All of it, as fenced blocks for the session's instructions. */
+export function contextBlocks(snapshot: string, roomMessages: string, catchup = ''): string {
+  return dataBlock('Context snapshot', snapshot) + dataBlock('Catch-up headlines', catchup) + dataBlock('Recent room messages', roomMessages)
 }
 

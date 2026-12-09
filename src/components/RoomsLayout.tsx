@@ -22,6 +22,7 @@ import { isAgentRoom } from '../lib/roomMeta'
 import { startPresenceHeartbeat, setActiveRoom } from '../lib/presence'
 import { clearRoomNotifications } from '../lib/clearRoomNotifications'
 import { apiUrl } from '../lib/apiUrl'
+import { JANE_ROOM_ID } from '../lib/voice/agents'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
 import {
@@ -557,6 +558,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   // Native deep links:
   // - construct://listen?room=... from the Control Center "Listen" control.
   // - construct://voice?room=... from the Action Button (ListenInLobbyIntent),
+  //   always opened in Jane's room (BEN-396), whatever room it names,
   //   which has already started the mic natively (VoicePreroll.swift).
   // - construct://room?room=... from notification taps.
   // The listener attaches immediately (a cold launch from the control can
@@ -586,7 +588,9 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
       const match = url.match(/^construct:\/\/(listen|room|voice)\?room=([^&]+)/)
       if (!match) return
       const action = match[1]!
-      const room = decodeURIComponent(match[2]!)
+      // The Action Button's voice link names the Lobby (native LobbyRoom.id);
+      // voice's home is Jane's room now (BEN-396), without a native rebuild.
+      const room = action === 'voice' ? JANE_ROOM_ID : decodeURIComponent(match[2]!)
       const mode = action === 'room' ? undefined : (action as DeepLinkMode)
       // Ready → navigate now (warm); otherwise queue for the drain effect (cold).
       if (clientReadyRef.current) goToRoom(room, mode)

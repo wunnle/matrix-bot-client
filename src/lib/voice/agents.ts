@@ -4,6 +4,11 @@ import type * as sdk from 'matrix-js-sdk'
 // expert with its own room on kafagoz.com; asking one posts Sinan's request
 // there, exactly as ask_room does in the current room.
 
+/** Jane's own room (BEN-396): every session's transcript lands here, and the
+    Action Button's voice deep link opens voice mode here, whatever room the
+    native side names. No agent of its own, so Jane asks the experts below. */
+export const JANE_ROOM_ID = '!214_E1KapF3pMiGR6OiNjsAyL0Cr_0nlwrC7xit-4rI'
+
 export interface VoiceAgent {
   id: 'colonist' | 'data' | 'scruffy'
   name: string

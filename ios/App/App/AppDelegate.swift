@@ -1061,8 +1061,11 @@ struct SendToLobbyIntent: AppIntent {
     }
 }
 
-/// Opens the Lobby in voice mode (src/components/VoiceMode.tsx): a real
-/// conversation with the room's agent through xAI's realtime API, with
+/// Opens voice mode (src/components/VoiceMode.tsx) in Jane's room: the URL
+/// still names the Lobby, but the web side sends every construct://voice link
+/// to Jane's room (BEN-396, RoomsLayout.tsx). The type keeps its old name so an
+/// Action Button already set to it keeps working. A real
+/// conversation with Jane through xAI's realtime API, with
 /// barge-in, rather than the one-shot dictate-and-read overlay this used to
 /// present (LobbyVoice.swift, now unused). Use it on the Action Button for one
 /// press → talking.
@@ -1072,8 +1075,8 @@ struct SendToLobbyIntent: AppIntent {
 /// listen; voice mode collects what this heard meanwhile (VoicePreroll.swift).
 @available(iOS 17.0, *)
 struct ListenInLobbyIntent: AppIntent {
-    static let title: LocalizedStringResource = "Listen in Lobby"
-    static let description = IntentDescription("Open the Lobby and talk to it.")
+    static let title: LocalizedStringResource = "Talk to Jane"
+    static let description = IntentDescription("Open voice mode and talk to Jane.")
     static let openAppWhenRun = true
 
     init() {}
@@ -1108,10 +1111,10 @@ struct ConstructShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: ListenInLobbyIntent(),
             phrases: [
-                "Listen in Lobby with \(.applicationName)",
-                "Open the Lobby in \(.applicationName)",
+                "Talk to Jane in \(.applicationName)",
+                "Catch me up in \(.applicationName)",
             ],
-            shortTitle: "Listen in Lobby",
+            shortTitle: "Talk to Jane",
             systemImageName: "waveform"
         )
     }

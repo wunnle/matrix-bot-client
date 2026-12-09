@@ -26,17 +26,32 @@ export type Grounding = { ok: true } | { ok: false; reason: string }
  * "salonun ışıklarını kapat" to "turn off the lights"), so for those it's
  * enough that he has just spoken; anything else has to be mostly his words.
  */
-export function grounded(request: string, turns: string[], freshTurn: boolean, fastPhrases: string[]): Grounding {
+/** Words of his own a "for this" request needs: the action ("create task"). */
+const MIN_OWN_WORDS = 2
+
+/*
+ * `heard` is what Jane said out loud just before (BEN-394): "create a task
+ * for this" points at it, and Sinan heard every word of it, so the details
+ * may come from there, as long as the action itself is in his words. Links
+ * don't count either way: Jane doesn't read URLs out, but a task may carry one.
+ */
+export function grounded(request: string, turns: string[], freshTurn: boolean, fastPhrases: string[], heard: string[] = []): Grounding {
   if (!turns.length) return { ok: false, reason: 'Sinan has not said anything yet' }
   const normalized = request.toLowerCase().replace(/[.!?]+$/, '').trim()
   if (fastPhrases.includes(normalized)) {
     return freshTurn ? { ok: true } : { ok: false, reason: 'Sinan has not asked for anything since the last request' }
   }
-  const asked = stems(request)
+  const asked = stems(request.replace(/\bhttps?:\/\/\S+/g, ' '))
   if (!asked.size) return { ok: false, reason: 'the request has no words' }
   const said = stems(turns.join(' '))
-  let hit = 0
-  for (const s of asked) if (said.has(s)) hit++
-  if (hit / asked.size >= MIN_OVERLAP) return { ok: true }
+  let own = 0
+  for (const s of asked) if (said.has(s)) own++
+  if (own / asked.size >= MIN_OVERLAP) return { ok: true }
+  if (own >= MIN_OWN_WORDS && heard.length) {
+    const told = stems(heard.join(' '))
+    let known = 0
+    for (const s of asked) if (said.has(s) || told.has(s)) known++
+    if (known / asked.size >= MIN_OVERLAP) return { ok: true }
+  }
   return { ok: false, reason: 'the request is not in Sinan\'s own words' }
 }

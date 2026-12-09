@@ -7,7 +7,7 @@ import {
 } from '../lib/voice/audio'
 import { ASK_TIMEOUT_MS, askRoom, type AskResult } from '../lib/voice/askRoom'
 import { discardPreroll, takePreroll, type Preroll } from '../lib/voice/preroll'
-import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCatchup, fetchSnapshot, readBriefing, recentRoomMessages } from '../lib/voice/context'
+import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCatchup, fetchSnapshot, readBriefing, recentRoomMessages, saveTranscript } from '../lib/voice/context'
 import { grounded } from '../lib/voice/grounding'
 
 // Voice mode (BEN-390): xAI's Grok Voice Agent API is the ears and mouth, the
@@ -371,16 +371,28 @@ export function useVoiceSession({
     releaseAudioSession()
   }, [dropSocket])
 
+  /** Post this session's transcript to the Jane room, once (BEN-396). */
+  const session = useRef({ startedAt: 0, saved: true })
+  const logTranscript = useCallback(() => {
+    if (session.current.saved) return
+    session.current.saved = true
+    saveTranscript({
+      roomId, roomName, startedAt: session.current.startedAt, endedAt: Date.now(),
+      lines: linesRef.current.map((l) => ({ who: l.who, text: l.text, ...(l.who === 'tool' ? { state: l.state } : {}) })),
+    })
+  }, [roomId, roomName])
+
   const end = useCallback((reason: Exclude<EndReason, null> = 'user', message = '') => {
     if (!ctxRef.current && !wsRef.current) return
     teardown()
+    logTranscript()
     // A native pre-roll leaves the audio session active for the handover; this
     // is where it goes back. A no-op when there was no pre-roll.
     void discardPreroll()
     setEndReason(reason)
     if (message) setError(message)
     setStatus(reason === 'error' ? 'error' : 'ended')
-  }, [teardown])
+  }, [teardown, logTranscript])
 
   const park = useCallback(() => {
     if (phase.current !== 'live' || !wsRef.current) return
@@ -631,6 +643,8 @@ export function useVoiceSession({
 
   const start = useCallback(async (ctx: AudioContext) => {
     teardown()
+    logTranscript() // a restart without an end: keep the previous session's history
+    session.current = { startedAt: Date.now(), saved: false }
     setError('')
     setEndReason(null)
     setUsedMs(0)
@@ -727,7 +741,7 @@ export function useVoiceSession({
       const msg = err instanceof Error ? err.message : String(err)
       end('error', /denied|NotAllowed/i.test(msg) ? 'Microphone access was denied.' : msg)
     }
-  }, [teardown, getToken, connect, wake, end, preroll, prefetchContext])
+  }, [teardown, logTranscript, getToken, connect, wake, end, preroll, prefetchContext])
 
   // One clock drives the timer display, parking, idle hang-up and "still working" nudges.
   const live = status !== 'ended' && status !== 'error'
@@ -775,7 +789,7 @@ export function useVoiceSession({
 
   // Closing voice mode with the X unmounts without going through end(), so the
   // pre-roll's audio session has to be given back here too.
-  useEffect(() => () => { teardown(); void discardPreroll() }, [teardown])
+  useEffect(() => () => { teardown(); logTranscript(); void discardPreroll() }, [teardown, logTranscript])
 
   const setMuted = useCallback((m: boolean) => {
     streamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !m })

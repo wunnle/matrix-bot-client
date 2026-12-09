@@ -101,6 +101,31 @@ export async function readBriefing(section: string): Promise<string> {
   })
 }
 
+// ── history (BEN-396) ──────────────────────────────────────────────────────
+
+export interface TranscriptLine { who: 'you' | 'grok' | 'tool'; text: string; state?: string }
+
+/** Hand a finished session's transcript to the Pi, which posts it into the
+    Jane room as Jane. keepalive, so it survives the screen closing. Best effort. */
+export function saveTranscript(t: { roomId: string; roomName: string; startedAt: number; endedAt: number; lines: TranscriptLine[] }): void {
+  const base = piApiBase()
+  const secret = intentCredential()
+  const lines = t.lines.filter((l) => l.text.trim())
+  if (!base || !secret || !lines.some((l) => l.who === 'you')) return
+  // keepalive bodies are capped at 64 KB: keep the end of a very long session.
+  const all = lines.map((l) => ({ who: l.who, text: l.text.slice(0, 1500), ...(l.state ? { state: l.state } : {}) }))
+  let body = JSON.stringify({ ...t, lines: all })
+  for (let keep = 120; body.length > 60_000 && keep >= 10; keep = Math.floor(keep / 2)) {
+    body = JSON.stringify({ ...t, lines: all.slice(-keep), cut: all.length - keep })
+  }
+  fetch(`${base}/voice-log`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-intent-secret': secret },
+    body,
+    keepalive: true,
+  }).catch(() => {})
+}
+
 /** The room's last `n` messages, oldest first, long ones trimmed. */
 export function recentRoomMessages(client: sdk.MatrixClient, roomId: string, n = 10): string {
   try {

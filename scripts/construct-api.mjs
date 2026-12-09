@@ -17,6 +17,7 @@
  *   /device-token    mints a device token (BEN-378, see api/_device-token.js)
  *   /voice-snapshot  voice mode's context snapshot (BEN-390, voice-snapshot.mjs)
  *   /catchup[/<id>]  the catch-up cache: headlines, or one section (BEN-392, catchup.mjs)
+ *   /voice-log       POST a voice session's transcript; posted as @jane in the Jane room (BEN-396)
  *
  * Config, read before the handlers load (they read process.env at import):
  *   ~/.hermes/.env                   CONSTRUCT_INTENT_SECRET → INTENT_SECRET
@@ -215,6 +216,63 @@ async function catchupRoute(req, res, url, section) {
   return body ? res.status(200).json(body) : res.status(404).json({ error: "no such section" });
 }
 
+/**
+ * POST /voice-log (BEN-396): a finished voice session's transcript, posted
+ * into the Jane room as @jane, one message per session. The client sends
+ * { roomId, roomName, startedAt, endedAt, lines: [{ who, text, state? }] }.
+ */
+const JANE = (() => { try { return JSON.parse(readFileSync(`${HOME}/projects/selfhost-matrix/accounts/jane.json`, "utf8")); } catch { return null; } })();
+const JANE_ROOM = process.env.JANE_ROOM || "!214_E1KapF3pMiGR6OiNjsAyL0Cr_0nlwrC7xit-4rI";
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const hhmm = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Istanbul" });
+
+function formatVoiceLog({ roomName, startedAt, endedAt, lines, cut }) {
+  const mins = Math.max(1, Math.round((endedAt - startedAt) / 60000));
+  const head = `🎙️ ${hhmm(startedAt)}–${hhmm(endedAt)} · ${mins} min${roomName ? ` · from ${roomName}` : ""}`;
+  const plain = [head, ...(cut ? [`(${cut} earlier lines not kept)`] : [])];
+  const html = [`<p><strong>${esc(head)}</strong>${cut ? `<br><em>(${cut} earlier lines not kept)</em>` : ""}</p>`];
+  for (const l of lines) {
+    const text = String(l.text ?? "").trim();
+    if (!text) continue;
+    if (l.who === "tool") {
+      const s = `↪ asked the room: “${text}” (${l.state || "sent"})`;
+      plain.push(s);
+      html.push(`<p><em>${esc(s)}</em></p>`);
+    } else {
+      const who = l.who === "you" ? "Sinan" : "Jane";
+      plain.push(`${who}: ${text}`);
+      html.push(`<p><strong>${who}:</strong> ${esc(text)}</p>`);
+    }
+  }
+  return { msgtype: "m.notice", body: plain.join("\n"), format: "org.matrix.custom.html", formatted_body: html.join(""), "com.construct.voice_log": true };
+}
+
+async function voiceLogRoute(req, res) {
+  if (cors(req, res)) return;
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "POST") return res.status(405).json({ error: "method not allowed" });
+  if (!(await authorized(req))) return res.status(401).json({ error: "unauthorized" });
+  if (!JANE?.access_token) return res.status(503).json({ error: "no Jane account" });
+  const b = await parseBody(req);
+  const lines = Array.isArray(b?.lines) ? b.lines.slice(-200) : [];
+  const startedAt = Number(b?.startedAt), endedAt = Number(b?.endedAt);
+  if (!lines.length || !startedAt || !endedAt) return res.status(400).json({ error: "bad transcript" });
+  const content = formatVoiceLog({ roomName: typeof b.roomName === "string" ? b.roomName.slice(0, 100) : "", startedAt, endedAt, lines, cut: Number(b.cut) || 0 });
+  const txn = `voice-${startedAt}-${Date.now()}`;
+  const r = await fetch(`${HOMESERVER}/_matrix/client/v3/rooms/${encodeURIComponent(JANE_ROOM)}/send/m.room.message/${txn}`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${JANE.access_token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(content),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!r.ok) {
+    console.error(`voice-log: send ${r.status} ${(await r.text()).slice(0, 200)}`);
+    return res.status(502).json({ error: "could not post" });
+  }
+  return res.status(200).json({ ok: true, eventId: (await r.json()).event_id });
+}
+
 const handlers = new Map();
 async function handlerFor(route) {
   if (!handlers.has(route)) {
@@ -283,6 +341,7 @@ const server = http.createServer(async (req, res) => {
     if (path === "/device-token") return await deviceToken(req, res);
     if (path === NOTIFY_PATH) return await notify(req, res);
     if (path === "/voice-snapshot") return await voiceSnapshotRoute(req, res);
+    if (path === "/voice-log") return await voiceLogRoute(req, res);
     const catchup = path.match(/^\/catchup(?:\/([a-z_]+))?$/);
     if (catchup) return await catchupRoute(req, res, url, catchup[1]);
     const route = path.match(/^\/api\/([a-z-]+)$/)?.[1];

@@ -733,9 +733,26 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       }
     }
 
+    // A sent message shows at once under its local "~" id, and the server's
+    // copy only renames that event in place: no new Timeline event comes. Rename
+    // the bubble too, or replies to it ("Message not loaded") and the
+    // answers-your-last-message check look for an id nothing has.
+    const onLocalEchoUpdated = (event: sdk.MatrixEvent, room_: sdk.Room, oldEventId?: string) => {
+      if (room_.roomId !== roomId || !oldEventId) return
+      const newId = event.getId()
+      if (!newId || newId === oldEventId) return
+      setMessages((prev) => {
+        if (!prev.some((m) => m.eventId === oldEventId)) return prev
+        return prev
+          .filter((m) => m.eventId !== newId)
+          .map((m) => (m.eventId === oldEventId ? { ...m, eventId: newId } : m))
+      })
+    }
+
     client.on(sdk.MatrixEventEvent.Decrypted, onDecrypted)
     client.on(sdk.RoomEvent.Timeline, onTimeline)
     client.on(sdk.RoomEvent.Receipt, onReceipt)
+    client.on(sdk.RoomEvent.LocalEchoUpdated, onLocalEchoUpdated)
     return () => {
       disposed = true
       clearTimeout(giveUpTimer)
@@ -743,6 +760,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       client.off(sdk.RoomEvent.Timeline, onTimeline)
       client.off(sdk.MatrixEventEvent.Decrypted, onDecrypted)
       client.off(sdk.RoomEvent.Receipt, onReceipt)
+      client.off(sdk.RoomEvent.LocalEchoUpdated, onLocalEchoUpdated)
     }
   }, [roomId, userId, client, pinnedIdsRef, refreshPinnedRef])
 

@@ -16,6 +16,7 @@
  *   /api/<route>     the Vercel handler of the same name (ROUTES below)
  *   /device-token    mints a device token (BEN-378, see api/_device-token.js)
  *   /voice-snapshot  voice mode's context snapshot (BEN-390, voice-snapshot.mjs)
+ *   /catchup[/<id>]  the catch-up cache: headlines, or one section (BEN-392, catchup.mjs)
  *
  * Config, read before the handlers load (they read process.env at import):
  *   ~/.hermes/.env                   CONSTRUCT_INTENT_SECRET → INTENT_SECRET
@@ -195,6 +196,25 @@ async function voiceSnapshotRoute(req, res) {
   return res.status(200).json(await voiceSnapshot());
 }
 
+/**
+ * GET /catchup[?fresh=1] and /catchup/<section> (BEN-392): the catch-up
+ * cache voice mode walks through (Linear inbox, Discord, triage,
+ * observability, tasks), each with the agent that owns follow-ups. Same auth
+ * as /voice-snapshot. See catchup.mjs.
+ */
+const { catchupOverview, catchupSection, startCatchup } = await import("./catchup.mjs");
+startCatchup();
+
+async function catchupRoute(req, res, url, section) {
+  if (cors(req, res)) return;
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "GET") return res.status(405).json({ error: "method not allowed" });
+  if (!(await authorized(req))) return res.status(401).json({ error: "unauthorized" });
+  if (!section) return res.status(200).json(catchupOverview({ fresh: url.searchParams.has("fresh") }));
+  const body = await catchupSection(section);
+  return body ? res.status(200).json(body) : res.status(404).json({ error: "no such section" });
+}
+
 const handlers = new Map();
 async function handlerFor(route) {
   if (!handlers.has(route)) {
@@ -263,6 +283,8 @@ const server = http.createServer(async (req, res) => {
     if (path === "/device-token") return await deviceToken(req, res);
     if (path === NOTIFY_PATH) return await notify(req, res);
     if (path === "/voice-snapshot") return await voiceSnapshotRoute(req, res);
+    const catchup = path.match(/^\/catchup(?:\/([a-z_]+))?$/);
+    if (catchup) return await catchupRoute(req, res, url, catchup[1]);
     const route = path.match(/^\/api\/([a-z-]+)$/)?.[1];
     if (!route || !ROUTES.has(route)) return res.status(404).json({ error: "not found" });
     const { fn, rawBody } = await handlerFor(route);

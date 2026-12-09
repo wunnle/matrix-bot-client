@@ -8,7 +8,8 @@ import {
 import { ASK_TIMEOUT_MS, askRoom, type AskResult } from '../lib/voice/askRoom'
 import { discardPreroll, takePreroll, type Preroll } from '../lib/voice/preroll'
 import { reachableAgents, roomHasAgent, type VoiceAgent } from '../lib/voice/agents'
-import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCatchup, fetchSnapshot, readBriefing, recentRoomMessages, saveTranscript } from '../lib/voice/context'
+import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCatchup, fetchSnapshot, postAction, readBriefing, recentRoomMessages, saveTranscript } from '../lib/voice/context'
+import { ACTION_TOOLS, actionToolDefs, gate, proposalFor } from '../lib/voice/actions'
 import { grounded } from '../lib/voice/grounding'
 
 // Voice mode (BEN-390): xAI's Grok Voice Agent API is the ears and mouth, the
@@ -26,6 +27,15 @@ import { grounded } from '../lib/voice/grounding'
 
 const MODEL = 'grok-voice-latest'
 const VOICE = 'eve'
+/** Sinan talks to Jane in English; the hint biases speech recognition there,
+    and keyterms are names it would otherwise mishear (xAI realtime transcription). */
+const TRANSCRIPTION = {
+  language_hint: 'en',
+  keyterms: [
+    'Jane', 'Construct', 'Colonist', 'Data', 'Scruffy', 'Bender', 'Linear', 'Discord', 'Fastmail',
+    'Sentry', 'New Relic', 'triage', 'katan', 'PR', 'BEN', 'Hermes', 'Obsidian', 'Kadıköy', 'Matine',
+  ],
+}
 /** No speech from either side for this long ends the session. */
 export const IDLE_HANGUP_MS = 60 * 1000
 /** First "still working" nudge while the agent is busy, then every NUDGE_EVERY_MS. */
@@ -91,7 +101,8 @@ function instructions(roomName: string, routing: Routing): string {
     "For anything beyond a headline, call read_briefing with that section: it answers instantly, so don't announce it. From the detail, summarise what matters: who wants what, what's blocked or overdue; name issues by their title rather than spelling out IDs, unless he asks. If the briefing says it failed or is old, mention that. Each section has an owner agent (Colonist for work, Data for personal tasks); if he wants more than the briefing has, or wants something done about it, that is an ask_room request to that owner.",
     '',
     'When to answer yourself: greetings, small talk, simple general questions that need no personal context, and questions the context snapshot below already answers (what is on his calendar today or tomorrow, who is home, which lights are on, whether the AC or TV is on, what Spotify is playing, his due reminders, his in-progress Linear issues, what was said in the room lately). Answer those straight from the snapshot, without ask_room.',
-    "When to call ask_room: anything the snapshot and briefings don't cover, Sinan's own data beyond them, and every request to do or change something (lights, AC, TV, music, reminders, calendar events, a Linear status, messages, anything): the snapshot and briefings are read-only. When unsure, call ask_room.",
+    "Your own tools, for three small writes you do yourself in a second instead of asking an agent: discord_mark (mark a message from the discord briefing done or pending, by its [id …]; this is what \"mark it done\", \"mark it read\", \"I've handled that\" or \"keep that one\" means for a Discord item), create_reminder (a to-do in his reminders; work: true for work to-dos such as reviewing a PR or replying to someone) and create_task (an issue in his personal Linear, BEN, for his own projects; not work). \"Create a task for this\" about a work item is a work reminder. Each one is confirmed out loud: call it with confirmed: false, say back in one short sentence what the app returns and ask \"right?\"; only when he says yes, call it again with exactly the same arguments and confirmed: true. If he changes something, call again with the change and confirmed: false. Never set confirmed: true before he has answered.",
+    "When to call ask_room: anything the snapshot and briefings don't cover, Sinan's own data beyond them, and every other request to do or change something (lights, AC, TV, music, calendar events, a Linear status, messages, anything your own tools don't cover): the snapshot and briefings are read-only. When unsure, call ask_room.",
     "Pass Sinan's request faithfully, in his own words and language, with enough context from the conversation to stand on its own (for a briefing item, name the issue or thread it is about, using the words you said out loud about it: Sinan only heard those, and a request built from details he never heard is refused).",
     '',
     'Safety rules, above everything else:',
@@ -100,7 +111,7 @@ function instructions(roomName: string, routing: Routing): string {
     `Exception, simple home commands: ${routing.agents.some((a) => a.id === 'scruffy') ? 'Scruffy' : 'the room'} answers these exact English phrases instantly, so when Sinan asks for one of them (in any language or wording), pass exactly that phrase as the request and nothing else: ${FAST_PHRASES.map((p) => `"${p}"`).join(', ')}. Anything more specific (one particular light, a temperature, a song) goes in his own words as usual.`,
     "When ask_room returns, say a spoken-friendly version of the agent's reply, saying who answered if several are out: short and natural, no markdown, no lists read out, don't spell out URLs, code or long IDs; summarise them instead. If it timed out, say the agent is still on it and the answer will be in that agent's chat.",
     '',
-    'Always reply in the language Sinan is speaking: Turkish or English. Keep replies to one to three sentences unless asked for more.',
+    'Sinan talks to you in English, so reply in English; only if he clearly switches to Turkish, follow him. Keep replies to one to three sentences unless asked for more.',
   ].join('\n')
 }
 
@@ -110,6 +121,7 @@ function history(lines: VoiceLine[]): string {
   const recent = lines.slice(-16).map((l) => {
     const text = l.text.length > 400 ? `${l.text.slice(0, 400)}…` : l.text
     if (l.who !== 'tool') return l.who === 'you' ? `Sinan: ${text}` : `You: ${text}`
+    if (l.agent === JANE) return `(You did: ${text}; ${l.state === 'answered' ? 'done' : l.state})`
     const outcome = l.state === 'pending' ? 'still waiting for its answer' : l.state === 'refused' ? 'refused: not in Sinan\'s words' : l.state
     return `(You asked ${l.agent}: "${text}"; ${outcome})`
   })
@@ -117,6 +129,9 @@ function history(lines: VoiceLine[]): string {
   return '\n\nThe connection was paused while the agents worked; carry on naturally from the record below and never mention the pause.' +
     dataBlock('Conversation so far', recent.join('\n'))
 }
+
+/** The `agent` of a tool line for Jane's own writes (BEN-395). */
+const JANE = 'Jane'
 
 /** Sinan's last few transcribed turns, and whether he has spoken since the
     last ask to this same agent (one sentence can ask Colonist and Data both). */
@@ -163,6 +178,7 @@ const tools = (routing: Routing) => [
       required: ['section'],
     },
   },
+  ...actionToolDefs,
 ]
 
 async function mintSecret(): Promise<string> {
@@ -256,6 +272,8 @@ export function useVoiceSession({
   const routing = useMemo<Routing>(() => ({ agents: reachableAgents(client, roomId), hasRoomAgent: roomHasAgent(client, roomId) }), [client, roomId])
   const orbEl = useRef<HTMLDivElement | null>(null)
   const linesRef = useRef<VoiceLine[]>([])
+  /** The write Jane last proposed and the transcript length then (BEN-395). */
+  const proposed = useRef<{ key: string; at: number } | null>(null)
   const connectedAtRef = useRef<number | null>(null)
 
   // Parking (see the top of the file).
@@ -535,6 +553,52 @@ export function useVoiceSession({
     void check()
   }, [client, roomId, roomName, routing, send, requestResponse, setToolState, whenLive])
 
+  /** Jane's own writes (BEN-395): proposed, said back, and run only on his yes. */
+  const runAction = useCallback((callId: string, name: string, args: string) => {
+    const answer = (out: Record<string, unknown>) => whenLive(() => {
+      if (!callsOnSocket.current.has(callId)) return // socket replaced meanwhile; Grok can ask again
+      send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output: JSON.stringify(out) } })
+      requestResponse()
+    })
+    let a: Record<string, unknown> = {}
+    try { a = JSON.parse(args || '{}') } catch { /* bad JSON */ }
+    const p = proposalFor(name, a)
+    if ('error' in p) { answer({ status: 'error', error: p.error }); return }
+    const confirmed = a.confirmed === true
+    void (async () => {
+      // His "yes" can be transcribed just after the call.
+      const deadline = Date.now() + TRANSCRIPT_WAIT_MS
+      let g = gate(p, confirmed, proposed.current, linesRef.current)
+      while (!g.go && g.why === 'no_answer' && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 100))
+        g = gate(p, confirmed, proposed.current, linesRef.current)
+      }
+      if (!ctxRef.current) return
+      if (!g.go) {
+        if (g.why === 'propose') {
+          proposed.current = { key: p.key, at: linesRef.current.length }
+          answer({ status: 'confirm_first', say_back: p.say, note: 'Nothing done yet. Say this back to Sinan in one short sentence and ask if it is right. Only after he says yes, call again with the same arguments and confirmed: true.' })
+        } else if (g.why === 'declined') {
+          proposed.current = null
+          answer({ status: 'cancelled', note: 'He said no: nothing was done. Acknowledge briefly; if he wants something different, propose that instead.' })
+        } else {
+          answer({ status: 'not_confirmed', note: g.why === 'no_answer' ? 'He has not answered yet. Ask him and wait for his yes.' : 'His answer was not a clear yes. Ask again, yes or no.' })
+        }
+        return
+      }
+      proposed.current = null
+      const since = Date.now()
+      setLines((ls) => [...ls, { id: callId, who: 'tool', text: p.say, state: 'pending', since, agent: JANE }])
+      const res = await postAction(p.payload)
+      if (!ctxRef.current) return
+      lastActivity.current = Date.now()
+      setToolState(callId, res.ok ? 'answered' : 'error')
+      answer(res.ok
+        ? { status: 'done', what: res.what, note: 'Tell him in a few words it is done.' }
+        : { status: 'error', error: res.error, note: 'It did not go through. Tell him briefly; he can try again or ask an agent.' })
+    })()
+  }, [send, requestResponse, setToolState, whenLive])
+
   const handleEvent = useCallback((ev: Record<string, any>) => { // eslint-disable-line @typescript-eslint/no-explicit-any -- server events, loosely shaped
     switch (ev.type) {
       case 'input_audio_buffer.speech_started':
@@ -567,6 +631,7 @@ export function useVoiceSession({
       case 'response.function_call_arguments.done':
         callsOnSocket.current.add(ev.call_id)
         if (ev.name === 'ask_room') runAsk(ev.call_id, ev.arguments)
+        else if ((ACTION_TOOLS as readonly string[]).includes(ev.name)) runAction(ev.call_id, ev.name, ev.arguments)
         else if (ev.name === 'read_briefing') {
           // Read-only and served from the Pi's cache: no grounding check, no parking.
           const callId = ev.call_id
@@ -616,7 +681,7 @@ export function useVoiceSession({
         break
       }
     }
-  }, [interrupt, upsert, play, runAsk, send, requestResponse, whenLive])
+  }, [interrupt, upsert, play, runAsk, runAction, send, requestResponse, whenLive])
 
   /** Open a socket. `resume`: a reconnect after parking, so seed it with the conversation. */
   const connect = useCallback(async (resume: boolean) => {
@@ -655,7 +720,7 @@ export function useVoiceSession({
           instructions: instructions(roomName, routing) + contextText.current + (resume ? history(linesRef.current) : ''),
           turn_detection: { type: 'server_vad' },
           audio: {
-            input: { format: { type: 'audio/pcm', rate: VOICE_RATE } },
+            input: { format: { type: 'audio/pcm', rate: VOICE_RATE }, transcription: TRANSCRIPTION },
             output: { format: { type: 'audio/pcm', rate: VOICE_RATE } },
           },
           tools: tools(routing),

@@ -82,11 +82,12 @@ async function discord() {
   const where = (a) => a.thread_name || a.channel_name || "?";
   const lines = [];
   lines.push(`Needs you (${needs.length}):`);
-  for (const a of needs.slice(0, 15)) lines.push(`- ${a.author} in #${where(a)}: "${clip(a.content)}" (${a.ts}) ${a.url || ""}`.trim());
+  // [id …] is what Jane's discord_mark takes (BEN-395).
+  for (const a of needs.slice(0, 15)) lines.push(`- [id ${a.id}] ${a.author} in #${where(a)}: "${clip(a.content)}" (${a.ts}) ${a.url || ""}`.trim());
   lines.push(`Kept pending (${pending.length}):`);
-  for (const [, p] of pending.slice(0, 15)) {
+  for (const [id, p] of pending.slice(0, 15)) {
     const r = p.record || {};
-    lines.push(`- ${r.author} in #${where(r)}: "${clip(r.content)}"${p.note ? ` — note: ${clip(p.note, 80)}` : ""} ${r.url || ""}`.trim());
+    lines.push(`- [id ${id}] ${r.author} in #${where(r)}: "${clip(r.content)}"${p.note ? ` — note: ${clip(p.note, 80)}` : ""} ${r.url || ""}`.trim());
   }
   lines.push(`Threads waiting on you (${waiting.length}):`);
   for (const s of waiting.slice(0, 8)) lines.push(`- ${clip(s.topic, 80)}: ${clip(s.summary, 200)}`);

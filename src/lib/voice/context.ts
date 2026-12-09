@@ -101,6 +101,29 @@ export async function readBriefing(section: string): Promise<string> {
   })
 }
 
+// ── Jane's own writes (BEN-395) ────────────────────────────────────────────
+
+export interface ActionResult { ok: boolean; done?: string; what?: string; url?: string; error?: string }
+
+/** Run a confirmed action (actions.ts) on the Pi. Never throws. */
+export async function postAction(payload: Record<string, unknown>): Promise<ActionResult> {
+  const base = piApiBase()
+  const secret = intentCredential()
+  if (!base || !secret) return { ok: false, error: "Sinan's server can't be reached from here." }
+  try {
+    const r = await fetch(`${base}/voice-action`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-intent-secret': secret },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(50_000),
+    })
+    const j = await r.json().catch(() => ({}))
+    return r.ok && j.ok ? j : { ok: false, error: j.error || `server answered ${r.status}` }
+  } catch {
+    return { ok: false, error: "Sinan's server didn't answer in time." }
+  }
+}
+
 // ── history (BEN-396) ──────────────────────────────────────────────────────
 
 export interface TranscriptLine { who: 'you' | 'grok' | 'tool'; text: string; state?: string; agent?: string }

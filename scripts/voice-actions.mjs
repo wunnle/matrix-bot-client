@@ -1,0 +1,110 @@
+// Jane's own writes (BEN-395): small, exact actions that voice mode does
+// itself instead of asking an agent, so they take a second, not a minute.
+// The client has Sinan confirm each one out loud first (src/lib/voice/actions.ts);
+// this side only checks the shape. POST /voice-action in construct-api.mjs.
+//
+//   { kind: "discord", id, action: "done" | "pend" | "undone" | "unpend" }
+//       The kept/done list the home page's Discord widget, the morning card and
+//       the digests all read (~/.hermes/state/discord/room.json); same rules as
+//       the home page's discordAction (homepage server/sources/discord.mjs).
+//   { kind: "reminder", title, due?, work?, note? }   Fastmail reminder (Colonist list when work)
+//   { kind: "task", title, description? }             Linear issue in BEN
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import { homedir } from "node:os";
+
+const HOME = homedir();
+const SCRIPTS = `${HOME}/.hermes/scripts`;
+const ROOM_LIST = process.env.DISCORD_ROOM_LIST || `${HOME}/.hermes/state/discord/room.json`;
+const LINEAR = `${HOME}/.local/bin/linear`;
+const DONE_KEEP_MS = 30 * 864e5;
+
+function run(cmd, args, timeout = 30_000) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { cwd: SCRIPTS, timeout, maxBuffer: 8 << 20, env: process.env }, (err, stdout, stderr) => {
+      if (err) reject(new Error(String(stderr || err.message).trim().split("\n").pop()));
+      else resolve(stdout);
+    });
+  });
+}
+
+const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
+const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+function loadRoom() {
+  let s = {};
+  try { s = JSON.parse(fs.readFileSync(ROOM_LIST, "utf8")); } catch { /* none yet */ }
+  return { ...s, pending: s.pending || {}, done: s.done || {} };
+}
+
+function saveRoom(store) {
+  const cutoff = Date.now() - DONE_KEEP_MS;
+  for (const [id, at] of Object.entries(store.done)) if (at < cutoff) delete store.done[id];
+  const tmp = `${ROOM_LIST}.voice.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(store, null, 1));
+  fs.renameSync(tmp, ROOM_LIST);
+}
+
+const label = (r) => (r ? `${r.author} in ${r.thread_name || r.channel_name || "?"}: ${String(r.content || "").replace(/\s+/g, " ").slice(0, 80)}` : null);
+
+async function openAlerts() {
+  return JSON.parse(await run("python3", [`${SCRIPTS}/discord_digest.py`, "alerts", "--since", "7d", "--json"], 30_000));
+}
+
+async function discord(b) {
+  const id = str(b.id, 40);
+  const action = str(b.action, 10);
+  if (!/^\d{5,25}$/.test(id)) throw bad("id must be a Discord message id");
+  if (!["done", "pend", "undone", "unpend"].includes(action)) throw bad("action is done, pend, undone or unpend");
+  const store = loadRoom();
+  let record = store.pending[id]?.record;
+  if (!record) record = (await openAlerts()).find((r) => r.id === id);
+  if (action === "pend") {
+    if (!record) throw Object.assign(new Error("That message is no longer in the list."), { status: 409 });
+    store.pending[id] = { ...store.pending[id], record, at: Date.now(), note: store.pending[id]?.note ?? null };
+    delete store.done[id];
+  } else if (action === "unpend") {
+    delete store.pending[id];
+  } else if (action === "done") {
+    delete store.pending[id];
+    store.done[id] = Date.now();
+  } else {
+    delete store.done[id];
+  }
+  saveRoom(store);
+  return { done: `Discord ${action}`, what: label(record) || id };
+}
+
+async function reminder(b) {
+  const title = str(b.title, 200);
+  if (!title) throw bad("title is required");
+  const due = str(b.due, 30);
+  if (due && !/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/.test(due)) throw bad("due is YYYY-MM-DD or YYYY-MM-DDTHH:MM");
+  const args = [`${SCRIPTS}/fastmail_tasks.py`, "add", "--title", title, "--json"];
+  if (due) args.push("--due", due);
+  if (b.work === true) args.push("--work");
+  const note = str(b.note, 2000);
+  if (note) args.push("--body", note);
+  const out = JSON.parse(await run("python3", args, 45_000));
+  return { done: "reminder", what: `${out.title} (${out.list}${due ? `, due ${due}` : ""})`, uid: out.uid };
+}
+
+async function task(b) {
+  const title = str(b.title, 200);
+  if (!title) throw bad("title is required");
+  const args = ["create", "--team", "BEN", "--title", title];
+  const description = str(b.description, 4000);
+  if (description) args.push("--description", description);
+  const out = JSON.parse(await run(LINEAR, args, 20_000));
+  const issue = out.issue || out;
+  return { done: "task", what: `${issue.identifier} ${issue.title}`, url: issue.url };
+}
+
+const KINDS = { discord, reminder, task };
+
+/** Runs one action; throws with `.status` 400/409 for a bad request. */
+export async function voiceAction(body) {
+  const fn = KINDS[body?.kind];
+  if (!fn) throw bad(`kind is one of ${Object.keys(KINDS).join(", ")}`);
+  return fn(body);
+}

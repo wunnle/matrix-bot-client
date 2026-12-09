@@ -18,6 +18,7 @@
  *   /voice-snapshot  voice mode's context snapshot (BEN-390, voice-snapshot.mjs)
  *   /catchup[/<id>]  the catch-up cache: headlines, or one section (BEN-392, catchup.mjs)
  *   /voice-log       POST a voice session's transcript; posted as @jane in the Jane room (BEN-396)
+ *   /voice-action    POST one of Jane's confirmed writes: Discord done/pending, reminder, Linear task (BEN-395)
  *
  * Config, read before the handlers load (they read process.env at import):
  *   ~/.hermes/.env                   CONSTRUCT_INTENT_SECRET → INTENT_SECRET
@@ -203,7 +204,7 @@ async function voiceSnapshotRoute(req, res) {
  * observability, tasks), each with the agent that owns follow-ups. Same auth
  * as /voice-snapshot. See catchup.mjs.
  */
-const { catchupOverview, catchupSection, startCatchup } = await import("./catchup.mjs");
+const { catchupOverview, catchupSection, startCatchup, refresh: refreshCatchup } = await import("./catchup.mjs");
 startCatchup();
 
 async function catchupRoute(req, res, url, section) {
@@ -237,7 +238,8 @@ function formatVoiceLog({ roomName, startedAt, endedAt, lines, cut }) {
     if (!text) continue;
     if (l.who === "tool") {
       const who = typeof l.agent === "string" && l.agent && l.agent !== "the room's agent" ? l.agent.slice(0, 40) : "the room";
-      const s = `↪ asked ${who}: “${text}” (${l.state || "sent"})`;
+      // Jane's own writes (BEN-395) are things she did, not asks.
+      const s = who === "Jane" ? `↪ ${text} (${l.state === "answered" ? "done" : l.state || "sent"})` : `↪ asked ${who}: “${text}” (${l.state || "sent"})`;
       plain.push(s);
       html.push(`<p><em>${esc(s)}</em></p>`);
     } else {
@@ -272,6 +274,32 @@ async function voiceLogRoute(req, res) {
     return res.status(502).json({ error: "could not post" });
   }
   return res.status(200).json({ ok: true, eventId: (await r.json()).event_id });
+}
+
+/**
+ * POST /voice-action (BEN-395): Jane's own small writes, which Sinan has
+ * confirmed out loud: mark a Discord alert done or pending, add a Fastmail
+ * reminder, file a BEN Linear issue. See voice-actions.mjs.
+ */
+const { voiceAction } = await import("./voice-actions.mjs");
+const REFRESHES = { discord: "discord", reminder: "tasks", task: "tasks" };
+
+async function voiceActionRoute(req, res) {
+  if (cors(req, res)) return;
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "POST") return res.status(405).json({ error: "method not allowed" });
+  if (!(await authorized(req))) return res.status(401).json({ error: "unauthorized" });
+  const b = (req.body = await parseBody(req));
+  try {
+    const out = await voiceAction(b);
+    // So the next read_briefing already shows the change.
+    try { refreshCatchup(REFRESHES[b.kind]); } catch { /* the 5-min pass catches up */ }
+    return res.status(200).json({ ok: true, ...out });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ ok: false, error: err.message });
+    console.error(`voice-action ${b?.kind}:`, err?.message || err);
+    return res.status(502).json({ ok: false, error: String(err?.message || err).slice(0, 200) });
+  }
 }
 
 const handlers = new Map();
@@ -343,6 +371,7 @@ const server = http.createServer(async (req, res) => {
     if (path === NOTIFY_PATH) return await notify(req, res);
     if (path === "/voice-snapshot") return await voiceSnapshotRoute(req, res);
     if (path === "/voice-log") return await voiceLogRoute(req, res);
+    if (path === "/voice-action") return await voiceActionRoute(req, res);
     const catchup = path.match(/^\/catchup(?:\/([a-z_]+))?$/);
     if (catchup) return await catchupRoute(req, res, url, catchup[1]);
     const route = path.match(/^\/api\/([a-z-]+)$/)?.[1];

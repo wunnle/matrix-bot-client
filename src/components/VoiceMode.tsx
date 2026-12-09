@@ -84,7 +84,7 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
 
       <div className="voice-mode-log" ref={logRef} aria-live="polite">
         {lines.length === 0 && live && (
-          <p className="voice-mode-hint">Just talk. Interrupt whenever you like. Anything about this room goes to its agent.</p>
+          <p className="voice-mode-hint">Just talk. Interrupt whenever you like. Jane passes questions to this room's agent, Colonist, Data or Scruffy.</p>
         )}
         {lines.map((l) =>
           l.who === 'tool' ? (
@@ -92,7 +92,7 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
               <span className="material-symbols-outlined" aria-hidden>
                 {l.state === 'pending' ? 'forum' : l.state === 'answered' ? 'check' : l.state === 'refused' ? 'block' : 'schedule'}
               </span>
-              <span>{l.state === 'refused' ? `Not sent (not your words): ${l.text}` : l.text}</span>
+              <span>{l.state === 'refused' ? `Not sent (not your words): ${l.text}` : l.agent && l.agent !== "the room's agent" ? `${l.agent}: ${l.text}` : l.text}</span>
             </div>
           ) : (
             <p key={l.id} className={`voice-line voice-line--${l.who}`}>{l.text}</p>

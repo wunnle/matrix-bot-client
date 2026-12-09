@@ -236,7 +236,8 @@ function formatVoiceLog({ roomName, startedAt, endedAt, lines, cut }) {
     const text = String(l.text ?? "").trim();
     if (!text) continue;
     if (l.who === "tool") {
-      const s = `↪ asked the room: “${text}” (${l.state || "sent"})`;
+      const who = typeof l.agent === "string" && l.agent && l.agent !== "the room's agent" ? l.agent.slice(0, 40) : "the room";
+      const s = `↪ asked ${who}: “${text}” (${l.state || "sent"})`;
       plain.push(s);
       html.push(`<p><em>${esc(s)}</em></p>`);
     } else {

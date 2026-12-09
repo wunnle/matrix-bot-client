@@ -103,7 +103,7 @@ export async function readBriefing(section: string): Promise<string> {
 
 // ── history (BEN-396) ──────────────────────────────────────────────────────
 
-export interface TranscriptLine { who: 'you' | 'grok' | 'tool'; text: string; state?: string }
+export interface TranscriptLine { who: 'you' | 'grok' | 'tool'; text: string; state?: string; agent?: string }
 
 /** Hand a finished session's transcript to the Pi, which posts it into the
     Jane room as Jane. keepalive, so it survives the screen closing. Best effort. */
@@ -113,7 +113,7 @@ export function saveTranscript(t: { roomId: string; roomName: string; startedAt:
   const lines = t.lines.filter((l) => l.text.trim())
   if (!base || !secret || !lines.some((l) => l.who === 'you')) return
   // keepalive bodies are capped at 64 KB: keep the end of a very long session.
-  const all = lines.map((l) => ({ who: l.who, text: l.text.slice(0, 1500), ...(l.state ? { state: l.state } : {}) }))
+  const all = lines.map((l) => ({ who: l.who, text: l.text.slice(0, 1500), ...(l.state ? { state: l.state } : {}), ...(l.agent ? { agent: l.agent } : {}) }))
   let body = JSON.stringify({ ...t, lines: all })
   for (let keep = 120; body.length > 60_000 && keep >= 10; keep = Math.floor(keep / 2)) {
     body = JSON.stringify({ ...t, lines: all.slice(-keep), cut: all.length - keep })

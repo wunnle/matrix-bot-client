@@ -1,7 +1,7 @@
 {
   "name": "construct",
   "private": true,
-  "version": "1.0.571",
+  "version": "1.0.572",
   "type": "module",
   "scripts": {
     "dev": "vite",

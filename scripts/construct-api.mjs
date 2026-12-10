@@ -212,7 +212,7 @@ async function catchupRoute(req, res, url, section) {
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "GET") return res.status(405).json({ error: "method not allowed" });
   if (!(await authorized(req))) return res.status(401).json({ error: "unauthorized" });
-  if (!section) return res.status(200).json(catchupOverview({ fresh: url.searchParams.has("fresh") }));
+  if (!section) return res.status(200).json(catchupOverview({ fresh: url.searchParams.has("fresh"), items: url.searchParams.has("items") }));
   const body = await catchupSection(section);
   return body ? res.status(200).json(body) : res.status(404).json({ error: "no such section" });
 }

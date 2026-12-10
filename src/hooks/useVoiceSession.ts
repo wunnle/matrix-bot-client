@@ -8,7 +8,8 @@ import {
 import { ASK_TIMEOUT_MS, askRoom, type AskResult } from '../lib/voice/askRoom'
 import { discardPreroll, takePreroll, type Preroll } from '../lib/voice/preroll'
 import { reachableAgents, roomHasAgent, type VoiceAgent } from '../lib/voice/agents'
-import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCatchup, fetchSnapshot, postAction, readBriefing, recentRoomMessages, saveTranscript } from '../lib/voice/context'
+import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCards, fetchCatchup, fetchSnapshot, postAction, readBriefing, recentRoomMessages, saveTranscript } from '../lib/voice/context'
+import { CARD_SECTIONS, cardTarget, focusFrom, itemKey, type CardAct, type CardItem, type CardSection, type Cue, type Mark } from '../lib/voice/cards'
 import { ACTION_TOOLS, actionToolDefs, gate, proposalFor } from '../lib/voice/actions'
 import { grounded } from '../lib/voice/grounding'
 
@@ -100,6 +101,7 @@ function instructions(roomName: string, routing: Routing): string {
     '',
     "Catching up: the catch-up headlines below summarise five briefings that Sinan's server keeps fresh: linear_inbox (his work Linear notifications), discord (work Discord threads waiting on him), triage (work Linear triage), observability (work alerts, New Relic, Sentry) and tasks (his Fastmail tasks and personal Linear issues). Words: Sinan calls his Fastmail reminders \"tasks\" and Linear items \"issues\"; use those words, never \"reminders\". For tasks, only overdue or due-today ones are news: don't mention tasks that aren't due yet unless he asks for them. When he wants to catch up (\"what's new\", \"catch me up\", \"neler var\"), go through them one at a time, most urgent first: say the headline in a sentence, then let him choose to hear more, skip, or move on. Skip sections with nothing in them. Don't read out every section unprompted.",
     "For anything beyond a headline, call read_briefing with that section: it answers instantly, so don't announce it. From the detail, summarise what matters: who wants what, what's blocked or overdue; name issues by their title rather than spelling out IDs, unless he asks. If the briefing says it failed or is old, mention that. Each section has an owner agent (Colonist for work, Data for personal tasks); if he wants more than the briefing has, or wants something done about it, that is an ask_room request to that owner.",
+    "His screen: while you go through discord, tasks, linear_inbox or triage, his screen lists that section's items and highlights the one you're talking about, so name each item clearly by its title or author. He can tap an item, mark it done or open it there; those reach you as a note \"(From the app, not spoken …)\". A tap means \"this one\": talk about that item next. A note that he marked something himself needs no confirmation from you, just carry on. He can also type to you instead of talking; treat typed words exactly like spoken ones.",
     '',
     'When to answer yourself: greetings, small talk, simple general questions that need no personal context, and questions the context snapshot below already answers (what is on his calendar today or tomorrow, who is home, which lights are on, whether the AC or TV is on, what Spotify is playing, his due tasks, his in-progress Linear issues, what was said in the room lately). Answer those straight from the snapshot, without ask_room. For his calendar, stick to today: mention tomorrow only when he asks about it, or when nothing is left today.',
     "Mishearing: his words reach you through speech recognition, which sometimes garbles them. If what you got doesn't make sense, or barely fits the conversation, ask him to say it again instead of guessing; never pass a garbled sentence to ask_room. A goodbye at the very start of a session (\"catch you later\") most likely was \"catch me up\".",
@@ -147,6 +149,8 @@ function userTurns(lines: VoiceLine[], agent: string): { turns: string[]; fresh:
 }
 /** Grok can call the tool before the transcript of what Sinan said arrives. */
 const TRANSCRIPT_WAIT_MS = 2000
+/** After a write, when to reload that section's cards (the Pi refreshes it on the write). */
+const CARDS_RELOAD_MS = 4000
 
 function agentIds({ agents, hasRoomAgent }: Routing): string[] {
   return [...(hasRoomAgent ? ['room'] : []), ...agents.map((a) => a.id)]
@@ -277,6 +281,21 @@ export function useVoiceSession({
   /** The write Jane last proposed and the transcript length then (BEN-395). */
   const proposed = useRef<{ key: string; at: number } | null>(null)
   const connectedAtRef = useRef<number | null>(null)
+
+  // On-screen cards (BEN-398): the catch-up items, what points at them, and
+  // what was done to them this session.
+  const [cardSections, setCardSections] = useState<CardSection[]>([])
+  const [cue, setCue] = useState<Cue | null>(null)
+  const [marks, setMarks] = useState<Record<string, Mark>>({})
+  const pointAt = useCallback((section: string | null, item?: string) => {
+    setCue({ section, item, at: linesRef.current.length })
+  }, [])
+  const reloadCards = useCallback((section?: string) => {
+    void fetchCards(section).then((got) => {
+      if (!got.length) return
+      setCardSections((cur) => (section ? cur.map((s) => got.find((g) => g.id === s.id) ?? s) : got))
+    })
+  }, [])
 
   // Parking (see the top of the file).
   /** 'live': socket open or opening on purpose; 'parked': closed while waiting; 'waking': reopening. */
@@ -591,15 +610,65 @@ export function useVoiceSession({
       proposed.current = null
       const since = Date.now()
       setLines((ls) => [...ls, { id: callId, who: 'tool', text: p.say, state: 'pending', since, agent: JANE }])
+      const target = cardTarget(p.payload)
+      if (target) { pointAt(target.section, target.id); setMarks((m) => ({ ...m, [itemKey(target.section, target.id)]: 'busy' })) }
       const res = await postAction(p.payload)
       if (!ctxRef.current) return
       lastActivity.current = Date.now()
       setToolState(callId, res.ok ? 'answered' : 'error')
+      if (target) {
+        setMarks((m) => ({ ...m, [itemKey(target.section, target.id)]: res.ok ? target.mark : 'error' }))
+        if (res.ok) setTimeout(() => reloadCards(target.section), CARDS_RELOAD_MS)
+      } else if (res.ok && p.kind === 'task') setTimeout(() => reloadCards('tasks'), CARDS_RELOAD_MS)
       answer(res.ok
         ? { status: 'done', what: res.what, note: 'Tell him in a few words it is done.' }
         : { status: 'error', error: res.error, note: 'It did not go through. Tell him briefly; he can try again or ask an agent.' })
     })()
-  }, [send, requestResponse, setToolState, whenLive])
+  }, [send, requestResponse, setToolState, whenLive, pointAt, reloadCards])
+
+  /** Tell Jane what he did on screen, without asking her to answer. Doesn't wake a parked session. */
+  const noteToJane = useCallback((text: string) => {
+    const fn = () => send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } })
+    if (phase.current === 'live' && wsRef.current?.readyState === WebSocket.OPEN) fn()
+    else afterOpen.current.push(fn)
+  }, [send])
+
+  /** He tapped an item: show it, and let Jane know it's the one he means. */
+  const selectItem = useCallback((section: string, item: CardItem) => {
+    pointAt(section, item.id)
+    noteToJane(`(From the app, not spoken: Sinan tapped this item on his screen; "this one" or "it" now means it.)${dataBlock('Tapped item', `${section}: ${item.title}${section === 'discord' ? ` [id ${item.id}]` : section === 'tasks' && item.acts?.includes('complete') ? ` [uid ${item.id}]` : ` (${item.id})`}`)}`)
+  }, [pointAt, noteToJane])
+
+  /** A tap on an item's action: done straight away (the tap is the confirmation), then Jane hears about it. */
+  const actOnItem = useCallback((section: string, item: CardItem, act: CardAct) => {
+    const key = itemKey(section, item.id)
+    const payload = section === 'tasks' ? { kind: 'complete_task', uid: item.id } : { kind: 'discord', id: item.id, action: act }
+    const mark: Mark = act === 'complete' || act === 'done' ? 'done' : act === 'pend' ? 'pending' : 'none'
+    pointAt(section, item.id)
+    setMarks((m) => ({ ...m, [key]: 'busy' }))
+    void postAction(payload).then((res) => {
+      setMarks((m) => ({ ...m, [key]: res.ok ? mark : 'error' }))
+      if (!res.ok) return
+      const did = { done: 'marked done', complete: 'marked done', pend: 'kept as pending', unpend: 'took off pending', undone: 'took the done back on' }[act]
+      noteToJane(`(From the app, not spoken: Sinan ${did} this item himself on screen; no need to confirm or repeat it.)${dataBlock('Item', `${section}: ${item.title}`)}`)
+      setTimeout(() => reloadCards(section), CARDS_RELOAD_MS)
+    })
+  }, [pointAt, noteToJane, reloadCards])
+
+  /** He typed instead of speaking: same as a spoken line, his words. */
+  const sendText = useCallback((raw: string) => {
+    const text = raw.trim()
+    if (!text || !ctxRef.current) return
+    interrupt()
+    lastActivity.current = Date.now()
+    const id = `typed-${Date.now()}`
+    setLines((ls) => [...ls, { id, who: 'you', text }])
+    setStatus('thinking')
+    whenLive(() => {
+      send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } })
+      requestResponse()
+    })
+  }, [interrupt, whenLive, send, requestResponse])
 
   const handleEvent = useCallback((ev: Record<string, any>) => { // eslint-disable-line @typescript-eslint/no-explicit-any -- server events, loosely shaped
     switch (ev.type) {
@@ -639,6 +708,7 @@ export function useVoiceSession({
           const callId = ev.call_id
           let section = ''
           try { section = String(JSON.parse(ev.arguments || '{}').section ?? '') } catch { /* bad JSON */ }
+          if (CARD_SECTIONS.some((c) => c.id === section)) { pointAt(section); reloadCards(section) }
           void readBriefing(section).then((out) => {
             if (!ctxRef.current) return // session ended
             whenLive(() => {
@@ -683,7 +753,7 @@ export function useVoiceSession({
         break
       }
     }
-  }, [interrupt, upsert, play, runAsk, runAction, send, requestResponse, whenLive])
+  }, [interrupt, upsert, play, runAsk, runAction, send, requestResponse, whenLive, pointAt, reloadCards])
 
   /** Open a socket. `resume`: a reconnect after parking, so seed it with the conversation. */
   const connect = useCallback(async (resume: boolean) => {
@@ -768,6 +838,9 @@ export function useVoiceSession({
     ctxRef.current = ctx
     contextText.current = ''
     void prefetchContext() // alongside the mic and the token, so the first connect rarely waits on it
+    setCue(null)
+    setMarks({})
+    reloadCards()
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser has no microphone access.')
       if (!ctx.audioWorklet) throw new Error('This browser has no AudioWorklet support.')
@@ -854,7 +927,7 @@ export function useVoiceSession({
       const msg = err instanceof Error ? err.message : String(err)
       end('error', /denied|NotAllowed/i.test(msg) ? 'Microphone access was denied.' : msg)
     }
-  }, [teardown, logTranscript, getToken, connect, wake, end, preroll, prefetchContext])
+  }, [teardown, logTranscript, getToken, connect, wake, end, preroll, prefetchContext, reloadCards])
 
   // One clock drives the timer display, parking, idle hang-up and "still working" nudges.
   const live = status !== 'ended' && status !== 'error'
@@ -913,8 +986,11 @@ export function useVoiceSession({
   const elapsedMs = usedMs + (connectedAt !== null ? Math.max(0, now - connectedAt) : 0)
   const waitingSince = lines.reduce<number | null>((acc, l) => (l.who === 'tool' && l.state === 'pending' ? l.since : acc), null)
 
+  const focus = useMemo(() => focusFrom(cue, lines, cardSections), [cue, lines, cardSections])
+
   return {
     status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now,
-    start, end, orbRef: orbEl,
+    start, end, orbRef: orbEl, sendText,
+    cards: { sections: cardSections, focus, marks, pointAt, selectItem, actOnItem },
   }
 }

@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import VoiceCards from './VoiceCards'
 import { createPortal } from 'react-dom'
 import type * as sdk from 'matrix-js-sdk'
 import { useVoiceSession, type VoiceStatus } from '../hooks/useVoiceSession'
@@ -44,9 +45,12 @@ interface Props {
 
 export default function VoiceMode({ client, roomId, roomName, audioContext, onClose, getToken, idleMs, preroll, getSnapshot }: Props) {
   const {
-    status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now, start, end, orbRef,
+    status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now, start, end, orbRef, sendText, cards,
   } = useVoiceSession({ client, roomId, roomName, getToken, idleMs, preroll, getSnapshot })
   const logRef = useRef<HTMLDivElement | null>(null)
+  const [typing, setTyping] = useState(false)
+  const [draft, setDraft] = useState('')
+  const cardsOpen = cards.sections.some((s) => s.id === cards.focus.section)
 
   useEffect(() => { void start(audioContext) }, [start, audioContext])
 
@@ -68,7 +72,7 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
       : STATUS_LABEL[status]
 
   return createPortal(
-    <div className="voice-mode" role="dialog" aria-modal="true" aria-label={`Voice · ${roomName}`}>
+    <div className={`voice-mode${cardsOpen ? ' voice-mode--cards' : ''}`} role="dialog" aria-modal="true" aria-label={`Voice · ${roomName}`}>
       <div className="voice-mode-top">
         <div className="voice-mode-title">
           <span className="voice-mode-eyebrow">Voice</span>
@@ -81,6 +85,8 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
           <span className="material-symbols-outlined" aria-hidden>close</span>
         </button>
       </div>
+
+      <VoiceCards {...cards} />
 
       <div className="voice-mode-log" ref={logRef} aria-live="polite">
         {lines.length === 0 && live && (
@@ -111,9 +117,38 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
         {!live && elapsedMs > 0 && <p className="voice-mode-used">{clock(elapsedMs)} used</p>}
       </div>
 
+      {live && typing && (
+        <form
+          className="voice-mode-type"
+          onSubmit={(e) => { e.preventDefault(); if (draft.trim()) { hapticTick(); sendText(draft); setDraft('') } }}
+        >
+          <input
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Type to Jane"
+            aria-label="Type to Jane"
+            enterKeyHint="send"
+            disabled={status === 'connecting'}
+          />
+          <button type="submit" className="voice-card-btn" aria-label="Send" disabled={!draft.trim()}>
+            <span className="material-symbols-outlined" aria-hidden>arrow_upward</span>
+          </button>
+        </form>
+      )}
+
       <div className="voice-mode-controls">
         {live ? (
           <>
+            <button
+              type="button"
+              className={`voice-btn${typing ? ' voice-btn--on' : ''}`}
+              aria-pressed={typing}
+              aria-label={typing ? 'Hide keyboard' : 'Type instead'}
+              onClick={() => { hapticTick(); setTyping(!typing) }}
+            >
+              <span className="material-symbols-outlined" aria-hidden>keyboard</span>
+            </button>
             <button
               type="button"
               className={`voice-btn${muted ? ' voice-btn--on' : ''}`}

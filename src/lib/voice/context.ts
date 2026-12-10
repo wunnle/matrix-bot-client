@@ -1,6 +1,7 @@
 import type * as sdk from 'matrix-js-sdk'
 import { piApiBase } from '../apiUrl'
 import { intentCredential, isThinkingMessage } from '../matrix'
+import { CARD_SECTIONS, type CardItem, type CardSection } from './cards'
 
 // What voice mode tells Grok besides its rules (BEN-390): a context snapshot
 // (calendar, home, reminders, Linear from the Pi, plus the room's last few
@@ -99,6 +100,22 @@ export async function readBriefing(section: string): Promise<string> {
     ...(s.error ? { last_refresh_error: s.error } : {}),
     detail: s.detail ?? '',
   })
+}
+
+/** The on-screen cards' sections (BEN-398): all of them, or just `section`. [] when unavailable. */
+export async function fetchCards(section?: string): Promise<CardSection[]> {
+  const pick = (s: SectionView & { count?: number; items?: CardItem[] }): CardSection | null =>
+    CARD_SECTIONS.some((c) => c.id === s?.id)
+      ? { id: s.id, label: s.label, headline: s.headline, count: s.count, items: Array.isArray(s.items) ? s.items : [] }
+      : null
+  if (section) {
+    const s = await piGet(`/catchup/${section}`, 6000)
+    const c = s ? pick(s) : null
+    return c ? [c] : []
+  }
+  const j = await piGet('/catchup?items=1', 6000)
+  const list: SectionView[] = Array.isArray(j?.sections) ? j.sections : []
+  return CARD_SECTIONS.map((c) => list.find((s) => s.id === c.id)).filter(Boolean).map((s) => pick(s!)).filter((c): c is CardSection => c !== null)
 }
 
 // ── Jane's own writes (BEN-395) ────────────────────────────────────────────

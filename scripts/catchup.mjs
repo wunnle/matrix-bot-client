@@ -10,7 +10,9 @@
  *   tasks          data      Fastmail reminders + personal Linear      5 min
  *
  * No LLM anywhere: the same calls Colonist's tools and the Hermes helpers
- * make, kept as text. Each section is { owner, headline, detail, at, error }.
+ * make, kept as text. Each section is { owner, headline, detail, at, error },
+ * plus items/count for the cards voice mode shows on screen (BEN-398):
+ * { id, title, sub?, url?, group, acts? }, acts being what a tap may do.
  * Overnight (00–08 Istanbul) everything slows to hourly. A request that finds
  * a section older than STALE_ON_READ_MS kicks a refresh (refresh-on-open).
  *
@@ -35,6 +37,8 @@ const NIGHT_EVERY_MS = 60 * MIN;
 /** A read that finds a section older than this refreshes it (voice just opened). */
 export const STALE_ON_READ_MS = 2 * MIN;
 const DETAIL_MAX = 8000;
+/** Items per section for the voice-mode cards (BEN-398). */
+const ITEMS_MAX = 60;
 
 function run(cmd, args, timeout = 30_000) {
   return new Promise((resolve, reject) => {
@@ -66,7 +70,40 @@ async function linearInbox() {
   // First line: "N unread notification(s); M item(s) below, …"
   const m = text.match(/^(\d+) unread notification\(s\); (\d+) item/);
   const headline = m ? `${plural(+m[1], "unread notification")} across ${plural(+m[2], "item")}` : clip(text.split("\n")[0], 100);
-  return { headline, detail: text };
+  const items = inboxItems(text);
+  return { headline, detail: text, items, count: items.length };
+}
+
+/** linear.inbox()'s text as items: "- TITLE · reasons · by X · age", then an
+    optional quoted line and URL line, each indented. */
+export function inboxItems(text) {
+  const items = [];
+  for (const line of String(text).split("\n")) {
+    if (line.startsWith("- ")) {
+      const parts = line.slice(2).split(" · ");
+      const title = parts[0];
+      const by = parts.find((p) => p.startsWith("by ")) || "";
+      const ago = parts[parts.length - 1] || "";
+      items.push({ id: `inbox-${items.length}`, title: clip(title, 140), sub: [by, ago].filter(Boolean).join(" · "), group: "Inbox" });
+    } else if (items.length && /^\s+"/.test(line)) {
+      const it = items[items.length - 1];
+      it.sub = [clip(line.trim().replace(/^"|"$/g, ""), 120), it.sub].filter(Boolean).join(" · ");
+    } else if (items.length && /^\s+https?:\/\//.test(line)) {
+      const it = items[items.length - 1];
+      it.url = line.trim();
+      it.id = it.url;
+    }
+  }
+  return items;
+}
+
+/** linear.triage()'s lines: "ENG-2158 [Triage] Title · assignee · … · upd 13h ago". */
+export function triageItems(text) {
+  return String(text).split("\n").filter((l) => /^[A-Z]+-\d+ /.test(l)).map((l) => {
+    const key = l.split(" ")[0];
+    const [head, ...rest] = l.slice(key.length + 1).replace(/^\[[^\]]*\]\s*/, "").split(" · ");
+    return { id: key, title: clip(head, 140), sub: [key, ...rest].join(" · "), url: `https://linear.app/colonist/issue/${key}`, group: "Triage" };
+  });
 }
 
 async function discord() {
@@ -92,7 +129,13 @@ async function discord() {
   lines.push(`Threads waiting on you (${waiting.length}):`);
   for (const s of waiting.slice(0, 8)) lines.push(`- ${clip(s.topic, 80)}: ${clip(s.summary, 200)}`);
   const headline = [`${needs.length} need you`, `${pending.length} kept pending`, waiting.length ? plural(waiting.length, "thread") + " waiting on you" : null].filter(Boolean).join(", ");
-  return { headline, detail: lines.join("\n") };
+  // For the voice-mode cards (BEN-398); `acts` are what a tap can do.
+  const item = (id, r, group, acts) => ({ id, title: `${r.author || "?"} in #${where(r)}`, sub: clip(r.content, 140), url: r.url || undefined, at: r.ts, group, acts });
+  const items = [
+    ...needs.slice(0, 15).map((a) => item(a.id, a, "Needs you", ["done", "pend"])),
+    ...pending.slice(0, 15).map(([id, p]) => item(id, p.record || {}, "Kept pending", ["done", "unpend"])),
+  ];
+  return { headline, detail: lines.join("\n"), items, count: needs.length };
 }
 
 async function triage() {
@@ -106,6 +149,8 @@ async function triage() {
     // linear.triage() stops at 60, so a full page means "at least".
     headline: issues.length ? `${issues.length >= 60 ? "60+ issues" : plural(issues.length, "issue")} in triage (${byTeam}), ${unassigned} unassigned` : "triage is empty",
     detail: text,
+    items: triageItems(text),
+    count: issues.length,
   };
 }
 
@@ -144,6 +189,9 @@ async function tasks() {
   const today = ymd(new Date());
   const lines = [];
   const head = [];
+  const items = [];
+  let count = 0;
+  const taskItem = (group) => (t) => ({ id: t.uid, title: clip(t.title, 140), sub: [t.due ? (t.due < today ? `overdue · ${t.due}` : t.due === today ? "today" : t.due) : null, t.list && t.list !== "Reminders" ? t.list : null].filter(Boolean).join(" · "), due: t.due || undefined, group, acts: ["complete"] });
   if (rem.status === "fulfilled") {
     // Deutsch is a vocabulary list, not things to do.
     const open = rem.value.filter((t) => !t.completed && !NOT_TASKS.has(t.list));
@@ -159,6 +207,8 @@ async function tasks() {
     head.push(`tasks: ${overdue.length} overdue, ${dueToday.length} due today`);
     lines.push(`Tasks (Fastmail) due: overdue or due today (${due.length}):`, ...(due.length ? due.map(fmt) : ["- none"]));
     lines.push("", `Tasks not due yet, upcoming then undated (${later.length}); don't bring these up unless he asks for them:`, ...later.slice(0, 30).map(fmt));
+    items.push(...due.map(taskItem("Due")), ...later.slice(0, 30).map(taskItem("Not due yet")));
+    count = due.length;
   } else {
     lines.push(`Tasks (Fastmail): failed (${clip(rem.reason?.message, 100)})`);
   }
@@ -171,10 +221,11 @@ async function tasks() {
     const started = open.filter((i) => i.state?.type === "started").length;
     head.push(`personal Linear issues: ${started} in progress, ${open.length - started} queued`);
     lines.push("", `Personal Linear issues (BEN), in progress or assigned (${open.length}):`, ...open.slice(0, 20).map((i) => `- ${i.identifier} ${clip(i.title, 100)} [${i.state?.name}]`));
+    items.push(...open.slice(0, 20).map((i) => ({ id: i.identifier, title: clip(i.title, 140), sub: `${i.identifier} · ${i.state?.name ?? ""}`, url: i.url, group: "Personal Linear issues" })));
   } else {
     lines.push("", `Personal Linear: failed (${clip(lin.reason?.message, 100)})`);
   }
-  return { headline: head.join("; "), detail: lines.join("\n") };
+  return { headline: head.join("; "), detail: lines.join("\n"), items, count };
 }
 
 // ── sections ───────────────────────────────────────────────────────────────
@@ -212,9 +263,13 @@ export function refresh(id) {
   const t0 = Date.now();
   const p = (async () => {
     try {
-      const { headline, detail } = await s.fetch();
+      const { headline, detail, items, count } = await s.fetch();
       const d = String(detail ?? "");
-      state[id] = { headline: clip(headline, 200), detail: d.length > DETAIL_MAX ? `${d.slice(0, DETAIL_MAX)}\n…(cut)` : d, at: Date.now(), ms: Date.now() - t0 };
+      state[id] = {
+        headline: clip(headline, 200), detail: d.length > DETAIL_MAX ? `${d.slice(0, DETAIL_MAX)}\n…(cut)` : d,
+        ...(Array.isArray(items) ? { items: items.slice(0, ITEMS_MAX), count: count ?? items.length } : {}),
+        at: Date.now(), ms: Date.now() - t0,
+      };
     } catch (err) {
       state[id] = { ...state[id], error: clip(err?.message || err, 200), errorAt: Date.now() };
       console.error(`catchup: ${id} failed:`, err?.message || err);
@@ -243,7 +298,7 @@ export function startCatchup() {
   timer.unref?.();
 }
 
-function view(id, withDetail) {
+function view(id, withDetail, withItems = withDetail) {
   const s = state[id] ?? {};
   const age = s.at ? Math.round((Date.now() - s.at) / 1000) : null;
   return {
@@ -251,7 +306,9 @@ function view(id, withDetail) {
     owner: SECTIONS[id].owner,
     label: SECTIONS[id].label,
     headline: s.headline ?? null,
+    ...(s.count != null ? { count: s.count } : {}),
     ...(withDetail ? { detail: s.detail ?? null } : {}),
+    ...(withItems && s.items ? { items: s.items } : {}),
     at: s.at ? new Date(s.at).toISOString() : null,
     ageS: age,
     ...(s.error && (s.errorAt ?? 0) > (s.at ?? 0) ? { error: s.error } : {}),
@@ -267,9 +324,9 @@ function refreshStale() {
 }
 
 /** Every section's headline. `fresh`: voice just opened, so refresh stale ones in the background. */
-export function catchupOverview({ fresh = false } = {}) {
+export function catchupOverview({ fresh = false, items = false } = {}) {
   if (fresh) refreshStale();
-  return { sections: Object.keys(SECTIONS).map((id) => view(id, false)) };
+  return { sections: Object.keys(SECTIONS).map((id) => view(id, false, items)) };
 }
 
 /** One section in full. A stale one gets up to `waitMs` to refresh first. */

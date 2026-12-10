@@ -53,20 +53,21 @@ export function fakeCards(now = Date.now()): CardSection[] {
 
 export interface Step {
   say: string
-  show?: { section: string; item?: string }
+  /** more: another item of this section follows, so the app tells her to go on. */
+  show?: { section: string; item?: string; more?: boolean }
   /** Call show before speaking (default) or after. */
   order?: 'show-first' | 'speak-first'
 }
 
 export const CATCHUP_STEPS: Step[] = [
   { say: "Morning. You've got meetings ahead, two Discord threads and an overdue task. Want the rundown?" },
-  { show: { section: 'calendar' }, say: "Three things still ahead today. Next is the design review with Elif in about fourteen minutes." },
-  { show: { section: 'calendar', item: 'Design review with Elif' }, say: 'The design review is thirty minutes, so you are free again before lunch.', order: 'speak-first' },
+  { show: { section: 'calendar', more: true }, say: "Three things still ahead today. Next is the design review with Elif in about fourteen minutes." },
+  { show: { section: 'calendar', item: 'Design review with Elif', more: true }, say: 'The design review is thirty minutes, so you are free again before lunch.', order: 'speak-first' },
   { show: { section: 'calendar', item: '1:1 with Mert' }, say: 'Then your one-on-one with Mert, and the gym this evening.' },
-  { show: { section: 'discord' }, say: 'On Discord, two threads need you.' },
-  { show: { section: 'discord', item: 'Alice in #frontend' }, say: 'Alice wants a review of the lobby timer PR before the release.' },
+  { show: { section: 'discord', more: true }, say: 'On Discord, two threads need you.' },
+  { show: { section: 'discord', item: 'Alice in #frontend', more: true }, say: 'Alice wants a review of the lobby timer PR before the release.' },
   { show: { section: 'discord', item: 'Bob' }, say: 'And Bob says the matchmaking queue is stuck on staging again.', order: 'speak-first' },
-  { show: { section: 'tasks', item: 'Renew car insurance' }, say: 'One task is overdue: renew your car insurance. It was due on Tuesday.' },
+  { show: { section: 'tasks', item: 'Renew car insurance', more: true }, say: 'One task is overdue: renew your car insurance. It was due on Tuesday.' },
   { show: { section: 'tasks', item: 'Renew passport' }, say: "Your passport isn't due until the twentieth, so no rush there." },
   { show: { section: 'linear_inbox', item: 'COL-4821' }, say: 'In your inbox, Deniz assigned you the trade dialog freeze on mobile.' },
   { show: { section: 'triage' }, say: 'One bug in triage: a crash when trading resources.' },

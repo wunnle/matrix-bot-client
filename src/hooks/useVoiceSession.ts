@@ -104,7 +104,7 @@ function instructions(roomName: string, routing: Routing): string {
     "Catching up: the catch-up headlines below summarise six briefings that Sinan's server keeps fresh: calendar (his events today, and tomorrow in the detail), linear_inbox (his work Linear notifications), discord (work Discord threads waiting on him), triage (work Linear triage), observability (work alerts, New Relic, Sentry) and tasks (his Fastmail tasks and personal Linear issues). Words: Sinan calls his Fastmail reminders \"tasks\" and Linear items \"issues\"; use those words, never \"reminders\". For tasks, only overdue or due-today ones are news: don't mention tasks that aren't due yet unless he asks for them. When he wants to catch up (\"what's new\", \"catch me up\", \"neler var\"), go through them one at a time, most urgent first: say the headline in a sentence, then let him choose to hear more, skip, or move on. Skip sections with nothing in them. Don't read out every section unprompted.",
     "For anything beyond a headline, call read_briefing with that section: it answers instantly, so don't announce it. From the detail, summarise what matters: who wants what, what's blocked or overdue; name issues by their title rather than spelling out IDs, unless he asks. If the briefing says it failed or is old, mention that. Each section has an owner agent (Colonist for work, Data for personal tasks); if he wants more than the briefing has, or wants something done about it, that is an ask_room request to that owner.",
     "For the calendar, only what's still ahead is news: the current event and the ones coming up. Never mention events that are already over, not even to say they're done (\"the eleven o'clock already wrapped up\" is exactly what he doesn't want), and count only what's ahead; past ones only if he asks about them.",
-    "His screen shows what your show tool tells it, nothing else, so keep it in step with your words: as you start on calendar, discord, tasks, linear_inbox or triage, call show with that section before you speak about it; each time you move to a particular item, call show with the section and that item's title, again before you speak about it. His personal Linear issues (BEN-…) live in the tasks section: show('tasks', the issue id) for them. When you leave the catch-up for something else, call show('none'). show is silent and instant: never mention it or the screen. He can tap an item there; a tap reaches you as a note \"(From the app, not spoken …)\" and means \"this one\": talk about that item next (the screen already shows it). Each show result says what is highlighted; when he says \"this\" or \"what's this?\" without having tapped, he means that highlighted item, so never say you can't see his screen. Within the section you showed, the highlight follows your words: name each item by its title as you get to it, and it lights up as you say it. He can also type to you instead of talking; treat typed words exactly like spoken ones.",
+    "His screen shows what your show tool tells it, nothing else, so keep it in step with your words: as you start on calendar, discord, tasks, linear_inbox or triage, call show with that section before you speak about it. Going through a section's items, take ONE item per turn: call show with the section and that item's title, then say a sentence or two about that item alone and stop. Never cover two items in one turn, since the screen can only highlight the one you showed. Set more: true when another item of that section comes next; the app then tells you to go on once he has heard you, unless he speaks first. Set more: false on the last one, and when he cuts in, answer him instead. His personal Linear issues (BEN-…) live in the tasks section: show('tasks', the issue id) for them. When you leave the catch-up for something else, call show('none'). show is silent and instant: never mention it or the screen. He can tap an item there; a tap reaches you as a note \"(From the app, not spoken …)\" and means \"this one\": talk about that item next (the screen already shows it). Each show result says what is highlighted; when he says \"this\" or \"what's this?\" without having tapped, he means that highlighted item, so never say you can't see his screen. He can also type to you instead of talking; treat typed words exactly like spoken ones.",
     '',
     'When to answer yourself: greetings, small talk, simple general questions that need no personal context, and questions the context snapshot below already answers (what is on his calendar today or tomorrow, who is home, which lights are on, whether the AC or TV is on, what Spotify is playing, his due tasks, his in-progress Linear issues, what was said in the room lately). Answer those straight from the snapshot, without ask_room. For his calendar, stick to today: mention tomorrow only when he asks about it, or when nothing is left today.',
     "Mishearing: his words reach you through speech recognition, which sometimes garbles them. If what you got doesn't make sense, or barely fits the conversation, ask him to say it again instead of guessing; never pass a garbled sentence to ask_room. A goodbye at the very start of a session (\"catch you later\") most likely was \"catch me up\".",
@@ -154,6 +154,8 @@ function userTurns(lines: VoiceLine[], agent: string): { turns: string[]; fresh:
 const TRANSCRIPT_WAIT_MS = 2000
 /** After a write, when to reload that section's cards (the Pi refreshes it on the write). */
 const CARDS_RELOAD_MS = 4000
+/** The pause after one item before Jane is told to go on to the next. */
+const WALK_GAP_MS = 350
 
 function agentIds({ agents, hasRoomAgent }: Routing): string[] {
   return [...(hasRoomAgent ? ['room'] : []), ...agents.map((a) => a.id)]
@@ -191,12 +193,13 @@ const tools = (routing: Routing) => [
     type: 'function',
     name: 'show',
     description:
-      "Put a catch-up section on Sinan's screen and highlight one of its items. Instant, silent, no answer to wait for. Call it as you start on a section and again as you move to each item; show('none') clears the screen.",
+      "Put a catch-up section on Sinan's screen and highlight one of its items. Instant, silent, no answer to wait for. Call it as you start on a section and again for each item, one item per turn; show('none') clears the screen.",
     parameters: {
       type: 'object',
       properties: {
         section: { type: 'string', enum: [...CARD_SECTIONS.map((c) => c.id), 'none'], description: "The section you're talking about, or none." },
         item: { type: 'string', description: "The item you're on: its title as the briefing lists it (or its id). Leave out for the section as a whole." },
+        more: { type: 'boolean', description: 'true when you will go on to another item of this section after this one; the app prompts you when he has heard this one.' },
       },
       required: ['section'],
     },
@@ -404,7 +407,13 @@ export function useVoiceSession({
 
   // Drop everything queued for playback (barge-in), and tell the server how
   // much of the reply was actually heard so its context matches reality.
+  // Walking a section item by item: one show call and a sentence per turn. Her
+  // show(more: true) means another item follows; once he has heard this one
+  // (playback done) and hasn't spoken, the app tells her to go on.
+  const walk = useRef({ more: false, due: false })
+
   const interrupt = useCallback(() => {
+    walk.current = { more: false, due: false } // he cut in: he leads now
     const ctx = ctxRef.current
     for (const s of sourcesRef.current) {
       try { s.stop() } catch { /* already stopped */ }
@@ -418,6 +427,16 @@ export function useVoiceSession({
     itemRef.current = null
     cursorRef.current = 0
   }, [send])
+
+  const goOn = useCallback(() => {
+    if (!walk.current.due) return
+    walk.current.due = false
+    setTimeout(() => {
+      if (userSpeaking.current || responseActive.current || wsRef.current?.readyState !== WebSocket.OPEN) return
+      send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '(From the app, not spoken: he heard that one; go on to the next item. Call show for it first.)' }] } })
+      requestResponse()
+    }, WALK_GAP_MS)
+  }, [send, requestResponse])
 
   const play = useCallback((b64: string, itemId: string) => {
     const ctx = ctxRef.current
@@ -439,9 +458,10 @@ export function useVoiceSession({
       lastActivity.current = Date.now()
       if (sourcesRef.current.size === 0 && !responseActive.current) {
         setStatus((s) => (s === 'speaking' ? (asks.current.size ? 'waiting' : 'listening') : s))
+        goOn()
       }
     }
-  }, [])
+  }, [goOn])
 
   /** Stop the minutes clock (the socket closed). */
   const stopClock = useCallback(() => {
@@ -459,6 +479,7 @@ export function useVoiceSession({
     ws?.close(1000)
     stopClock()
     callsOnSocket.current.clear()
+    walk.current = { more: false, due: false }
     itemRef.current = null
     cursorRef.current = 0
     responseActive.current = false
@@ -768,9 +789,10 @@ export function useVoiceSession({
           // for a follow-up response if she hasn't spoken yet (see response.done).
           turnFlags.current.show = true
           setShowUsed(true)
-          let args: { section?: unknown; item?: unknown } = {}
+          let args: { section?: unknown; item?: unknown; more?: unknown } = {}
           try { args = JSON.parse(ev.arguments || '{}') } catch { /* bad JSON */ }
           const section = String(args.section ?? '')
+          walk.current = { more: args.more === true && section !== 'none', due: false }
           const ref = typeof args.item === 'string' ? args.item : ''
           let out: Record<string, unknown>
           if (section === 'none' || !CARD_SECTIONS.some((c) => c.id === section)) {
@@ -822,10 +844,13 @@ export function useVoiceSession({
         // speak now. If she spoke too, or another tool will answer, don't.
         const showOnly = turn.show && !turn.audio && !turn.other
         turnFlags.current = { show: false, other: false, audio: false }
+        // She said this item and another follows: go on once he's heard it.
+        if (turn.audio && !turn.other && !queued && walk.current.more) walk.current.due = true
         if (queued) requestResponse(queued)
         else if (showOnly) requestResponse()
         else if (sourcesRef.current.size === 0) {
           setStatus((s) => (s === 'thinking' || s === 'speaking' ? (asks.current.size ? 'waiting' : 'listening') : s))
+          goOn()
         }
         break
       }
@@ -848,7 +873,7 @@ export function useVoiceSession({
         break
       }
     }
-  }, [interrupt, upsert, play, runAsk, runAction, send, requestResponse, whenLive, pointAt, reloadCards])
+  }, [interrupt, upsert, play, runAsk, runAction, send, requestResponse, whenLive, pointAt, reloadCards, goOn])
 
   /** Open a socket. `resume`: a reconnect after parking, so seed it with the conversation. */
   const connect = useCallback(async (resume: boolean) => {

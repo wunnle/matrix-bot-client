@@ -25,11 +25,13 @@ const log: {
   instructions: string[]; snapshots: number
   /** Test Jane (?script=catchup): play the next step; the step played last; responses asked for with nothing owed. */
   next: () => void; step: number; extraResponses: number
+  /** Steps played because the app said "go on" after a show(more: true). */
+  walked: number
   /** Tells the Next button the step moved. */
   onStep: () => void
 } = {
   sent: [], roomMessages: [], appended: 0, opened: 0, closed: 0, speak: () => {}, instructions: [], snapshots: 0,
-  next: () => {}, step: 0, extraResponses: 0, onStep: () => {},
+  next: () => {}, step: 0, extraResponses: 0, walked: 0, onStep: () => {},
 }
 ;(window as unknown as { __voice: typeof log }).__voice = log
 
@@ -66,6 +68,8 @@ class FakeXai {
   private owed: string | null = null
   /** Test Jane: what he last typed, waiting for its response.create. */
   private typed: string | null = null
+  /** Test Jane: the app told her to go on to the next item. */
+  private goOn = false
   private calls = 0
   constructor() {
     // Only the first socket plays the scripted user turn; reconnects just answer.
@@ -117,13 +121,20 @@ class FakeXai {
     const item = msg.item as { role?: string; content?: Array<{ text?: string }> } | undefined
     const text = msg.type === 'conversation.item.create' && item?.role === 'user' ? item.content?.[0]?.text ?? '' : ''
     if (text && !text.startsWith('(From the app')) this.typed = text
+    if (/^\(From the app, not spoken: he heard that one; go on/.test(text)) this.goOn = true
     if (msg.type === 'conversation.item.create' || (msg.type === 'response.create' && String((msg.response as { instructions?: string } | undefined)?.instructions).includes('has just answered'))) {
       log.deliveredAt ??= Date.now()
     }
     if (msg.type === 'session.update') log.instructions.push(String((msg.session as { instructions?: string }).instructions))
     if (msg.type === 'response.create' && catchup) {
       // After a show-first step the client should ask for the spoken part; any other ask is a bug.
-      if (this.owed) {
+      if (this.goOn) {
+        // She walks on to the next item, the way Grok would: show it, then say it.
+        this.goOn = false
+        log.walked++
+        log.next()
+        return
+      } else if (this.owed) {
         this.say(`o${log.sent.length}`, this.owed, 100)
         this.owed = null
       } else if (this.typed) {

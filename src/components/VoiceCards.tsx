@@ -1,134 +1,95 @@
 import { useEffect, useRef, useState } from 'react'
-import { openOutside } from '../lib/browser'
 import { hapticTick } from '../lib/haptics'
-import { CARD_SECTIONS, FOLDED_GROUPS, itemKey, type CardAct, type CardItem, type CardSection, type Focus, type Mark } from '../lib/voice/cards'
+import { itemKey, nextEvent, nowIndex, shownItems, untilText, type CardItem, type CardSection, type Focus, type Mark } from '../lib/voice/cards'
 
-// The catch-up on screen while Jane goes through it (BEN-398): a chip per
-// section, and the section she's on as a list. The item she's talking about is
-// highlighted; a tap on an item tells her "this one", the buttons open it or
-// act on it straight away.
+// The one section Jane is talking about, as a list (BEN-398). No titles,
+// chips or buttons: the conversation says what it is. The item she's on is
+// highlighted; a tap on a row tells her "this one".
 
 interface Props {
   sections: CardSection[]
   focus: Focus
   marks: Record<string, Mark>
-  pointAt: (section: string | null, item?: string) => void
   selectItem: (section: string, item: CardItem) => void
-  actOnItem: (section: string, item: CardItem, act: CardAct) => void
 }
 
-const UNDO: Partial<Record<Mark, CardAct>> = { done: 'undone', pending: 'unpend' }
+const hm = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
 
-export default function VoiceCards({ sections, focus, marks, pointAt, selectItem, actOnItem }: Props) {
+function duration(it: CardItem): string | null {
+  if (!it.start || !it.end) return null
+  const m = Math.round((Date.parse(it.end) - Date.parse(it.start)) / 60_000)
+  if (m <= 0) return null
+  return m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`
+}
+
+/** The clock, ticking each minute, for the calendar's now line. */
+function useMinute(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!on) return
+    setNow(Date.now())
+    const t = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(t)
+  }, [on])
+  return now
+}
+
+export default function VoiceCards({ sections, focus, marks, selectItem }: Props) {
   const listRef = useRef<HTMLDivElement | null>(null)
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   const active = sections.find((s) => s.id === focus.section) ?? null
+  const isCal = active?.id === 'calendar'
+  const now = useMinute(isCal)
+  const items = active ? shownItems(active.items, focus.item) : []
+  const highlight = focus.item ?? (isCal ? nextEvent(items, now)?.id ?? null : null)
 
   useEffect(() => {
-    if (!focus.item) return
     const el = listRef.current?.querySelector<HTMLElement>('[data-focus="true"]')
     el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [focus.item, focus.section])
+  }, [highlight, focus.section])
 
-  if (!sections.length) return null
+  if (!active) return null
 
-  const groups: Array<{ name: string; items: CardItem[] }> = []
-  for (const it of active?.items ?? []) {
-    const g = groups.find((x) => x.name === it.group)
-    if (g) g.items.push(it)
-    else groups.push({ name: it.group, items: [it] })
-  }
+  const lineAt = isCal ? nowIndex(items, now) : -1
+  const timed = items.filter((it) => !it.allDay && it.end)
+  const lastEnd = timed.length ? Math.max(...timed.map((it) => Date.parse(it.end!))) : null
+
+  const nowLine = (
+    <div key="now" className="voice-now" aria-label={`Now, ${hm(now)}`}>
+      <span className="voice-now-time">{hm(now)}</span>
+      <span className="voice-now-rule" />
+    </div>
+  )
 
   return (
-    <div className={`voice-cards${active ? ' voice-cards--open' : ''}`}>
-      <div className="voice-chips" role="tablist" aria-label="Catch-up sections">
-        {CARD_SECTIONS.map((c) => {
-          const s = sections.find((x) => x.id === c.id)
-          if (!s) return null
-          const on = active?.id === c.id
-          return (
-            <button
-              key={c.id}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              className={`voice-chip${on ? ' voice-chip--on' : ''}${s.count ? '' : ' voice-chip--empty'}`}
-              onClick={() => { hapticTick(); pointAt(on ? null : c.id) }}
-            >
-              <span className="material-symbols-outlined" aria-hidden>{c.icon}</span>
-              <span>{c.short}</span>
-              {s.count != null && <span className="voice-chip-count">{s.count}</span>}
-            </button>
-          )
-        })}
-      </div>
-
-      {active && (
-        <div className="voice-card-list" ref={listRef}>
-          {groups.length === 0 && <p className="voice-card-empty">{active.headline || 'Nothing here.'}</p>}
-          {groups.map((g) => {
-            const folded = FOLDED_GROUPS.has(g.name) && !openGroups[`${active.id}:${g.name}`] && !g.items.some((it) => it.id === focus.item)
-            return (
-              <section key={g.name} className="voice-card-group">
-                <button
-                  type="button"
-                  className="voice-card-group-head"
-                  aria-expanded={!folded}
-                  onClick={() => setOpenGroups((o) => ({ ...o, [`${active.id}:${g.name}`]: folded }))}
-                >
-                  <span>{g.name}</span>
-                  <span className="voice-card-group-count">{g.items.length}</span>
-                  <span className="material-symbols-outlined" aria-hidden>{folded ? 'expand_more' : 'expand_less'}</span>
-                </button>
-                {!folded && g.items.map((it) => {
-                  const mark = marks[itemKey(active.id, it.id)] ?? 'none'
-                  const isFocus = it.id === focus.item
-                  const undo = UNDO[mark]
-                  const canUndo = active.id === 'discord' && undo
-                  return (
-                    <div
-                      key={it.id}
-                      data-focus={isFocus}
-                      className={`voice-card${isFocus ? ' voice-card--focus' : ''} voice-card--${mark}`}
-                    >
-                      <button type="button" className="voice-card-main" onClick={() => { hapticTick(); selectItem(active.id, it) }}>
-                        <span className="voice-card-title">{it.title}</span>
-                        {it.sub && <span className="voice-card-sub">{it.sub}</span>}
-                      </button>
-                      <div className="voice-card-acts">
-                        {mark === 'busy' && <span className="material-symbols-outlined voice-card-spin" aria-label="Working">progress_activity</span>}
-                        {mark === 'error' && <span className="material-symbols-outlined voice-card-err" aria-label="Didn't go through">error</span>}
-                        {canUndo ? (
-                          <button type="button" className="voice-card-btn voice-card-btn--text" onClick={() => { hapticTick(); actOnItem(active.id, it, undo) }}>Undo</button>
-                        ) : mark !== 'busy' && mark !== 'done' && (
-                          <>
-                            {it.acts?.includes('pend') && (
-                              <button type="button" className="voice-card-btn" aria-label="Keep as pending" onClick={() => { hapticTick(); actOnItem(active.id, it, 'pend') }}>
-                                <span className="material-symbols-outlined" aria-hidden>bookmark</span>
-                              </button>
-                            )}
-                            {(it.acts?.includes('done') || it.acts?.includes('complete')) && (
-                              <button type="button" className="voice-card-btn" aria-label="Mark done" onClick={() => { hapticTick(); actOnItem(active.id, it, it.acts?.includes('complete') ? 'complete' : 'done') }}>
-                                <span className="material-symbols-outlined" aria-hidden>check</span>
-                              </button>
-                            )}
-                          </>
-                        )}
-                        {mark === 'done' && !canUndo && <span className="material-symbols-outlined voice-card-ok" aria-label="Done">check_circle</span>}
-                        {it.url && (
-                          <button type="button" className="voice-card-btn" aria-label="Open" onClick={() => { hapticTick(); void openOutside(it.url!) }}>
-                            <span className="material-symbols-outlined" aria-hidden>open_in_new</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-              </section>
-            )
-          })}
-        </div>
-      )}
+    <div className={`voice-list${isCal ? ' voice-list--cal' : ''}`} ref={listRef}>
+      {items.length === 0 && <p className="voice-list-empty">{active.headline || 'Nothing here.'}</p>}
+      {items.map((it, i) => {
+        const mark = marks[itemKey(active.id, it.id)] ?? 'none'
+        const on = it.id === highlight
+        const over = isCal && !it.allDay && it.end != null && Date.parse(it.end) <= now
+        const tint = active.id === 'tasks' && /overdue/i.test(`${it.group} ${it.sub ?? ''}`)
+        const sub = isCal
+          ? it.allDay ? null : [duration(it), untilText(it, now)].filter(Boolean).join(' · ') || null
+          : it.sub
+        return [
+          i === lineAt && nowLine,
+          <button
+            key={it.id}
+            type="button"
+            data-focus={on}
+            className={`voice-row${on ? ' voice-row--focus' : ''}${over ? ' voice-row--over' : ''}${tint ? ' voice-row--overdue' : ''} voice-row--${mark}`}
+            onClick={() => { hapticTick(); selectItem(active.id, it) }}
+          >
+            {isCal && <span className="voice-row-time">{it.allDay || !it.start ? 'All day' : hm(Date.parse(it.start))}</span>}
+            <span className="voice-row-text">
+              <span className="voice-row-title">{it.title}</span>
+              {sub && <span className="voice-row-sub">{sub}</span>}
+            </span>
+          </button>,
+        ]
+      })}
+      {isCal && items.length > 0 && lineAt === items.length && nowLine}
+      {isCal && lastEnd != null && lastEnd > now && <p className="voice-list-foot">Free after {hm(lastEnd)}</p>}
     </div>
   )
 }

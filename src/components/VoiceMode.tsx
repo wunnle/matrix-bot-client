@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import VoiceCards from './VoiceCards'
 import { createPortal } from 'react-dom'
 import type * as sdk from 'matrix-js-sdk'
@@ -9,7 +9,9 @@ import { hapticTick } from '../lib/haptics'
 
 // Full-screen voice mode for a room (BEN-390). Opened from the header's voice
 // button, which creates the AudioContext inside its tap (iOS needs that) and
-// hands it here.
+// hands it here. No header: with nothing on screen it's the orb and Jane's last
+// line; when she talks about a section, that section's list and a dock
+// (BEN-398).
 
 const STATUS_LABEL: Record<VoiceStatus, string> = {
   connecting: 'Connecting…',
@@ -47,16 +49,9 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
   const {
     status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now, start, end, orbRef, sendText, cards,
   } = useVoiceSession({ client, roomId, roomName, getToken, idleMs, preroll, getSnapshot })
-  const logRef = useRef<HTMLDivElement | null>(null)
   const [typing, setTyping] = useState(false)
   const [draft, setDraft] = useState('')
-  const cardsOpen = cards.sections.some((s) => s.id === cards.focus.section)
-
   useEffect(() => { void start(audioContext) }, [start, audioContext])
-
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' })
-  }, [lines])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -65,57 +60,35 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
   }, [onClose])
 
   const live = status !== 'ended' && status !== 'error'
+  // Once it's over, back to the plain screen so the error and minutes show.
+  const cardsOpen = live && cards.sections.some((s) => s.id === cards.focus.section)
   const statusText = status === 'waiting' && waitingSince
     ? `Asking the room · ${clock(now - waitingSince)}`
     : status === 'ended' && endReason === 'idle'
       ? 'Hung up after a minute of quiet'
       : STATUS_LABEL[status]
+  const lastLine = [...lines].reverse().find((l) => l.who === 'grok')?.text ?? ''
+  const orb = <div ref={orbRef} className={`voice-orb voice-orb--${status}`} aria-hidden />
 
   return createPortal(
     <div className={`voice-mode${cardsOpen ? ' voice-mode--cards' : ''}`} role="dialog" aria-modal="true" aria-label={`Voice · ${roomName}`}>
-      <div className="voice-mode-top">
-        <div className="voice-mode-title">
-          <span className="voice-mode-eyebrow">Voice</span>
-          <span className="voice-mode-room">{roomName}</span>
+      {cardsOpen ? (
+        <>
+          <VoiceCards sections={cards.sections} focus={cards.focus} marks={cards.marks} selectItem={cards.selectItem} />
+          <div className="voice-dock" aria-live="polite">
+            {orb}
+            <p className="voice-dock-caption">{lastLine && status !== 'waiting' && status !== 'connecting' ? lastLine : statusText}</p>
+          </div>
+        </>
+      ) : (
+        <div className="voice-mode-stage" aria-live="polite">
+          {orb}
+          <p className="voice-mode-status">{statusText}</p>
+          {lastLine && <p className="voice-mode-line">{lastLine}</p>}
+          {error && <p className="voice-mode-error">{error}</p>}
+          {!live && elapsedMs > 0 && <p className="voice-mode-used">{clock(elapsedMs)} used</p>}
         </div>
-        <span className="voice-mode-clock" title="Minutes used in this session">
-          {live && elapsedMs > 0 ? clock(elapsedMs) : ''}
-        </span>
-        <button type="button" className="voice-mode-close" aria-label="Close voice mode" onClick={onClose}>
-          <span className="material-symbols-outlined" aria-hidden>close</span>
-        </button>
-      </div>
-
-      <VoiceCards {...cards} />
-
-      <div className="voice-mode-log" ref={logRef} aria-live="polite">
-        {lines.length === 0 && live && (
-          <p className="voice-mode-hint">Just talk. Interrupt whenever you like. Jane passes questions to this room's agent, Colonist, Data or Scruffy, and can mark Discord items done, add and complete tasks, and file Linear issues herself.</p>
-        )}
-        {lines.map((l) =>
-          l.who === 'tool' ? (
-            <div key={l.id} className={`voice-line voice-line--tool voice-line--${l.state}`}>
-              <span className="material-symbols-outlined" aria-hidden>
-                {l.state === 'pending' ? (l.agent === 'Jane' ? 'progress_activity' : 'forum') : l.state === 'answered' ? 'check' : l.state === 'refused' ? 'block' : l.state === 'error' ? 'error' : 'schedule'}
-              </span>
-              <span>{l.state === 'refused' ? `Not sent (not your words): ${l.text}` : l.agent && l.agent !== "the room's agent" ? `${l.agent}: ${l.text}` : l.text}</span>
-            </div>
-          ) : (
-            <p key={l.id} className={`voice-line voice-line--${l.who}`}>{l.text}</p>
-          ),
-        )}
-      </div>
-
-      <div className="voice-mode-stage">
-        <div
-          ref={orbRef}
-          className={`voice-orb voice-orb--${status}`}
-          aria-hidden
-        />
-        <p className="voice-mode-status">{statusText}</p>
-        {error && <p className="voice-mode-error">{error}</p>}
-        {!live && elapsedMs > 0 && <p className="voice-mode-used">{clock(elapsedMs)} used</p>}
-      </div>
+      )}
 
       {live && typing && (
         <form
@@ -131,7 +104,7 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
             enterKeyHint="send"
             disabled={status === 'connecting'}
           />
-          <button type="submit" className="voice-card-btn" aria-label="Send" disabled={!draft.trim()}>
+          <button type="submit" className="voice-send" aria-label="Send" disabled={!draft.trim()}>
             <span className="material-symbols-outlined" aria-hidden>arrow_upward</span>
           </button>
         </form>
@@ -159,13 +132,13 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
             >
               <span className="material-symbols-outlined" aria-hidden>{muted ? 'mic_off' : 'mic'}</span>
             </button>
+            <span className="voice-mode-clock" title="Minutes used in this session">{elapsedMs > 0 ? clock(elapsedMs) : ''}</span>
             <button
               type="button"
               className="voice-btn voice-btn--end"
               onClick={() => { hapticTick(); end('user') }}
             >
-              <span className="material-symbols-outlined" aria-hidden>call_end</span>
-              <span>End</span>
+              End
             </button>
           </>
         ) : (

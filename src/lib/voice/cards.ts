@@ -1,8 +1,8 @@
-// On-screen cards for what Jane is going through (BEN-398): the catch-up
-// sections as tappable lists. The Pi sends items with each section
-// (scripts/catchup.mjs); this file decides which section and item to show,
-// from Jane's tool calls, his taps, and what she is saying right now. Pure,
-// so it's tested in scripts/test-voice-cards.mjs.
+// On-screen lists for what Jane is talking about (BEN-398): one catch-up
+// section at a time, never the others or an order. The Pi sends items with
+// each section (scripts/catchup.mjs); this file decides which section and item
+// to show, from Jane's tool calls, his taps, and what she is saying right now.
+// Pure, so it's tested in scripts/test-voice-cards.mjs.
 
 export interface CardItem {
   id: string
@@ -12,20 +12,52 @@ export interface CardItem {
   group: string
   /** What a tap may do: discord done/pend/unpend, task complete. */
   acts?: CardAct[]
+  /** Calendar events: ISO start/end, or allDay. */
+  start?: string
+  end?: string
+  allDay?: boolean
 }
 
 export interface CardSection { id: string; label: string; count?: number; headline: string | null; items: CardItem[] }
 
-/** The sections that get cards, in chip order, with short labels. */
-export const CARD_SECTIONS: Array<{ id: string; short: string; icon: string }> = [
-  { id: 'discord', short: 'Discord', icon: 'forum' },
-  { id: 'tasks', short: 'Tasks', icon: 'task_alt' },
-  { id: 'linear_inbox', short: 'Inbox', icon: 'inbox' },
-  { id: 'triage', short: 'Triage', icon: 'inventory_2' },
+/** The sections that get a screen. */
+export const CARD_SECTIONS: Array<{ id: string; short: string }> = [
+  { id: 'calendar', short: 'Calendar' },
+  { id: 'discord', short: 'Discord' },
+  { id: 'tasks', short: 'Tasks' },
+  { id: 'linear_inbox', short: 'Inbox' },
+  { id: 'triage', short: 'Triage' },
 ]
 
-/** Groups shown folded until he opens them or Jane talks about one of their items. */
-export const FOLDED_GROUPS = new Set(['Not due yet', 'Kept pending'])
+/** Groups left off the screen unless Jane is talking about one of their items. */
+export const HIDDEN_GROUPS = new Set(['Not due yet', 'Kept pending', 'Personal Linear issues'])
+
+/** The items a section's screen lists: the news, plus the hidden group Jane is in, if any. */
+export function shownItems(items: CardItem[], focusItem: string | null): CardItem[] {
+  const inFocus = items.find((it) => it.id === focusItem)?.group
+  return items.filter((it) => !HIDDEN_GROUPS.has(it.group) || it.group === inFocus)
+}
+
+/** Where the "now" line goes in a day's events: the index of the first one not started yet. */
+export function nowIndex(items: CardItem[], now: number): number {
+  const i = items.findIndex((it) => !it.allDay && it.start != null && Date.parse(it.start) > now)
+  return i < 0 ? items.length : i
+}
+
+/** "in 14 min", "in 2 h 5 min", "now", or null once it's over. */
+export function untilText(item: CardItem, now: number): string | null {
+  if (item.allDay || !item.start || !item.end) return null
+  const s = Date.parse(item.start)
+  if (Date.parse(item.end) <= now) return null
+  if (s <= now) return 'now'
+  const m = Math.ceil((s - now) / 60_000)
+  return m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
+}
+
+/** The event to highlight when Jane hasn't pointed at one: the current or next one. */
+export function nextEvent(items: CardItem[], now: number): CardItem | null {
+  return items.find((it) => !it.allDay && it.end != null && Date.parse(it.end) > now) ?? null
+}
 
 export const itemKey = (section: string, id: string) => `${section}:${id}`
 
@@ -91,6 +123,7 @@ export function matchItem<T extends Pick<CardItem, 'title' | 'sub'>>(text: strin
 }
 
 const SECTION_WORDS: Array<[string, RegExp]> = [
+  ['calendar', /\bcalendar\b|\bmeetings?\b|\bschedule\b|\bagenda\b/g],
   ['discord', /\bdiscord\b/g],
   ['tasks', /\btasks?\b|\bpersonal (?:linear )?issues?\b/g],
   ['linear_inbox', /\binbox\b|\bnotifications?\b/g],

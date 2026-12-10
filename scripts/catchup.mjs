@@ -8,6 +8,7 @@
  *   triage         colonist  work Linear issues waiting in triage     15 min
  *   observability  colonist  alert pipeline, new Sentry, open NR      15 min
  *   tasks          data      Fastmail reminders + personal Linear      5 min
+ *   calendar       data      today's events (and tomorrow's in detail) 5 min
  *
  * No LLM anywhere: the same calls Colonist's tools and the Hermes helpers
  * make, kept as text. Each section is { owner, headline, detail, at, error },
@@ -228,9 +229,45 @@ async function tasks() {
   return { headline: head.join("; "), detail: lines.join("\n"), items, count };
 }
 
+function hm(iso) {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
+}
+function minutes(ms) {
+  const m = Math.round(ms / MIN);
+  return m < 60 ? `${m} min` : m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+}
+
+/** Today's events as card items (BEN-398): all-day first, then by start. */
+export function calendarItems(events, today) {
+  return events
+    .filter((e) => (e.all_day ? e.start === today : ymd(new Date(e.start)) === today))
+    .sort((a, b) => (a.all_day === b.all_day ? String(a.start).localeCompare(String(b.start)) : a.all_day ? -1 : 1))
+    .map((e, i) => e.all_day
+      ? { id: `cal-${i}`, title: clip(e.title, 140), sub: "All day", group: "Today", allDay: true }
+      : { id: `cal-${i}`, title: clip(e.title, 140), sub: `${hm(e.start)}–${hm(e.end)} · ${minutes(new Date(e.end) - new Date(e.start))}`, start: e.start, end: e.end, group: "Today" });
+}
+
+async function calendar() {
+  const now = new Date();
+  const today = ymd(now);
+  const tomorrow = ymd(new Date(now.getTime() + 86_400_000));
+  const events = JSON.parse(await py("calendar_cache.py", ["get", "--date", today, "--days", "2"], 20_000));
+  const items = calendarItems(events, today);
+  const later = calendarItems(events, tomorrow);
+  const left = items.filter((e) => e.allDay || new Date(e.end) > now);
+  const next = left.find((e) => !e.allDay);
+  const line = (e) => `- ${e.allDay ? "all day" : e.sub.split(" · ")[0]} ${e.title}`;
+  const headline = items.length
+    ? `${plural(items.length, "event")} today, ${left.length} still ahead${next ? `; next ${hm(next.start)} ${next.title}` : ""}`
+    : "nothing on the calendar today";
+  const detail = [`Today (${today}):`, ...(items.length ? items.map(line) : ["- nothing"]), "", `Tomorrow (${tomorrow}):`, ...(later.length ? later.map(line) : ["- nothing"])].join("\n");
+  return { headline, detail, items, count: left.length };
+}
+
 // ── sections ───────────────────────────────────────────────────────────────
 
 export const SECTIONS = {
+  calendar: { owner: "data", label: "Calendar (today)", every: 5 * MIN, fetch: calendar },
   linear_inbox: { owner: "colonist", label: "Linear inbox (work)", every: 5 * MIN, fetch: linearInbox },
   discord: { owner: "colonist", label: "Discord (work)", every: 5 * MIN, fetch: discord },
   triage: { owner: "colonist", label: "Triage (work Linear)", every: 15 * MIN, fetch: triage },

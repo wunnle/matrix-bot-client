@@ -49,10 +49,10 @@ export async function fetchSnapshot(): Promise<string> {
 }
 
 // ── catch-up (BEN-393) ─────────────────────────────────────────────────────
-// The Pi keeps five briefing sections warm (scripts/catchup.mjs): headlines go
+// The Pi keeps six briefing sections warm (scripts/catchup.mjs): headlines go
 // into the instructions, the detail of one comes back through read_briefing.
 
-export const BRIEFING_SECTIONS = ['linear_inbox', 'discord', 'triage', 'observability', 'tasks'] as const
+export const BRIEFING_SECTIONS = ['calendar', 'linear_inbox','discord', 'triage', 'observability', 'tasks'] as const
 const OWNER_NAME: Record<string, string> = { colonist: 'Colonist', data: 'Data' }
 
 interface SectionView { id: string; owner: string; label: string; headline: string | null; detail?: string | null; ageS: number | null; error?: string }

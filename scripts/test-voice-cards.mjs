@@ -1,8 +1,8 @@
 // Voice mode's on-screen catch-up cards (BEN-398): src/lib/voice/cards.ts and
 // the item parsers in scripts/catchup.mjs.
 import assert from "node:assert/strict";
-import { matchItem, sectionFromText, focusFrom, cardTarget, itemTokens } from "../src/lib/voice/cards.ts";
-import { inboxItems, triageItems } from "./catchup.mjs";
+import { matchItem, sectionFromText, focusFrom, cardTarget, itemTokens, nowIndex, untilText, nextEvent, shownItems } from "../src/lib/voice/cards.ts";
+import { inboxItems, triageItems, calendarItems } from "./catchup.mjs";
 
 const discord = [
   { id: "111", title: "Alice in #frontend", sub: "Can you review the lobby timer PR before release?", group: "Needs you" },
@@ -73,5 +73,42 @@ assert.equal(tri.length, 2, "triage items parsed");
 assert.deepEqual([tri[0].id, tri[0].title, tri[0].sub], ["COL-101", "Crash on trade", "COL-101 · Bug · 2d"]);
 assert.ok(tri.every((it) => it.url?.startsWith("https://linear.app/") && it.group === "Triage"));
 assert.ok(Array.isArray(inboxItems("")), "empty inbox is an empty list");
+
+// Calendar: words, the now line, "in 14 min", the event to highlight.
+assert.equal(sectionFromText("Your calendar today is light"), "calendar");
+assert.equal(sectionFromText("You have two meetings this afternoon"), "calendar");
+const at = (hm) => `2026-12-10T${hm}:00+03:00`;
+const day = [
+  { id: "cal-0", title: "Holiday", group: "Today", allDay: true },
+  { id: "cal-1", title: "Standup", group: "Today", start: at("10:00"), end: at("10:15") },
+  { id: "cal-2", title: "Design review", group: "Today", start: at("11:00"), end: at("12:00") },
+];
+const t = Date.parse(at("10:46"));
+assert.equal(nowIndex(day, t), 2, "now line before the next event");
+assert.equal(nowIndex(day, Date.parse(at("13:00"))), 3, "after everything");
+assert.equal(untilText(day[2], t), "in 14 min");
+assert.equal(untilText(day[2], Date.parse(at("08:30"))), "in 2 h 30 min");
+assert.equal(untilText(day[2], Date.parse(at("11:30"))), "now");
+assert.equal(untilText(day[1], t), null, "over");
+assert.equal(untilText(day[0], t), null, "all day");
+assert.equal(nextEvent(day, t)?.id, "cal-2");
+assert.equal(nextEvent(day, Date.parse(at("11:30")))?.id, "cal-2", "the one going on");
+assert.equal(nextEvent(day, Date.parse(at("13:00"))), null);
+
+// shownItems: hidden groups only when Jane is on one of their items.
+assert.deepEqual(shownItems(tasks, null).map((i) => i.id), ["u1"]);
+assert.deepEqual(shownItems(tasks, "u2").map((i) => i.id), ["u1", "u2"]);
+
+// calendarItems: today's only, all-day first, "10:00–10:15 · 15 min".
+const cal = calendarItems([
+  { title: "Lunch", start: at("13:00"), end: at("14:30"), all_day: false },
+  { title: "Standup", start: at("10:00"), end: at("10:15"), all_day: false },
+  { title: "Holiday", start: "2026-12-10", end: "2026-12-11", all_day: true },
+  { title: "Tomorrow thing", start: "2026-12-11T09:00:00+03:00", end: "2026-12-11T10:00:00+03:00", all_day: false },
+], "2026-12-10");
+assert.deepEqual(cal.map((e) => e.title), ["Holiday", "Standup", "Lunch"]);
+assert.equal(cal[0].allDay, true);
+assert.equal(cal[1].sub, "10:00–10:15 · 15 min");
+assert.equal(cal[2].sub, "13:00–14:30 · 1 h 30 min");
 
 console.log("voice cards: ok");

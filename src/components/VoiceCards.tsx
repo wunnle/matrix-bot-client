@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { hapticTick } from '../lib/haptics'
-import { itemKey, nextEvent, nowIndex, shownItems, untilText, type CardItem, type CardSection, type Focus, type Mark } from '../lib/voice/cards'
+import { defaultItem, itemKey, nowIndex, shownItems, untilText, type CardItem, type CardSection, type Focus, type Mark } from '../lib/voice/cards'
 
 // The one section Jane is talking about, as a list (BEN-398). No titles,
 // chips or buttons: the conversation says what it is. The item she's on is
@@ -40,7 +40,7 @@ export default function VoiceCards({ sections, focus, marks, selectItem }: Props
   const isCal = active?.id === 'calendar'
   const now = useMinute(isCal)
   const items = active ? shownItems(active.items, focus.item, focus.group) : []
-  const highlight = focus.item ?? (isCal ? nextEvent(items, now)?.id ?? null : null)
+  const highlight = focus.item ?? (active ? defaultItem(active.id, items, now)?.id ?? null : null)
 
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>('[data-focus="true"]')

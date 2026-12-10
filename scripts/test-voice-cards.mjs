@@ -1,7 +1,7 @@
 // Voice mode's on-screen catch-up cards (BEN-398): src/lib/voice/cards.ts and
 // the item parsers in scripts/catchup.mjs.
 import assert from "node:assert/strict";
-import { matchItem, sectionFromText, focusFrom, cardTarget, itemTokens, nowIndex, untilText, nextEvent, shownItems, resolveItem } from "../src/lib/voice/cards.ts";
+import { matchItem, focusFrom, defaultItem, cardTarget, itemTokens, nowIndex, untilText, nextEvent, shownItems, resolveItem } from "../src/lib/voice/cards.ts";
 import { inboxItems, triageItems, calendarItems } from "./catchup.mjs";
 
 const discord = [
@@ -23,42 +23,11 @@ assert.equal(matchItem("issue 12345 is new in triage", triage)?.id, "COL-12345",
 assert.equal(matchItem("", discord), null);
 assert.ok(!itemTokens({ title: "Review the issue today" }).includes("review"), "stop words dropped");
 
-// sectionFromText: the section named last.
-assert.equal(sectionFromText("Next up, Discord."), "discord");
-assert.equal(sectionFromText("Done with Discord. Now your tasks."), "tasks");
-assert.equal(sectionFromText("Your Linear inbox has three notifications"), "linear_inbox");
-assert.equal(sectionFromText("Nothing new in triage"), "triage");
-assert.equal(sectionFromText("Hello there"), null);
-
-// focusFrom: a newer cue wins; otherwise her latest line decides.
-const sections = [
-  { id: "discord", label: "Discord", headline: "2 need you", items: discord },
-  { id: "tasks", label: "Tasks", headline: "1 due", items: tasks },
-  { id: "triage", label: "Triage", headline: "1", items: triage },
-];
-const L = (...xs) => xs.map(([who, text]) => ({ who, text }));
-assert.deepEqual(focusFrom(null, [], sections), { section: null, item: null });
-assert.deepEqual(focusFrom({ section: "discord", at: 0 }, [], sections), { section: "discord", item: null });
-assert.deepEqual(
-  focusFrom({ section: "discord", at: 0 }, L(["grok", "Bob says the matchmaking queue is stuck"]), sections),
-  { section: "discord", item: "222" },
-  "her line picks the item within the cued section",
-);
-assert.deepEqual(
-  focusFrom({ section: "discord", item: "111", at: 2 }, L(["grok", "Bob says the matchmaking queue is stuck"], ["you", "this one"]), sections),
-  { section: "discord", item: "111" },
-  "a tap after her line wins",
-);
-assert.deepEqual(
-  focusFrom({ section: "discord", at: 0 }, L(["grok", "On to your tasks: call Muhammad about the apartment"]), sections),
-  { section: "tasks", item: "u1" },
-  "naming a section moves there",
-);
-assert.deepEqual(
-  focusFrom({ section: "tasks", item: "u1", at: 0 }, L(["grok", "Okay."]), sections),
-  { section: "tasks", item: "u1" },
-  "a line about nothing keeps the cue",
-);
+// focusFrom: only the cue (her show calls, his taps); never her words.
+assert.deepEqual(focusFrom(null), { section: null, item: null });
+assert.deepEqual(focusFrom({ section: "discord", at: 0 }), { section: "discord", item: null });
+assert.deepEqual(focusFrom({ section: "discord", item: "111", at: 0 }), { section: "discord", item: "111" });
+assert.deepEqual(focusFrom({ section: "tasks", at: 0, group: "Personal Linear issues" }), { section: "tasks", item: null, group: "Personal Linear issues" });
 
 // cardTarget: which card an action is about.
 assert.deepEqual(cardTarget({ kind: "complete_task", uid: "u1" }), { section: "tasks", id: "u1", mark: "done" });
@@ -75,8 +44,6 @@ assert.ok(tri.every((it) => it.url?.startsWith("https://linear.app/") && it.grou
 assert.ok(Array.isArray(inboxItems("")), "empty inbox is an empty list");
 
 // Calendar: words, the now line, "in 14 min", the event to highlight.
-assert.equal(sectionFromText("Your calendar today is light"), "calendar");
-assert.equal(sectionFromText("You have two meetings this afternoon"), "calendar");
 const at = (hm) => `2026-12-10T${hm}:00+03:00`;
 const day = [
   { id: "cal-0", title: "Holiday", group: "Today", allDay: true },
@@ -125,13 +92,9 @@ assert.equal(resolveItem(discord, "the matchmaking queue being stuck")?.id, "222
 assert.equal(resolveItem(discord, "nobody"), null);
 assert.equal(resolveItem(discord, "  "), null);
 
-// Once she uses show, only show moves the screen; her words never do.
-const shown = { section: "discord", item: "111", at: 0 };
-const talk = [{ who: "grok", text: "Bob says the matchmaking queue is stuck" }];
-const secs = [{ id: "discord", label: "Discord", headline: null, items: discord }, { id: "tasks", label: "Tasks", headline: null, items: tasks }];
-assert.equal(focusFrom(shown, talk, secs).item, "222", "words win while show is unused");
-assert.deepEqual(focusFrom(shown, talk, secs, false), { section: "discord", item: "111" }, "her words don't move it");
-assert.deepEqual(focusFrom({ section: "tasks", at: 0 }, talk, secs, false), { section: "tasks", item: null });
-assert.deepEqual(focusFrom(null, talk, secs, false), { section: null, item: null });
+// defaultItem: what a section lights when she names no item.
+assert.equal(defaultItem("calendar", day, t)?.id, "cal-2", "the next event");
+assert.equal(defaultItem("triage", triage, t)?.id, "COL-12345", "a lone item");
+assert.equal(defaultItem("discord", discord, t), null, "several: none until she picks one");
 
 console.log("voice cards: ok");

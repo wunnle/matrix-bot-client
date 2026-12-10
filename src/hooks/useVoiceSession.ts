@@ -9,7 +9,7 @@ import { ASK_TIMEOUT_MS, askRoom, type AskResult } from '../lib/voice/askRoom'
 import { discardPreroll, takePreroll, type Preroll } from '../lib/voice/preroll'
 import { reachableAgents, roomHasAgent, type VoiceAgent } from '../lib/voice/agents'
 import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCards, fetchCatchup, fetchSnapshot, postAction, readBriefing, recentRoomMessages, saveTranscript, type TranscriptLine } from '../lib/voice/context'
-import { CARD_SECTIONS, cardTarget, focusFrom, itemKey, nextEvent, resolveItem, type CardAct, type CardItem, type CardSection, type Cue, type Mark } from '../lib/voice/cards'
+import { CARD_SECTIONS, cardTarget, defaultItem, focusFrom, itemKey, resolveItem, shownItems, type CardAct, type CardItem, type CardSection, type Cue, type Mark } from '../lib/voice/cards'
 import { ACTION_TOOLS, actionToolDefs, gate, proposalFor } from '../lib/voice/actions'
 import { grounded } from '../lib/voice/grounding'
 
@@ -310,7 +310,6 @@ export function useVoiceSession({
   const [cue, setCue] = useState<Cue | null>(null)
   const [marks, setMarks] = useState<Record<string, Mark>>({})
   /** Jane has called show this session: from then on the screen follows only it, not her words. */
-  const [showUsed, setShowUsed] = useState(false)
   const cardSectionsRef = useRef<CardSection[]>([])
   useEffect(() => { cardSectionsRef.current = cardSections }, [cardSections])
   /** This response called show / another tool / produced audio: decides whether show needs a follow-up response. */
@@ -799,7 +798,6 @@ export function useVoiceSession({
           // Silent and instant: point the screen, answer at once, and only ask
           // for a follow-up response if she hasn't spoken yet (see response.done).
           turnFlags.current.show = true
-          setShowUsed(true)
           let args: { section?: unknown; item?: unknown; more?: unknown } = {}
           try { args = JSON.parse(ev.arguments || '{}') } catch { /* bad JSON */ }
           const section = String(args.section ?? '')
@@ -815,8 +813,8 @@ export function useVoiceSession({
             if (!s?.items.length) reloadCards(section)
             const hit = ref && s ? resolveItem(s.items, ref) : null
             pointAt(section, hit?.id)
-            // The calendar highlights the next event by itself; she should know which.
-            const lit = hit ?? (section === 'calendar' && s ? nextEvent(s.items, Date.now()) : null)
+            // With no item named, the screen lights the next event or a lone item; she should know which.
+            const lit = hit ?? (s && !ref ? defaultItem(section, shownItems(s.items, null), Date.now()) : null)
             out = !ref || hit
               ? { shown: section, highlighted: lit ? lit.title : 'nothing' }
               : { shown: section, highlighted: 'nothing', note: `no item matches "${ref}"; call show again with one of these titles`, items: s?.items.map((it) => it.title).slice(0, 25) ?? [] }
@@ -972,7 +970,6 @@ export function useVoiceSession({
     contextText.current = ''
     void prefetchContext() // alongside the mic and the token, so the first connect rarely waits on it
     setCue(null)
-    setShowUsed(false)
     setMarks({})
     reloadCards()
     try {
@@ -1122,7 +1119,7 @@ export function useVoiceSession({
   const elapsedMs = usedMs + (connectedAt !== null ? Math.max(0, now - connectedAt) : 0)
   const waitingSince = lines.reduce<number | null>((acc, l) => (l.who === 'tool' && l.state === 'pending' ? l.since : acc), null)
 
-  const focus = useMemo(() => focusFrom(cue, lines, cardSections, !showUsed), [cue, lines, cardSections, showUsed])
+  const focus = useMemo(() => focusFrom(cue), [cue])
 
   return {
     status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now,

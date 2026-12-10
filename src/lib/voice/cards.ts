@@ -1,7 +1,7 @@
 // On-screen lists for what Jane is talking about (BEN-398): one catch-up
 // section at a time, never the others or an order. The Pi sends items with
 // each section (scripts/catchup.mjs); this file decides which section and item
-// to show, from Jane's tool calls, his taps, and what she is saying right now.
+// to show, from Jane's show calls and his taps (never from her words).
 // Pure, so it's tested in scripts/test-voice-cards.mjs.
 
 export interface CardItem {
@@ -139,24 +139,6 @@ export function matchItem<T extends Pick<CardItem, 'title' | 'sub'>>(text: strin
   return best?.item ?? null
 }
 
-const SECTION_WORDS: Array<[string, RegExp]> = [
-  ['calendar', /\bcalendar\b|\bmeetings?\b|\bschedule\b|\bagenda\b/g],
-  ['discord', /\bdiscord\b/g],
-  ['tasks', /\btasks?\b|\bpersonal (?:linear )?issues?\b/g],
-  ['linear_inbox', /\binbox\b|\bnotifications?\b/g],
-  ['triage', /\btriage\b/g],
-]
-
-/** The section Jane names last in `text`, if any. */
-export function sectionFromText(text: string): string | null {
-  const t = text.toLowerCase()
-  let best: { id: string; at: number } | null = null
-  for (const [id, re] of SECTION_WORDS) {
-    for (const m of t.matchAll(re)) if (!best || m.index > best.at) best = { id, at: m.index }
-  }
-  return best?.id ?? null
-}
-
 /**
  * The item Jane's show tool names: by id, then by title (exact, then one
  * containing the other), then by its words. null when nothing fits.
@@ -179,28 +161,16 @@ const fromCue = (cue: Cue | null): Focus =>
   cue ? { section: cue.section, item: cue.item ?? null, ...(cue.group ? { group: cue.group } : {}) } : { section: null, item: null }
 
 /**
- * What the cards show: the newest of the explicit cue (her show tool, a tap, a
- * briefing she read, an action) and what her latest line is about. Once she
- * has used show, `fromWords` is off and only the cue counts: guessing from
- * her words would fight what she chose.
+ * What the cards show: the explicit cue alone (her show tool, a tap, a
+ * briefing she read, an action). Never her words, the transcript or the
+ * audio: one small show call per item moves the screen (Sinan's call).
  */
-export function focusFrom(cue: Cue | null, lines: Array<{ who: string; text: string }>, sections: CardSection[], fromWords = true): Focus {
-  let i = lines.length - 1
-  while (i >= 0 && lines[i].who !== 'grok') i--
-  // Once she uses show, only her show calls move the screen: one small call per
-  // item, never her words (Sinan's call).
-  if (!fromWords) return fromCue(cue)
-  const cueWins = cue && (i < 0 || cue.at > i)
-  if (cueWins) return fromCue(cue)
-  const base = fromCue(cue)
-  if (i < 0) return base
-  const text = lines[i].text
-  const named = sectionFromText(text)
-  const pool = sections.filter((s) => s.id === (named ?? base.section))
-  const searched = pool.length ? pool : sections
-  for (const s of searched) {
-    const hit = matchItem(text, s.items)
-    if (hit) return { section: s.id, item: hit.id }
-  }
-  return named ? { section: named, item: null } : base
+export function focusFrom(cue: Cue | null): Focus {
+  return fromCue(cue)
+}
+
+/** What a section lights when she shows it without naming an item: the calendar's current or next event, or a lone item. */
+export function defaultItem(section: string, items: CardItem[], now: number): CardItem | null {
+  if (section === 'calendar') return nextEvent(items, now)
+  return items.length === 1 ? items[0] : null
 }

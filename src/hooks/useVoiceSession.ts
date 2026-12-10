@@ -9,7 +9,7 @@ import { ASK_TIMEOUT_MS, askRoom, type AskResult } from '../lib/voice/askRoom'
 import { discardPreroll, takePreroll, type Preroll } from '../lib/voice/preroll'
 import { reachableAgents, roomHasAgent, type VoiceAgent } from '../lib/voice/agents'
 import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCards, fetchCatchup, fetchSnapshot, postAction, readBriefing, recentRoomMessages, saveTranscript } from '../lib/voice/context'
-import { CARD_SECTIONS, cardTarget, focusFrom, itemKey, type CardAct, type CardItem, type CardSection, type Cue, type Mark } from '../lib/voice/cards'
+import { CARD_SECTIONS, cardTarget, focusFrom, itemKey, resolveItem, type CardAct, type CardItem, type CardSection, type Cue, type Mark } from '../lib/voice/cards'
 import { ACTION_TOOLS, actionToolDefs, gate, proposalFor } from '../lib/voice/actions'
 import { grounded } from '../lib/voice/grounding'
 
@@ -101,7 +101,8 @@ function instructions(roomName: string, routing: Routing): string {
     '',
     "Catching up: the catch-up headlines below summarise six briefings that Sinan's server keeps fresh: calendar (his events today, and tomorrow in the detail), linear_inbox (his work Linear notifications), discord (work Discord threads waiting on him), triage (work Linear triage), observability (work alerts, New Relic, Sentry) and tasks (his Fastmail tasks and personal Linear issues). Words: Sinan calls his Fastmail reminders \"tasks\" and Linear items \"issues\"; use those words, never \"reminders\". For tasks, only overdue or due-today ones are news: don't mention tasks that aren't due yet unless he asks for them. When he wants to catch up (\"what's new\", \"catch me up\", \"neler var\"), go through them one at a time, most urgent first: say the headline in a sentence, then let him choose to hear more, skip, or move on. Skip sections with nothing in them. Don't read out every section unprompted.",
     "For anything beyond a headline, call read_briefing with that section: it answers instantly, so don't announce it. From the detail, summarise what matters: who wants what, what's blocked or overdue; name issues by their title rather than spelling out IDs, unless he asks. If the briefing says it failed or is old, mention that. Each section has an owner agent (Colonist for work, Data for personal tasks); if he wants more than the briefing has, or wants something done about it, that is an ask_room request to that owner.",
-    "His screen: while you talk about his calendar, discord, tasks, linear_inbox or triage, his screen lists that section's items and highlights the one you're talking about, so name each item clearly by its title or author, and say \"calendar\", \"Discord\", \"tasks\", \"inbox\" or \"triage\" when you move to one. He can tap an item there; a tap reaches you as a note \"(From the app, not spoken …)\" and means \"this one\": talk about that item next. He can also type to you instead of talking; treat typed words exactly like spoken ones.",
+    "For the calendar, only what's still ahead is news: the current event and the ones coming up. Don't go through events that are already over unless he asks about them.",
+    "His screen shows what your show tool tells it, nothing else, so keep it in step with your words: as you start on calendar, discord, tasks, linear_inbox or triage, call show with that section before you speak about it; each time you move to a particular item, call show with the section and that item's title, again before you speak about it. When you leave the catch-up for something else, call show('none'). show is silent and instant: never mention it or the screen. He can tap an item there; a tap reaches you as a note \"(From the app, not spoken …)\" and means \"this one\": talk about that item next (the screen already shows it). He can also type to you instead of talking; treat typed words exactly like spoken ones.",
     '',
     'When to answer yourself: greetings, small talk, simple general questions that need no personal context, and questions the context snapshot below already answers (what is on his calendar today or tomorrow, who is home, which lights are on, whether the AC or TV is on, what Spotify is playing, his due tasks, his in-progress Linear issues, what was said in the room lately). Answer those straight from the snapshot, without ask_room. For his calendar, stick to today: mention tomorrow only when he asks about it, or when nothing is left today.',
     "Mishearing: his words reach you through speech recognition, which sometimes garbles them. If what you got doesn't make sense, or barely fits the conversation, ask him to say it again instead of guessing; never pass a garbled sentence to ask_room. A goodbye at the very start of a session (\"catch you later\") most likely was \"catch me up\".",
@@ -184,6 +185,20 @@ const tools = (routing: Routing) => [
       required: ['section'],
     },
   },
+  {
+    type: 'function',
+    name: 'show',
+    description:
+      "Put a catch-up section on Sinan's screen and highlight one of its items. Instant, silent, no answer to wait for. Call it as you start on a section and again as you move to each item; show('none') clears the screen.",
+    parameters: {
+      type: 'object',
+      properties: {
+        section: { type: 'string', enum: [...CARD_SECTIONS.map((c) => c.id), 'none'], description: "The section you're talking about, or none." },
+        item: { type: 'string', description: "The item you're on: its title as the briefing lists it (or its id). Leave out for the section as a whole." },
+      },
+      required: ['section'],
+    },
+  },
   ...actionToolDefs,
 ]
 
@@ -234,6 +249,8 @@ interface Options {
   preroll?: () => Promise<Preroll | null>
   /** The Pi's context snapshot text ('' when unavailable); the dev harness fakes it. */
   getSnapshot?: () => Promise<string>
+  /** The catch-up items for the screen (all sections, or one); the dev harness fakes them. */
+  getCards?: (section?: string) => Promise<CardSection[]>
 }
 
 /** A context load younger than this is reused by the next connect; the Pi caches ~45 s anyway. */
@@ -244,7 +261,7 @@ const CONTEXT_WAIT_RESUME_MS = 800
 
 export function useVoiceSession({
   client, roomId, roomName, getToken = mintSecret, idleMs = IDLE_HANGUP_MS, preroll = takePreroll,
-  getSnapshot = fetchSnapshot,
+  getSnapshot = fetchSnapshot, getCards = fetchCards,
 }: Options) {
   const [status, setStatus] = useState<VoiceStatus>('connecting')
   const [error, setError] = useState('')
@@ -287,15 +304,21 @@ export function useVoiceSession({
   const [cardSections, setCardSections] = useState<CardSection[]>([])
   const [cue, setCue] = useState<Cue | null>(null)
   const [marks, setMarks] = useState<Record<string, Mark>>({})
+  /** Jane has called show this session: from then on the screen follows only it, not her words. */
+  const [showUsed, setShowUsed] = useState(false)
+  const cardSectionsRef = useRef<CardSection[]>([])
+  useEffect(() => { cardSectionsRef.current = cardSections }, [cardSections])
+  /** This response called show / another tool / produced audio: decides whether show needs a follow-up response. */
+  const turnFlags = useRef({ show: false, other: false, audio: false })
   const pointAt = useCallback((section: string | null, item?: string) => {
     setCue({ section, item, at: linesRef.current.length })
   }, [])
   const reloadCards = useCallback((section?: string) => {
-    void fetchCards(section).then((got) => {
+    void getCards(section).then((got) => {
       if (!got.length) return
       setCardSections((cur) => (section ? cur.map((s) => got.find((g) => g.id === s.id) ?? s) : got))
     })
-  }, [])
+  }, [getCards])
 
   // Parking (see the top of the file).
   /** 'live': socket open or opening on purpose; 'parked': closed while waiting; 'waking': reopening. */
@@ -690,8 +713,10 @@ export function useVoiceSession({
       case 'response.created':
         responseActive.current = true
         createPending.current = false
+        turnFlags.current = { show: false, other: false, audio: false }
         break
       case 'response.output_audio.delta':
+        turnFlags.current.audio = true
         lastActivity.current = Date.now()
         setStatus('speaking')
         play(ev.delta, ev.item_id)
@@ -701,7 +726,31 @@ export function useVoiceSession({
         break
       case 'response.function_call_arguments.done':
         callsOnSocket.current.add(ev.call_id)
-        if (ev.name === 'ask_room') runAsk(ev.call_id, ev.arguments)
+        if (ev.name !== 'show') turnFlags.current.other = true
+        if (ev.name === 'show') {
+          // Silent and instant: point the screen, answer at once, and only ask
+          // for a follow-up response if she hasn't spoken yet (see response.done).
+          turnFlags.current.show = true
+          setShowUsed(true)
+          let args: { section?: unknown; item?: unknown } = {}
+          try { args = JSON.parse(ev.arguments || '{}') } catch { /* bad JSON */ }
+          const section = String(args.section ?? '')
+          const ref = typeof args.item === 'string' ? args.item : ''
+          let out: Record<string, unknown>
+          if (section === 'none' || !CARD_SECTIONS.some((c) => c.id === section)) {
+            pointAt(null)
+            out = section === 'none' ? { shown: 'nothing' } : { error: `unknown section "${section}"` }
+          } else {
+            const s = cardSectionsRef.current.find((x) => x.id === section)
+            if (!s?.items.length) reloadCards(section)
+            const hit = ref && s ? resolveItem(s.items, ref) : null
+            pointAt(section, hit?.id)
+            out = !ref || hit
+              ? { shown: hit ? `${section}: ${hit.title}` : section }
+              : { shown: section, note: `no item matches "${ref}"; the section is shown without a highlight`, items: s?.items.map((it) => it.title).slice(0, 25) ?? [] }
+          }
+          send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify(out) } })
+        } else if (ev.name === 'ask_room') runAsk(ev.call_id, ev.arguments)
         else if ((ACTION_TOOLS as readonly string[]).includes(ev.name)) runAction(ev.call_id, ev.name, ev.arguments)
         else if (ev.name === 'read_briefing') {
           // Read-only and served from the Pi's cache: no grounding check, no parking.
@@ -728,7 +777,13 @@ export function useVoiceSession({
         lastActivity.current = Date.now()
         const queued = wantResponse.current
         wantResponse.current = null
+        const turn = turnFlags.current
+        // She showed something and stopped without saying anything: let her
+        // speak now. If she spoke too, or another tool will answer, don't.
+        const showOnly = turn.show && !turn.audio && !turn.other
+        turnFlags.current = { show: false, other: false, audio: false }
         if (queued) requestResponse(queued)
+        else if (showOnly) requestResponse()
         else if (sourcesRef.current.size === 0) {
           setStatus((s) => (s === 'thinking' || s === 'speaking' ? (asks.current.size ? 'waiting' : 'listening') : s))
         }
@@ -839,6 +894,7 @@ export function useVoiceSession({
     contextText.current = ''
     void prefetchContext() // alongside the mic and the token, so the first connect rarely waits on it
     setCue(null)
+    setShowUsed(false)
     setMarks({})
     reloadCards()
     try {
@@ -986,7 +1042,7 @@ export function useVoiceSession({
   const elapsedMs = usedMs + (connectedAt !== null ? Math.max(0, now - connectedAt) : 0)
   const waitingSince = lines.reduce<number | null>((acc, l) => (l.who === 'tool' && l.state === 'pending' ? l.since : acc), null)
 
-  const focus = useMemo(() => focusFrom(cue, lines, cardSections), [cue, lines, cardSections])
+  const focus = useMemo(() => focusFrom(cue, lines, cardSections, !showUsed), [cue, lines, cardSections, showUsed])
 
   return {
     status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now,

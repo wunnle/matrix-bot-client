@@ -257,10 +257,19 @@ async function calendar() {
   const left = items.filter((e) => e.allDay || new Date(e.end) > now);
   const next = left.find((e) => !e.allDay);
   const line = (e) => `- ${e.allDay ? "all day" : e.sub.split(" · ")[0]} ${e.title}`;
-  const headline = items.length
-    ? `${plural(items.length, "event")} today, ${left.length} still ahead${next ? `; next ${hm(next.start)} ${next.title}` : ""}`
-    : "nothing on the calendar today";
-  const detail = [`Today (${today}):`, ...(items.length ? items.map(line) : ["- nothing"]), "", `Tomorrow (${tomorrow}):`, ...(later.length ? later.map(line) : ["- nothing"])].join("\n");
+  const over = items.filter((e) => !left.includes(e));
+  // Only what's ahead is news; what's over is listed apart so Jane can skip it.
+  const headline = !items.length
+    ? "nothing on the calendar today"
+    : left.length
+      ? `${plural(left.length, "event")} still ahead today${next ? `; next ${hm(next.start)} ${next.title}` : ""}`
+      : "nothing more on the calendar today";
+  const detail = [
+    `Today (${today}), as of ${hm(now.toISOString())}; events that ended since then are over too:`,
+    "Still ahead:", ...(left.length ? left.map(line) : ["- nothing"]),
+    ...(over.length ? ["", `Already over (don't bring these up unless he asks): ${over.map((e) => e.title).join("; ")}`] : []),
+    "", `Tomorrow (${tomorrow}):`, ...(later.length ? later.map(line) : ["- nothing"]),
+  ].join("\n");
   return { headline, detail, items, count: left.length };
 }
 

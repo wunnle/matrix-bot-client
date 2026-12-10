@@ -140,16 +140,32 @@ export function sectionFromText(text: string): string | null {
   return best?.id ?? null
 }
 
+/**
+ * The item Jane's show tool names: by id, then by title (exact, then one
+ * containing the other), then by its words. null when nothing fits.
+ */
+export function resolveItem<T extends Pick<CardItem, 'id' | 'title' | 'sub'>>(items: T[], ref: string): T | null {
+  const r = ref.trim().toLowerCase()
+  if (!r) return null
+  return items.find((it) => it.id.toLowerCase() === r)
+    ?? items.find((it) => it.title.toLowerCase() === r)
+    ?? items.find((it) => it.title.toLowerCase().includes(r) || r.includes(it.title.toLowerCase()))
+    ?? matchItem(ref, items)
+}
+
 /** A pointer at a section (and maybe an item), and the transcript length when it was set. */
 export interface Cue { section: string | null; item?: string; at: number }
 
 export interface Focus { section: string | null; item: string | null }
 
 /**
- * What the cards show: the newest of the explicit cue (a tap, a briefing she
- * read, an action) and what her latest line is about.
+ * What the cards show: the newest of the explicit cue (her show tool, a tap, a
+ * briefing she read, an action) and what her latest line is about. Once she
+ * has used show, `fromWords` is off and only the cue counts: guessing from
+ * her words would fight what she chose.
  */
-export function focusFrom(cue: Cue | null, lines: Array<{ who: string; text: string }>, sections: CardSection[]): Focus {
+export function focusFrom(cue: Cue | null, lines: Array<{ who: string; text: string }>, sections: CardSection[], fromWords = true): Focus {
+  if (!fromWords) return cue ? { section: cue.section, item: cue.item ?? null } : { section: null, item: null }
   let i = lines.length - 1
   while (i >= 0 && lines[i].who !== 'grok') i--
   const cueWins = cue && (i < 0 || cue.at > i)

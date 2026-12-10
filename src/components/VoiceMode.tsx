@@ -6,6 +6,7 @@ import { useVoiceSession, type VoiceStatus } from '../hooks/useVoiceSession'
 import { createVoiceAudioContext } from '../lib/voice/audio'
 import type { Preroll } from '../lib/voice/preroll'
 import { hapticTick } from '../lib/haptics'
+import type { CardSection } from '../lib/voice/cards'
 
 // Full-screen voice mode for a room (BEN-390). Opened from the header's voice
 // button, which creates the AudioContext inside its tap (iOS needs that) and
@@ -40,15 +41,17 @@ interface Props {
   preroll?: () => Promise<Preroll | null>
   /** Dev harness only: a fake context snapshot instead of the Pi's. */
   getSnapshot?: () => Promise<string>
+  /** Dev harness only: fake catch-up items for the screen. */
+  getCards?: (section?: string) => Promise<CardSection[]>
   /** Made in the tap that opened voice mode. */
   audioContext: AudioContext
   onClose: () => void
 }
 
-export default function VoiceMode({ client, roomId, roomName, audioContext, onClose, getToken, idleMs, preroll, getSnapshot }: Props) {
+export default function VoiceMode({ client, roomId, roomName, audioContext, onClose, getToken, idleMs, preroll, getSnapshot, getCards }: Props) {
   const {
     status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now, start, end, orbRef, sendText, cards,
-  } = useVoiceSession({ client, roomId, roomName, getToken, idleMs, preroll, getSnapshot })
+  } = useVoiceSession({ client, roomId, roomName, getToken, idleMs, preroll, getSnapshot, getCards })
   const [typing, setTyping] = useState(false)
   const [draft, setDraft] = useState('')
   useEffect(() => { void start(audioContext) }, [start, audioContext])

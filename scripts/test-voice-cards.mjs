@@ -1,7 +1,7 @@
 // Voice mode's on-screen catch-up cards (BEN-398): src/lib/voice/cards.ts and
 // the item parsers in scripts/catchup.mjs.
 import assert from "node:assert/strict";
-import { matchItem, sectionFromText, focusFrom, cardTarget, itemTokens, nowIndex, untilText, nextEvent, shownItems } from "../src/lib/voice/cards.ts";
+import { matchItem, sectionFromText, focusFrom, cardTarget, itemTokens, nowIndex, untilText, nextEvent, shownItems, resolveItem } from "../src/lib/voice/cards.ts";
 import { inboxItems, triageItems, calendarItems } from "./catchup.mjs";
 
 const discord = [
@@ -110,5 +110,22 @@ assert.deepEqual(cal.map((e) => e.title), ["Holiday", "Standup", "Lunch"]);
 assert.equal(cal[0].allDay, true);
 assert.equal(cal[1].sub, "10:00–10:15 · 15 min");
 assert.equal(cal[2].sub, "13:00–14:30 · 1 h 30 min");
+
+// resolveItem: what Jane's show tool names, by id, title, part of it, or words.
+assert.equal(resolveItem(discord, "222")?.id, "222");
+assert.equal(resolveItem(discord, "alice in #frontend")?.id, "111");
+assert.equal(resolveItem(discord, "Bob")?.id, "222", "part of the title");
+assert.equal(resolveItem(triage, "COL-12345")?.id, "COL-12345");
+assert.equal(resolveItem(discord, "the matchmaking queue being stuck")?.id, "222", "by its words");
+assert.equal(resolveItem(discord, "nobody"), null);
+assert.equal(resolveItem(discord, "  "), null);
+
+// Once she uses show, her words no longer move the screen.
+const shown = { section: "discord", item: "111", at: 0 };
+const talk = [{ who: "grok", text: "Bob says the matchmaking queue is stuck" }];
+const secs = [{ id: "discord", label: "Discord", headline: null, items: discord }];
+assert.equal(focusFrom(shown, talk, secs).item, "222", "words win while show is unused");
+assert.deepEqual(focusFrom(shown, talk, secs, false), { section: "discord", item: "111" });
+assert.deepEqual(focusFrom(null, talk, secs, false), { section: null, item: null });
 
 console.log("voice cards: ok");

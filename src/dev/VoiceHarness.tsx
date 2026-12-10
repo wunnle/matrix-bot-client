@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type * as sdk from 'matrix-js-sdk'
 import VoiceMode from '../components/VoiceMode'
 import { createVoiceAudioContext, toBase64PCM16 } from '../lib/voice/audio'
+import { CATCHUP_STEPS, fakeCards, type Step } from './testJane'
 
 // Dev only (main.tsx mounts it for ?voice under `vite`): voice mode with a
 // scripted fake xAI socket, a fake mic and a fake Matrix room, so the whole
@@ -22,10 +23,23 @@ const log: {
   speak: (ms?: number) => void
   /** Each socket's session instructions, and how often the snapshot was fetched. */
   instructions: string[]; snapshots: number
-} = { sent: [], roomMessages: [], appended: 0, opened: 0, closed: 0, speak: () => {}, instructions: [], snapshots: 0 }
+  /** Test Jane (?script=catchup): play the next step; the step played last; responses asked for with nothing owed. */
+  next: () => void; step: number; extraResponses: number
+} = {
+  sent: [], roomMessages: [], appended: 0, opened: 0, closed: 0, speak: () => {}, instructions: [], snapshots: 0,
+  next: () => {}, step: 0, extraResponses: 0,
+}
 ;(window as unknown as { __voice: typeof log }).__voice = log
 
 const real = new URLSearchParams(location.search).get('voice') === 'real'
+const catchup = new URLSearchParams(location.search).get('script') === 'catchup'
+let liveSocket: FakeXai | null = null
+log.next = () => {
+  const step = CATCHUP_STEPS[log.step]
+  if (!step || !liveSocket) return
+  log.step++
+  liveSocket.playStep(step)
+}
 const idleMs = Number(new URLSearchParams(location.search).get('idle')) || undefined
 const agentDelayMs = Number(new URLSearchParams(location.search).get('agentDelay') ?? 3000)
 const typesWhileWorking = new URLSearchParams(location.search).has('typing')
@@ -45,10 +59,30 @@ class FakeXai {
   onopen: (() => void) | null = null
   onmessage: ((e: { data: string }) => void) | null = null
   onclose: ((e: { code: number; reason: string }) => void) | null = null
+  /** Test Jane: the spoken line owed after a show-first step, once the client asks for it. */
+  private owed: string | null = null
+  private calls = 0
   constructor() {
     // Only the first socket plays the scripted user turn; reconnects just answer.
     const first = log.opened++ === 0
-    setTimeout(() => { this.readyState = 1; this.onopen?.(); if (first) this.script() }, 300)
+    liveSocket = this
+    setTimeout(() => { this.readyState = 1; this.onopen?.(); if (first && !catchup) this.script() }, 300)
+  }
+  /** Play one Test Jane step, the way Grok would send it. */
+  playStep(step: Step) {
+    const id = `j${++this.calls}`
+    const call = step.show && { type: 'response.function_call_arguments.done', call_id: `show-${id}`, name: 'show', arguments: JSON.stringify(step.show) }
+    this.emit({ type: 'response.created' }, 0)
+    if (!call) {
+      this.say(id, step.say, 10)
+    } else if (step.order === 'speak-first') {
+      this.say(id, step.say, 10)
+      this.emit(call, 400)
+    } else {
+      this.owed = step.say
+      this.emit(call, 10)
+    }
+    this.emit({ type: 'response.done' }, 500)
   }
   private emit(ev: Record<string, unknown>, at: number) {
     setTimeout(() => { if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(ev) }) }, at)
@@ -79,6 +113,15 @@ class FakeXai {
       log.deliveredAt ??= Date.now()
     }
     if (msg.type === 'session.update') log.instructions.push(String((msg.session as { instructions?: string }).instructions))
+    if (msg.type === 'response.create' && catchup) {
+      // After a show-first step the client should ask for the spoken part; any other ask is a bug.
+      if (this.owed) {
+        this.say(`o${log.sent.length}`, this.owed, 100)
+        this.owed = null
+      } else log.extraResponses++
+      this.emit({ type: 'response.done' }, 700)
+      return
+    }
     if (msg.type === 'response.create') {
       const instr = (msg.response as { instructions?: string } | undefined)?.instructions
       if (instr && !instr.includes('has just answered')) this.say(`n${log.sent.length}`, 'Hâlâ üzerinde çalışıyor.', 100)
@@ -111,6 +154,8 @@ function fakeClient(): sdk.MatrixClient {
     getUserId: () => me,
     // ?typing: the agent shows a typing indicator while it works, like Hermes.
     getRoom: () => ({
+      getMyMembership: () => 'join',
+      getJoinedMembers: () => [{ userId: me }, { userId: '@agent:example.org' }],
       getMembersWithMembership: () => (agentTyping ? [{ userId: '@agent:example.org', typing: true }] : []),
       getLiveTimeline: () => ({ getEvents: () => history }),
       getMember: (id: string) => (id === '@agent:example.org' ? { rawDisplayName: 'Agent' } : null),
@@ -167,16 +212,35 @@ const fakePreroll = async () => (prerollMs
   ? { chunks: Array.from({ length: Math.round(prerollMs / 100) }, () => tone(100)), capturedMs: prerollMs, droppedMs: 0 }
   : null)
 
+const fakeGetCards = async (section?: string) => fakeCards().filter((s) => !section || s.id === section)
+
 export default function VoiceHarness() {
   const [ctx, setCtx] = useState<AudioContext | null>(null)
   const [client] = useState(fakeClient)
+  const [step, setStep] = useState(0)
   return (
     <div style={{ padding: 16, color: 'var(--text)' }}>
       <button type="button" id="open-voice" onClick={() => setCtx(createVoiceAudioContext())}>Open voice mode</button>
+      {catchup && <p>Test Jane: open voice mode, then tap Next to step through a catch-up.</p>}
       {ctx && (
-        <VoiceMode client={client} roomId="!demo:example.org" roomName="Home" audioContext={ctx} onClose={() => setCtx(null)}
-          getToken={real ? undefined : fakeToken} idleMs={idleMs}
-          preroll={real ? undefined : fakePreroll} getSnapshot={real ? undefined : fakeSnapshot} />
+        <VoiceMode client={client} roomId="!demo:example.org" roomName="Home" audioContext={ctx} onClose={() => { setCtx(null); log.step = 0; setStep(0) }}
+          getToken={real ? undefined : fakeToken} idleMs={catchup ? 3_600_000 : idleMs}
+          preroll={real ? undefined : fakePreroll} getSnapshot={real ? undefined : fakeSnapshot}
+          getCards={real ? undefined : fakeGetCards} />
+      )}
+      {ctx && catchup && (
+        <button
+          type="button"
+          id="test-jane-next"
+          onClick={() => { log.next(); setStep(log.step) }}
+          disabled={step >= CATCHUP_STEPS.length}
+          style={{
+            position: 'fixed', top: 'calc(env(safe-area-inset-top) + 10px)', right: 10, zIndex: 2000,
+            padding: '6px 12px', borderRadius: 14, border: '1px solid #333', background: '#222', color: '#ddd', fontSize: 13,
+          }}
+        >
+          {step >= CATCHUP_STEPS.length ? 'End of script' : `Next ${step + 1}/${CATCHUP_STEPS.length}`}
+        </button>
       )}
     </div>
   )

@@ -149,12 +149,18 @@ async function tasks() {
     const open = rem.value.filter((t) => !t.completed && !NOT_TASKS.has(t.list));
     const overdue = open.filter((t) => t.due && t.due < today);
     const dueToday = open.filter((t) => t.due === today);
-    const fmt = (t) => `- ${clip(t.title, 100)}${t.due ? ` (due ${t.due})` : ""}${t.list && t.list !== "Reminders" ? ` [${t.list}]` : ""}`;
-    head.push(`reminders: ${overdue.length} overdue, ${dueToday.length} due today, ${open.length} open`);
-    const ordered = [...overdue, ...dueToday, ...open.filter((t) => t.due && t.due > today).sort((a, b) => a.due.localeCompare(b.due)), ...open.filter((t) => !t.due)];
-    lines.push(`Fastmail reminders, open (${open.length}; overdue, today, upcoming, then undated):`, ...ordered.slice(0, 30).map(fmt));
+    // Sinan calls these "tasks" (Linear ones are "issues"); [uid …] is what
+    // Jane's complete_task takes (BEN-395).
+    const fmt = (t) => `- [uid ${t.uid}] ${clip(t.title, 100)}${t.due ? ` (due ${t.due})` : ""}${t.list && t.list !== "Reminders" ? ` [${t.list}]` : ""}`;
+    // Only due tasks are news; the rest stay listed (for their uids) but are
+    // mentioned only when he asks for them.
+    const due = [...overdue, ...dueToday];
+    const later = [...open.filter((t) => t.due && t.due > today).sort((a, b) => a.due.localeCompare(b.due)), ...open.filter((t) => !t.due)];
+    head.push(`tasks: ${overdue.length} overdue, ${dueToday.length} due today`);
+    lines.push(`Tasks (Fastmail) due: overdue or due today (${due.length}):`, ...(due.length ? due.map(fmt) : ["- none"]));
+    lines.push("", `Tasks not due yet, upcoming then undated (${later.length}); don't bring these up unless he asks for them:`, ...later.slice(0, 30).map(fmt));
   } else {
-    lines.push(`Fastmail reminders: failed (${clip(rem.reason?.message, 100)})`);
+    lines.push(`Tasks (Fastmail): failed (${clip(rem.reason?.message, 100)})`);
   }
   if (lin.status === "fulfilled") {
     const rank = (i) => ({ started: 0, unstarted: 1 })[i.state?.type] ?? 2;
@@ -163,8 +169,8 @@ async function tasks() {
       .filter((i) => i.state?.type === "started" || i.assignee)
       .sort((a, b) => rank(a) - rank(b));
     const started = open.filter((i) => i.state?.type === "started").length;
-    head.push(`personal Linear: ${started} in progress, ${open.length - started} queued`);
-    lines.push("", `Personal Linear (BEN), in progress or assigned (${open.length}):`, ...open.slice(0, 20).map((i) => `- ${i.identifier} ${clip(i.title, 100)} [${i.state?.name}]`));
+    head.push(`personal Linear issues: ${started} in progress, ${open.length - started} queued`);
+    lines.push("", `Personal Linear issues (BEN), in progress or assigned (${open.length}):`, ...open.slice(0, 20).map((i) => `- ${i.identifier} ${clip(i.title, 100)} [${i.state?.name}]`));
   } else {
     lines.push("", `Personal Linear: failed (${clip(lin.reason?.message, 100)})`);
   }

@@ -25,7 +25,7 @@ export const AGENTS: VoiceAgent[] = [
   },
   {
     id: 'data', name: 'Data', roomId: '!gAjbiJrgWD1u8mFrY7:kafagoz.com', userId: '@data:kafagoz.com',
-    owns: 'his personal life: reminders and tasks (creating them too), calendar events (creating them too), notes, his mailbox, WhatsApp',
+    owns: 'his personal life: his Fastmail tasks (creating them too), calendar events (creating them too), notes, his mailbox, WhatsApp',
   },
   {
     id: 'scruffy', name: 'Scruffy', roomId: '!UCFzcurdYH9qKGbzpg:kafagoz.com', userId: '@scruffy:kafagoz.com',

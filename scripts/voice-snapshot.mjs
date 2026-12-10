@@ -118,9 +118,9 @@ async function reminders() {
   const dueTomorrow = open.filter((t) => t.due === tomorrow);
   const list = (ts) => (ts.length ? ts.slice(0, 6).map(fmt).join("; ") + (ts.length > 6 ? ` (+${ts.length - 6} more)` : "") : "none");
   return [
-    `Reminders overdue: ${list(overdue)}`,
-    `Reminders due today: ${list(dueToday)}`,
-    `Reminders due tomorrow: ${list(dueTomorrow)}`,
+    `Tasks overdue: ${list(overdue)}`,
+    `Tasks due today: ${list(dueToday)}`,
+    `Tasks due tomorrow: ${list(dueTomorrow)}`,
   ];
 }
 

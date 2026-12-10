@@ -7,8 +7,10 @@
 //       The kept/done list the home page's Discord widget, the morning card and
 //       the digests all read (~/.hermes/state/discord/room.json); same rules as
 //       the home page's discordAction (homepage server/sources/discord.mjs).
-//   { kind: "reminder", title, due?, work?, note? }   Fastmail reminder (Colonist list when work)
-//   { kind: "task", title, description? }             Linear issue in BEN
+//   { kind: "task", title, due?, work?, note? }   Fastmail task (Colonist list when work)
+//   { kind: "complete_task", uid }                mark a Fastmail task done
+//   { kind: "issue", title, description? }        Linear issue in BEN
+// Sinan calls Fastmail reminders "tasks" and Linear items "issues".
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { homedir } from "node:os";
@@ -75,7 +77,7 @@ async function discord(b) {
   return { done: `Discord ${action}`, what: label(record) || id };
 }
 
-async function reminder(b) {
+async function task(b) {
   const title = str(b.title, 200);
   if (!title) throw bad("title is required");
   const due = str(b.due, 30);
@@ -86,21 +88,34 @@ async function reminder(b) {
   const note = str(b.note, 2000);
   if (note) args.push("--body", note);
   const out = JSON.parse(await run("python3", args, 45_000));
-  return { done: "reminder", what: `${out.title} (${out.list}${due ? `, due ${due}` : ""})`, uid: out.uid };
+  return { done: "task", what: `${out.title} (${out.list}${due ? `, due ${due}` : ""})`, uid: out.uid };
 }
 
-async function task(b) {
+async function completeTask(b) {
+  const uid = str(b.uid, 200);
+  if (!/^[\w.@:+-]{6,200}$/.test(uid)) throw bad("uid must be the [uid …] from the tasks briefing");
+  let out;
+  try {
+    out = await run("python3", [`${SCRIPTS}/fastmail_tasks.py`, "complete", "--uid", uid], 45_000);
+  } catch (err) {
+    if (/not found/i.test(err.message)) throw Object.assign(new Error("No open task with that uid."), { status: 409 });
+    throw err;
+  }
+  return { done: "task completed", what: out.trim().replace(/^Completed:\s*/, "") };
+}
+
+async function issue(b) {
   const title = str(b.title, 200);
   if (!title) throw bad("title is required");
   const args = ["create", "--team", "BEN", "--title", title];
   const description = str(b.description, 4000);
   if (description) args.push("--description", description);
   const out = JSON.parse(await run(LINEAR, args, 20_000));
-  const issue = out.issue || out;
-  return { done: "task", what: `${issue.identifier} ${issue.title}`, url: issue.url };
+  const made = out.issue || out;
+  return { done: "issue", what: `${made.identifier} ${made.title}`, url: made.url };
 }
 
-const KINDS = { discord, reminder, task };
+const KINDS = { discord, task, complete_task: completeTask, issue };
 
 /** Runs one action; throws with `.status` 400/409 for a bad request. */
 export async function voiceAction(body) {

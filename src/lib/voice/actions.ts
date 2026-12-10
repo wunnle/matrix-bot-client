@@ -1,5 +1,5 @@
-// Jane's own writes (BEN-395): mark a Discord alert done or pending, add a
-// reminder, file a Linear task. Small and exact, so she does them herself
+// Jane's own writes (BEN-395): mark a Discord alert done or pending, add or
+// complete a Fastmail task, file a Linear issue. Small and exact, so she does them herself
 // through the Pi (POST /voice-action, scripts/voice-actions.mjs) in a second
 // instead of asking an agent for a minute.
 //
@@ -9,7 +9,7 @@
 // Sinan has spoken since, and said yes. Pure, so the rules are tested in
 // scripts/test-voice-actions.mjs; the network call is postAction in context.ts.
 
-export const ACTION_TOOLS = ['discord_mark', 'create_reminder', 'create_task'] as const
+export const ACTION_TOOLS = ['discord_mark', 'create_task', 'complete_task', 'create_issue'] as const
 export type ActionTool = (typeof ACTION_TOOLS)[number]
 
 const CONFIRMED = {
@@ -38,15 +38,15 @@ export const actionToolDefs = [
   },
   {
     type: 'function',
-    name: 'create_reminder',
+    name: 'create_task',
     description:
-      'Add a to-do to his Fastmail reminders (what the phone shows). work: true puts it in the Colonist list, for work to-dos like reviewing a PR. Sinan confirms first.',
+      'Add a task to his Fastmail tasks (what his phone shows as reminders). work: true puts it in the Colonist list, for work to-dos like reviewing a PR. Sinan confirms first.',
     parameters: {
       type: 'object',
       properties: {
         title: { type: 'string', description: 'Short, in his words: "Review katan PR 25064".' },
         due: { type: 'string', description: 'Optional. YYYY-MM-DD, or YYYY-MM-DDTHH:MM in Istanbul time. Only if he gave a time.' },
-        work: { type: 'boolean', description: 'true for a work to-do (Colonist list).' },
+        work: { type: 'boolean', description: 'true for a work task (Colonist list).' },
         note: { type: 'string', description: 'Optional detail or a link from the briefing.' },
         ...CONFIRMED,
       },
@@ -55,7 +55,22 @@ export const actionToolDefs = [
   },
   {
     type: 'function',
-    name: 'create_task',
+    name: 'complete_task',
+    description:
+      "Mark one of his Fastmail tasks done. Use the [uid …] from read_briefing('tasks'). Sinan confirms first.",
+    parameters: {
+      type: 'object',
+      properties: {
+        uid: { type: 'string', description: 'The task uid, from "[uid …]" in the tasks briefing.' },
+        about: { type: 'string', description: 'The task title as you said it to Sinan.' },
+        ...CONFIRMED,
+      },
+      required: ['uid', 'about', 'confirmed'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'create_issue',
     description:
       'File an issue in his personal Linear team (BEN): his own software and home-automation projects, not work. Sinan confirms first.',
     parameters: {
@@ -70,7 +85,7 @@ export const actionToolDefs = [
   },
 ]
 
-export interface Proposal { key: string; kind: 'discord' | 'reminder' | 'task'; payload: Record<string, unknown>; say: string }
+export interface Proposal { key: string; kind: 'discord' | 'task' | 'complete_task' | 'issue'; payload: Record<string, unknown>; say: string }
 
 const s = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
@@ -86,19 +101,26 @@ export function proposalFor(tool: string, args: Record<string, unknown>): Propos
     const payload = { kind: 'discord', id, action }
     return { key: JSON.stringify(payload), kind: 'discord', payload, say: `${verb}: ${about}` }
   }
-  if (tool === 'create_reminder') {
-    const title = s(args.title, 200)
-    if (!title) return { error: 'title is required' }
-    const due = s(args.due, 30)
-    const payload = { kind: 'reminder', title, ...(due ? { due } : {}), ...(args.work === true ? { work: true } : {}), ...(s(args.note, 2000) ? { note: s(args.note, 2000) } : {}) }
-    return { key: JSON.stringify(payload), kind: 'reminder', payload, say: `add a ${args.work === true ? 'work ' : ''}reminder "${title}"${due ? `, due ${due}` : ''}` }
-  }
   if (tool === 'create_task') {
     const title = s(args.title, 200)
     if (!title) return { error: 'title is required' }
+    const due = s(args.due, 30)
+    const payload = { kind: 'task', title, ...(due ? { due } : {}), ...(args.work === true ? { work: true } : {}), ...(s(args.note, 2000) ? { note: s(args.note, 2000) } : {}) }
+    return { key: JSON.stringify(payload), kind: 'task', payload, say: `add a ${args.work === true ? 'work ' : ''}task "${title}"${due ? `, due ${due}` : ''}` }
+  }
+  if (tool === 'complete_task') {
+    const uid = s(args.uid, 200).replace(/^uid\s*/i, '')
+    if (!/^[\w.@:+-]{6,200}$/.test(uid)) return { error: 'uid must be the value in "[uid …]" from the tasks briefing' }
+    const about = s(args.about, 120) || 'that task'
+    const payload = { kind: 'complete_task', uid }
+    return { key: JSON.stringify(payload), kind: 'complete_task', payload, say: `mark the task done: ${about}` }
+  }
+  if (tool === 'create_issue') {
+    const title = s(args.title, 200)
+    if (!title) return { error: 'title is required' }
     const description = s(args.description, 4000)
-    const payload = { kind: 'task', title, ...(description ? { description } : {}) }
-    return { key: JSON.stringify(payload), kind: 'task', payload, say: `file a Linear task "${title}"` }
+    const payload = { kind: 'issue', title, ...(description ? { description } : {}) }
+    return { key: JSON.stringify(payload), kind: 'issue', payload, say: `file a Linear issue "${title}"` }
   }
   return { error: `unknown tool ${tool}` }
 }

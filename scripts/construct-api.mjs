@@ -282,7 +282,7 @@ async function voiceLogRoute(req, res) {
  * reminder, file a BEN Linear issue. See voice-actions.mjs.
  */
 const { voiceAction } = await import("./voice-actions.mjs");
-const REFRESHES = { discord: "discord", reminder: "tasks", task: "tasks" };
+const REFRESHES = { discord: "discord", task: "tasks", complete_task: "tasks", issue: "tasks" };
 
 async function voiceActionRoute(req, res) {
   if (cors(req, res)) return;

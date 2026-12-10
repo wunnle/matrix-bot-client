@@ -84,7 +84,7 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
 
       <div className="voice-mode-log" ref={logRef} aria-live="polite">
         {lines.length === 0 && live && (
-          <p className="voice-mode-hint">Just talk. Interrupt whenever you like. Jane passes questions to this room's agent, Colonist, Data or Scruffy, and can mark Discord items done, add reminders and file tasks herself.</p>
+          <p className="voice-mode-hint">Just talk. Interrupt whenever you like. Jane passes questions to this room's agent, Colonist, Data or Scruffy, and can mark Discord items done, add and complete tasks, and file Linear issues herself.</p>
         )}
         {lines.map((l) =>
           l.who === 'tool' ? (

@@ -31,12 +31,29 @@ export const CARD_SECTIONS: Array<{ id: string; short: string }> = [
 
 /** Groups left off the screen unless Jane is talking about one of their items. */
 export const HIDDEN_GROUPS = new Set(['Not due yet', 'Kept pending', 'Personal Linear issues'])
+/** Groups that, once in focus, are listed on their own. */
+const OWN_GROUPS = new Set(['Personal Linear issues'])
 
 /** The items a section's screen lists: the news, plus the hidden group Jane is in, if any. */
-export function shownItems(items: CardItem[], focusItem: string | null): CardItem[] {
+export function shownItems(items: CardItem[], focusItem: string | null, group?: string): CardItem[] {
+  // A group asked for by name (the Issues button) is listed on its own.
+  if (group) return items.filter((it) => it.group === group)
   const inFocus = items.find((it) => it.id === focusItem)?.group
+  // Issues aren't tasks: on one of them, the list is just the issues.
+  if (inFocus && OWN_GROUPS.has(inFocus)) return items.filter((it) => it.group === inFocus)
   return items.filter((it) => !HIDDEN_GROUPS.has(it.group) || it.group === inFocus)
 }
+
+/** The idle screen's topic buttons: what each one says to Jane as his words, and what it opens. */
+export const STARTERS: Array<{ label: string; say: string; section?: string; group?: string }> = [
+  { label: 'Catch me up', say: 'Catch me up.' },
+  { label: 'Calendar', say: "What's on my calendar for the rest of today?", section: 'calendar' },
+  { label: 'Tasks', say: 'Which of my tasks are due?', section: 'tasks' },
+  { label: 'Issues', say: "What's open in my personal Linear issues?", section: 'tasks', group: 'Personal Linear issues' },
+  { label: 'Discord', say: "What's waiting for me on Discord?", section: 'discord' },
+  { label: 'Inbox', say: "What's new in my Linear inbox?", section: 'linear_inbox' },
+  { label: 'Triage', say: "What's in triage?", section: 'triage' },
+]
 
 /** Where the "now" line goes in a day's events: the index of the first one not started yet. */
 export function nowIndex(items: CardItem[], now: number): number {
@@ -154,9 +171,12 @@ export function resolveItem<T extends Pick<CardItem, 'id' | 'title' | 'sub'>>(it
 }
 
 /** A pointer at a section (and maybe an item), and the transcript length when it was set. */
-export interface Cue { section: string | null; item?: string; at: number }
+export interface Cue { section: string | null; item?: string; at: number; /** A hidden group to list anyway (the Issues button). */ group?: string }
 
-export interface Focus { section: string | null; item: string | null }
+export interface Focus { section: string | null; item: string | null; group?: string }
+
+const fromCue = (cue: Cue | null): Focus =>
+  cue ? { section: cue.section, item: cue.item ?? null, ...(cue.group ? { group: cue.group } : {}) } : { section: null, item: null }
 
 /**
  * What the cards show: the newest of the explicit cue (her show tool, a tap, a
@@ -165,12 +185,12 @@ export interface Focus { section: string | null; item: string | null }
  * her words would fight what she chose.
  */
 export function focusFrom(cue: Cue | null, lines: Array<{ who: string; text: string }>, sections: CardSection[], fromWords = true): Focus {
-  if (!fromWords) return cue ? { section: cue.section, item: cue.item ?? null } : { section: null, item: null }
+  if (!fromWords) return fromCue(cue)
   let i = lines.length - 1
   while (i >= 0 && lines[i].who !== 'grok') i--
   const cueWins = cue && (i < 0 || cue.at > i)
-  if (cueWins) return { section: cue.section, item: cue.item ?? null }
-  const base: Focus = cue ? { section: cue.section, item: cue.item ?? null } : { section: null, item: null }
+  if (cueWins) return fromCue(cue)
+  const base = fromCue(cue)
   if (i < 0) return base
   const text = lines[i].text
   const named = sectionFromText(text)

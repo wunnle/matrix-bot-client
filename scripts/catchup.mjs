@@ -200,7 +200,8 @@ async function tasks() {
     const dueToday = open.filter((t) => t.due === today);
     // Sinan calls these "tasks" (Linear ones are "issues"); [uid …] is what
     // Jane's complete_task takes (BEN-395).
-    const fmt = (t) => `- [uid ${t.uid}] ${clip(t.title, 100)}${t.due ? ` (due ${t.due})` : ""}${t.list && t.list !== "Reminders" ? ` [${t.list}]` : ""}`;
+    // Its notes too: that's the detail he asks for ("what's this one about?").
+    const fmt = (t) => `- [uid ${t.uid}] ${clip(t.title, 100)}${t.due ? ` (due ${t.due})` : ""}${t.list && t.list !== "Reminders" ? ` [${t.list}]` : ""}${t.description?.trim() ? `\n  notes: ${clip(t.description.trim().replace(/\s+/g, " "), 300)}` : ""}`;
     // Only due tasks are news; the rest stay listed (for their uids) but are
     // mentioned only when he asks for them.
     const due = [...overdue, ...dueToday];
@@ -376,7 +377,9 @@ export function catchupOverview({ fresh = false, items = false } = {}) {
 }
 
 /** One section in full. A stale one gets up to `waitMs` to refresh first. */
-export async function catchupSection(id, { waitMs = 3000 } = {}) {
+// Kept short: the tasks fetch takes several seconds, and Jane is waiting on the
+// read mid-sentence; a few minutes old is fine.
+export async function catchupSection(id, { waitMs = 1200 } = {}) {
   if (!SECTIONS[id]) return null;
   const at = state[id]?.at ?? 0;
   if (Date.now() - at > STALE_ON_READ_MS) {

@@ -236,7 +236,11 @@ function formatVoiceLog({ roomName, startedAt, endedAt, lines, cut }) {
   for (const l of lines) {
     const text = String(l.text ?? "").trim();
     if (!text) continue;
-    if (l.who === "tool") {
+    if (l.who === "screen") {
+      // What her screen showed or he tapped (BEN-398), for reading a session back.
+      plain.push(`🖥 ${text}`);
+      html.push(`<p><small>🖥 ${esc(text)}</small></p>`);
+    } else if (l.who === "tool") {
       const who = typeof l.agent === "string" && l.agent && l.agent !== "the room's agent" ? l.agent.slice(0, 40) : "the room";
       // Jane's own writes (BEN-395) are things she did, not asks.
       const s = who === "Jane" ? `↪ ${text} (${l.state === "answered" ? "done" : l.state || "sent"})` : `↪ asked ${who}: “${text}” (${l.state || "sent"})`;

@@ -8,8 +8,8 @@ import {
 import { ASK_TIMEOUT_MS, askRoom, type AskResult } from '../lib/voice/askRoom'
 import { discardPreroll, takePreroll, type Preroll } from '../lib/voice/preroll'
 import { reachableAgents, roomHasAgent, type VoiceAgent } from '../lib/voice/agents'
-import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCards, fetchCatchup, fetchSnapshot, postAction, readBriefing, recentRoomMessages, saveTranscript } from '../lib/voice/context'
-import { CARD_SECTIONS, cardTarget, focusFrom, itemKey, resolveItem, type CardAct, type CardItem, type CardSection, type Cue, type Mark } from '../lib/voice/cards'
+import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCards, fetchCatchup, fetchSnapshot, postAction, readBriefing, recentRoomMessages, saveTranscript, type TranscriptLine } from '../lib/voice/context'
+import { CARD_SECTIONS, cardTarget, focusFrom, itemKey, nextEvent, resolveItem, type CardAct, type CardItem, type CardSection, type Cue, type Mark } from '../lib/voice/cards'
 import { ACTION_TOOLS, actionToolDefs, gate, proposalFor } from '../lib/voice/actions'
 import { grounded } from '../lib/voice/grounding'
 
@@ -28,6 +28,8 @@ import { grounded } from '../lib/voice/grounding'
 
 const MODEL = 'grok-voice-latest'
 const VOICE = 'eve'
+/** Playback speed of her voice (xAI: audio.output.speed, 0.7–1.5, default 1). */
+const VOICE_SPEED = 1.2
 /** Sinan talks to Jane in English; the hint biases speech recognition there,
     and keyterms are names it would otherwise mishear (xAI realtime transcription). */
 const TRANSCRIPTION = {
@@ -101,8 +103,8 @@ function instructions(roomName: string, routing: Routing): string {
     '',
     "Catching up: the catch-up headlines below summarise six briefings that Sinan's server keeps fresh: calendar (his events today, and tomorrow in the detail), linear_inbox (his work Linear notifications), discord (work Discord threads waiting on him), triage (work Linear triage), observability (work alerts, New Relic, Sentry) and tasks (his Fastmail tasks and personal Linear issues). Words: Sinan calls his Fastmail reminders \"tasks\" and Linear items \"issues\"; use those words, never \"reminders\". For tasks, only overdue or due-today ones are news: don't mention tasks that aren't due yet unless he asks for them. When he wants to catch up (\"what's new\", \"catch me up\", \"neler var\"), go through them one at a time, most urgent first: say the headline in a sentence, then let him choose to hear more, skip, or move on. Skip sections with nothing in them. Don't read out every section unprompted.",
     "For anything beyond a headline, call read_briefing with that section: it answers instantly, so don't announce it. From the detail, summarise what matters: who wants what, what's blocked or overdue; name issues by their title rather than spelling out IDs, unless he asks. If the briefing says it failed or is old, mention that. Each section has an owner agent (Colonist for work, Data for personal tasks); if he wants more than the briefing has, or wants something done about it, that is an ask_room request to that owner.",
-    "For the calendar, only what's still ahead is news: the current event and the ones coming up. Don't go through events that are already over unless he asks about them.",
-    "His screen shows what your show tool tells it, nothing else, so keep it in step with your words: as you start on calendar, discord, tasks, linear_inbox or triage, call show with that section before you speak about it; each time you move to a particular item, call show with the section and that item's title, again before you speak about it. When you leave the catch-up for something else, call show('none'). show is silent and instant: never mention it or the screen. He can tap an item there; a tap reaches you as a note \"(From the app, not spoken …)\" and means \"this one\": talk about that item next (the screen already shows it). He can also type to you instead of talking; treat typed words exactly like spoken ones.",
+    "For the calendar, only what's still ahead is news: the current event and the ones coming up. Never mention events that are already over, not even to say they're done (\"the eleven o'clock already wrapped up\" is exactly what he doesn't want), and count only what's ahead; past ones only if he asks about them.",
+    "His screen shows what your show tool tells it, nothing else, so keep it in step with your words: as you start on calendar, discord, tasks, linear_inbox or triage, call show with that section before you speak about it; each time you move to a particular item, call show with the section and that item's title, again before you speak about it. His personal Linear issues (BEN-…) live in the tasks section: show('tasks', the issue id) for them. When you leave the catch-up for something else, call show('none'). show is silent and instant: never mention it or the screen. He can tap an item there; a tap reaches you as a note \"(From the app, not spoken …)\" and means \"this one\": talk about that item next (the screen already shows it). Each show result says what is highlighted; when he says \"this\" or \"what's this?\" without having tapped, he means that highlighted item, so never say you can't see his screen. Highlight the item you're actually talking about: when you go through several items, call show for each one just before you speak about it. He can also type to you instead of talking; treat typed words exactly like spoken ones.",
     '',
     'When to answer yourself: greetings, small talk, simple general questions that need no personal context, and questions the context snapshot below already answers (what is on his calendar today or tomorrow, who is home, which lights are on, whether the AC or TV is on, what Spotify is playing, his due tasks, his in-progress Linear issues, what was said in the room lately). Answer those straight from the snapshot, without ask_room. For his calendar, stick to today: mention tomorrow only when he asks about it, or when nothing is left today.',
     "Mishearing: his words reach you through speech recognition, which sometimes garbles them. If what you got doesn't make sense, or barely fits the conversation, ask him to say it again instead of guessing; never pass a garbled sentence to ask_room. A goodbye at the very start of a session (\"catch you later\") most likely was \"catch me up\".",
@@ -310,8 +312,8 @@ export function useVoiceSession({
   useEffect(() => { cardSectionsRef.current = cardSections }, [cardSections])
   /** This response called show / another tool / produced audio: decides whether show needs a follow-up response. */
   const turnFlags = useRef({ show: false, other: false, audio: false })
-  const pointAt = useCallback((section: string | null, item?: string) => {
-    setCue({ section, item, at: linesRef.current.length })
+  const pointAt = useCallback((section: string | null, item?: string, group?: string) => {
+    setCue({ section, item, group, at: linesRef.current.length })
   }, [])
   const reloadCards = useCallback((section?: string) => {
     void getCards(section).then((got) => {
@@ -466,13 +468,23 @@ export function useVoiceSession({
 
   /** Post this session's transcript to the Jane room, once (BEN-396). */
   const session = useRef({ startedAt: 0, saved: true })
+  /** What the screen did, each after how many lines, woven into the posted transcript. */
+  const screenTrace = useRef<Array<{ after: number; text: string }>>([])
+  const traceScreen = useCallback((text: string) => {
+    screenTrace.current.push({ after: linesRef.current.length, text })
+  }, [])
   const logTranscript = useCallback(() => {
     if (session.current.saved) return
     session.current.saved = true
-    saveTranscript({
-      roomId, roomName, startedAt: session.current.startedAt, endedAt: Date.now(),
-      lines: linesRef.current.map((l) => ({ who: l.who, text: l.text, ...(l.who === 'tool' ? { state: l.state, agent: l.agent } : {}) })),
+    const trace = screenTrace.current
+    screenTrace.current = []
+    const lines: TranscriptLine[] = []
+    linesRef.current.forEach((l, i) => {
+      for (const s of trace) if (s.after === i) lines.push({ who: 'screen', text: s.text })
+      lines.push({ who: l.who, text: l.text, ...(l.who === 'tool' ? { state: l.state, agent: l.agent } : {}) })
     })
+    for (const s of trace) if (s.after >= linesRef.current.length) lines.push({ who: 'screen', text: s.text })
+    saveTranscript({ roomId, roomName, startedAt: session.current.startedAt, endedAt: Date.now(), lines })
   }, [roomId, roomName])
 
   const end = useCallback((reason: Exclude<EndReason, null> = 'user', message = '') => {
@@ -659,8 +671,9 @@ export function useVoiceSession({
   /** He tapped an item: show it, and let Jane know it's the one he means. */
   const selectItem = useCallback((section: string, item: CardItem) => {
     pointAt(section, item.id)
-    noteToJane(`(From the app, not spoken: Sinan tapped this item on his screen; "this one" or "it" now means it.)${dataBlock('Tapped item', `${section}: ${item.title}${section === 'discord' ? ` [id ${item.id}]` : section === 'tasks' && item.acts?.includes('complete') ? ` [uid ${item.id}]` : ` (${item.id})`}`)}`)
-  }, [pointAt, noteToJane])
+    traceScreen(`tapped ${section}: ${item.title}`)
+    noteToJane(`(From the app, not spoken: Sinan tapped this item on his screen, so you can see what he selected: it's the one below. "This", "this one", "that" or "it" now mean it; if he asks "what's this?", tell him about it.)${dataBlock('Tapped item', `${section}: ${item.title}${section === 'discord' ? ` [id ${item.id}]` : section === 'tasks' && item.acts?.includes('complete') ? ` [uid ${item.id}]` : ` (${item.id})`}`)}`)
+  }, [pointAt, noteToJane, traceScreen])
 
   /** A tap on an item's action: done straight away (the tap is the confirmation), then Jane hears about it. */
   const actOnItem = useCallback((section: string, item: CardItem, act: CardAct) => {
@@ -740,14 +753,18 @@ export function useVoiceSession({
           if (section === 'none' || !CARD_SECTIONS.some((c) => c.id === section)) {
             pointAt(null)
             out = section === 'none' ? { shown: 'nothing' } : { error: `unknown section "${section}"` }
+            traceScreen(`show ${section}`)
           } else {
             const s = cardSectionsRef.current.find((x) => x.id === section)
             if (!s?.items.length) reloadCards(section)
             const hit = ref && s ? resolveItem(s.items, ref) : null
             pointAt(section, hit?.id)
+            // The calendar highlights the next event by itself; she should know which.
+            const lit = hit ?? (section === 'calendar' && s ? nextEvent(s.items, Date.now()) : null)
             out = !ref || hit
-              ? { shown: hit ? `${section}: ${hit.title}` : section }
-              : { shown: section, note: `no item matches "${ref}"; the section is shown without a highlight`, items: s?.items.map((it) => it.title).slice(0, 25) ?? [] }
+              ? { shown: section, highlighted: lit ? lit.title : 'nothing' }
+              : { shown: section, highlighted: 'nothing', note: `no item matches "${ref}"; call show again with one of these titles`, items: s?.items.map((it) => it.title).slice(0, 25) ?? [] }
+            traceScreen(`show ${section}${ref ? ` "${ref}"` : ''} → ${lit ? lit.title : 'no highlight'}`)
           }
           send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify(out) } })
         } else if (ev.name === 'ask_room') runAsk(ev.call_id, ev.arguments)
@@ -848,7 +865,8 @@ export function useVoiceSession({
           turn_detection: { type: 'server_vad' },
           audio: {
             input: { format: { type: 'audio/pcm', rate: VOICE_RATE }, transcription: TRANSCRIPTION },
-            output: { format: { type: 'audio/pcm', rate: VOICE_RATE } },
+            // 0.7–1.5; Sinan found 1.0 slow (BEN-398).
+            output: { format: { type: 'audio/pcm', rate: VOICE_RATE }, speed: VOICE_SPEED },
           },
           tools: tools(routing),
         },
@@ -883,6 +901,7 @@ export function useVoiceSession({
     teardown()
     logTranscript() // a restart without an end: keep the previous session's history
     session.current = { startedAt: Date.now(), saved: false }
+    screenTrace.current = []
     setError('')
     setEndReason(null)
     setUsedMs(0)

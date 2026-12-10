@@ -98,6 +98,11 @@ assert.equal(nextEvent(day, Date.parse(at("13:00"))), null);
 // shownItems: hidden groups only when Jane is on one of their items.
 assert.deepEqual(shownItems(tasks, null).map((i) => i.id), ["u1"]);
 assert.deepEqual(shownItems(tasks, "u2").map((i) => i.id), ["u1", "u2"]);
+// The Issues button asks for a group by name; an issue in focus lists the issues alone.
+const withIssues = [...tasks, { id: "BEN-1", title: "Own issue", group: "Personal Linear issues" }, { id: "BEN-2", title: "Other", group: "Personal Linear issues" }];
+assert.deepEqual(shownItems(withIssues, null, "Personal Linear issues").map((i) => i.id), ["BEN-1", "BEN-2"]);
+assert.deepEqual(shownItems(withIssues, "BEN-2").map((i) => i.id), ["BEN-1", "BEN-2"]);
+assert.deepEqual(shownItems(withIssues, null).map((i) => i.id), ["u1"]);
 
 // calendarItems: today's only, all-day first, "10:00–10:15 · 15 min".
 const cal = calendarItems([

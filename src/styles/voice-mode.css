@@ -229,6 +229,32 @@
   font-variant-numeric: tabular-nums;
   color: var(--vm-muted);
 }
+/* Topic buttons on the opening screen: each starts the talk with a line. */
+.voice-starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 20px 6px;
+}
+.voice-starter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 15px;
+  border-radius: 19px;
+  border: 1px solid var(--vm-line);
+  background: var(--vm-raised);
+  color: var(--vm-text);
+  font-size: 14px;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.1s, background 0.15s;
+}
+.voice-starter:active { transform: scale(0.96); background: var(--vm-focus); }
+.voice-starter--main { background: var(--vm-text); border-color: var(--vm-text); color: var(--vm-bg); font-weight: 600; }
+.voice-starter-n { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--vm-faint); }
+
 .voice-btn {
   min-width: 44px;
   height: 44px;

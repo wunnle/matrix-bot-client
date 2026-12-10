@@ -89,7 +89,7 @@ export async function readBriefing(section: string): Promise<string> {
   if (!(BRIEFING_SECTIONS as readonly string[]).includes(section)) {
     return JSON.stringify({ status: 'error', error: `unknown section "${section}"; one of ${BRIEFING_SECTIONS.join(', ')}` })
   }
-  const s: SectionView | null = await piGet(`/catchup/${section}`, 5000)
+  const s: SectionView | null = await piGet(`/catchup/${section}`, 8000)
   if (!s) return JSON.stringify({ status: 'error', error: "The briefing cache on Sinan's server can't be reached right now." })
   return JSON.stringify({
     status: 'ok',
@@ -143,7 +143,8 @@ export async function postAction(payload: Record<string, unknown>): Promise<Acti
 
 // ── history (BEN-396) ──────────────────────────────────────────────────────
 
-export interface TranscriptLine { who: 'you' | 'grok' | 'tool'; text: string; state?: string; agent?: string }
+/** 'screen': what the screen showed or he tapped, for reading a session back (BEN-398). */
+export interface TranscriptLine { who: 'you' | 'grok' | 'tool' | 'screen'; text: string; state?: string; agent?: string }
 
 /** Hand a finished session's transcript to the Pi, which posts it into the
     Jane room as Jane. keepalive, so it survives the screen closing. Best effort. */

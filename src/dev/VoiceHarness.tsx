@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type * as sdk from 'matrix-js-sdk'
 import VoiceMode from '../components/VoiceMode'
 import { createVoiceAudioContext, toBase64PCM16 } from '../lib/voice/audio'
-import { CATCHUP_STEPS, fakeCards, type Step } from './testJane'
+import { CATCHUP_STEPS, fakeCards, replyFor, type Step } from './testJane'
 
 // Dev only (main.tsx mounts it for ?voice under `vite`): voice mode with a
 // scripted fake xAI socket, a fake mic and a fake Matrix room, so the whole
@@ -25,9 +25,11 @@ const log: {
   instructions: string[]; snapshots: number
   /** Test Jane (?script=catchup): play the next step; the step played last; responses asked for with nothing owed. */
   next: () => void; step: number; extraResponses: number
+  /** Tells the Next button the step moved. */
+  onStep: () => void
 } = {
   sent: [], roomMessages: [], appended: 0, opened: 0, closed: 0, speak: () => {}, instructions: [], snapshots: 0,
-  next: () => {}, step: 0, extraResponses: 0,
+  next: () => {}, step: 0, extraResponses: 0, onStep: () => {},
 }
 ;(window as unknown as { __voice: typeof log }).__voice = log
 
@@ -38,6 +40,7 @@ log.next = () => {
   const step = CATCHUP_STEPS[log.step]
   if (!step || !liveSocket) return
   log.step++
+  log.onStep()
   liveSocket.playStep(step)
 }
 const idleMs = Number(new URLSearchParams(location.search).get('idle')) || undefined
@@ -61,6 +64,8 @@ class FakeXai {
   onclose: ((e: { code: number; reason: string }) => void) | null = null
   /** Test Jane: the spoken line owed after a show-first step, once the client asks for it. */
   private owed: string | null = null
+  /** Test Jane: what he last typed, waiting for its response.create. */
+  private typed: string | null = null
   private calls = 0
   constructor() {
     // Only the first socket plays the scripted user turn; reconnects just answer.
@@ -109,6 +114,9 @@ class FakeXai {
     const msg = JSON.parse(raw) as Sent
     if (msg.type === 'input_audio_buffer.append') { log.appended++; return }
     log.sent.push(msg)
+    const item = msg.item as { role?: string; content?: Array<{ text?: string }> } | undefined
+    const text = msg.type === 'conversation.item.create' && item?.role === 'user' ? item.content?.[0]?.text ?? '' : ''
+    if (text && !text.startsWith('(From the app')) this.typed = text
     if (msg.type === 'conversation.item.create' || (msg.type === 'response.create' && String((msg.response as { instructions?: string } | undefined)?.instructions).includes('has just answered'))) {
       log.deliveredAt ??= Date.now()
     }
@@ -118,6 +126,14 @@ class FakeXai {
       if (this.owed) {
         this.say(`o${log.sent.length}`, this.owed, 100)
         this.owed = null
+      } else if (this.typed) {
+        // He typed (or tapped a topic button): answer from the matching step.
+        const i = replyFor(this.typed)
+        this.typed = null
+        log.step = i + 1
+        log.onStep()
+        this.playStep({ ...CATCHUP_STEPS[i], order: 'speak-first' })
+        return
       } else log.extraResponses++
       this.emit({ type: 'response.done' }, 700)
       return
@@ -218,6 +234,7 @@ export default function VoiceHarness() {
   const [ctx, setCtx] = useState<AudioContext | null>(null)
   const [client] = useState(fakeClient)
   const [step, setStep] = useState(0)
+  log.onStep = () => setStep(log.step)
   return (
     <div style={{ padding: 16, color: 'var(--text)' }}>
       <button type="button" id="open-voice" onClick={() => setCtx(createVoiceAudioContext())}>Open voice mode</button>
@@ -232,7 +249,7 @@ export default function VoiceHarness() {
         <button
           type="button"
           id="test-jane-next"
-          onClick={() => { log.next(); setStep(log.step) }}
+          onClick={() => log.next()}
           disabled={step >= CATCHUP_STEPS.length}
           style={{
             position: 'fixed', top: 'calc(env(safe-area-inset-top) + 10px)', right: 10, zIndex: 2000,

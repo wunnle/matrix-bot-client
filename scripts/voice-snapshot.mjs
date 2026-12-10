@@ -57,14 +57,16 @@ async function calendar() {
   const today = ymd(now);
   const tomorrow = ymd(new Date(now.getTime() + 86_400_000));
   const events = JSON.parse(await py("calendar_cache.py", ["get", "--date", today, "--days", "2"]));
+  // What's already over is no news (BEN-398): today lists only what's ahead.
   const day = (date) =>
     events
       .filter((e) => (e.all_day ? e.start === date : ymd(new Date(e.start)) === date))
+      .filter((e) => e.all_day || !e.end || new Date(e.end) > now)
       .sort((a, b) => (a.all_day === b.all_day ? String(a.start).localeCompare(String(b.start)) : a.all_day ? -1 : 1))
       .slice(0, 10)
       .map((e) => (e.all_day ? `all day ${clip(e.title)}` : `${hm(e.start)}–${hm(e.end)} ${clip(e.title)}`))
       .join("; ") || "nothing";
-  return [`Calendar today: ${day(today)}`, `Calendar tomorrow: ${day(tomorrow)}`];
+  return [`Calendar, rest of today: ${day(today)}`, `Calendar tomorrow: ${day(tomorrow)}`];
 }
 
 const HOME_TEMPLATE = `{% set sp = 'media_player.spotifyplus_h_sinan_aksay' %}{% set ns = namespace(people=[]) %}{% for p in states.person %}{% set ns.people = ns.people + [[p.name, p.state]] %}{% endfor %}{{ {

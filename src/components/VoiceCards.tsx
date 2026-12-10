@@ -39,7 +39,7 @@ export default function VoiceCards({ sections, focus, marks, selectItem }: Props
   const active = sections.find((s) => s.id === focus.section) ?? null
   const isCal = active?.id === 'calendar'
   const now = useMinute(isCal)
-  const items = active ? shownItems(active.items, focus.item) : []
+  const items = active ? shownItems(active.items, focus.item, focus.group) : []
   const highlight = focus.item ?? (isCal ? nextEvent(items, now)?.id ?? null : null)
 
   useEffect(() => {

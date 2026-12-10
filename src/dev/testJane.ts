@@ -33,6 +33,8 @@ export function fakeCards(now = Date.now()): CardSection[] {
         { id: 'u1', title: 'Renew car insurance', sub: 'overdue · 2026-12-08', group: 'Due' },
         { id: 'u2', title: 'Call the plumber', sub: 'today', group: 'Due' },
         { id: 'u3', title: 'Renew passport', sub: '2026-12-20', group: 'Not due yet' },
+        { id: 'BEN-398', title: 'Jane: screen while she talks', sub: 'BEN-398 · In Progress', group: 'Personal Linear issues' },
+        { id: 'BEN-397', title: 'Jane: remember what he skipped', sub: 'BEN-397 · Backlog', group: 'Personal Linear issues' },
       ],
     },
     {
@@ -68,5 +70,16 @@ export const CATCHUP_STEPS: Step[] = [
   { show: { section: 'tasks', item: 'Renew passport' }, say: "Your passport isn't due until the twentieth, so no rush there." },
   { show: { section: 'linear_inbox', item: 'COL-4821' }, say: 'In your inbox, Deniz assigned you the trade dialog freeze on mobile.' },
   { show: { section: 'triage' }, say: 'One bug in triage: a crash when trading resources.' },
+  { show: { section: 'tasks', item: 'BEN-398' }, say: "On your own issues, the Jane screen work is in progress, and remembering what you skipped is still in the backlog.", order: 'speak-first' },
   { show: { section: 'none' }, say: "That's everything. Anything you want to dig into?" },
 ]
+
+/** Test Jane's answer to something he typed or a topic button: the first step on that topic. */
+export function replyFor(text: string): number {
+  const t = text.toLowerCase()
+  const topic = /calendar/.test(t) ? 'calendar' : /issue/.test(t) ? 'BEN-' : /task/.test(t) ? 'tasks'
+    : /discord/.test(t) ? 'discord' : /inbox/.test(t) ? 'linear_inbox' : /triage/.test(t) ? 'triage' : null
+  if (!topic) return 0
+  const i = CATCHUP_STEPS.findIndex((s) => topic === 'BEN-' ? s.show?.item?.startsWith('BEN-') : s.show?.section === topic)
+  return Math.max(0, i)
+}

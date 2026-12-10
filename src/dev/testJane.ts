@@ -8,17 +8,21 @@ import type { CardSection } from '../lib/voice/cards'
 
 const MIN = 60_000
 
-export function fakeCards(now = Date.now()): CardSection[] {
+/** `late` (?voice&late): the evening, with today's events all over, so the calendar shows tomorrow (BEN-399). */
+export function fakeCards(now = Date.now(), late = false): CardSection[] {
   const at = (m: number) => new Date(Math.round((now + m * MIN) / MIN) * MIN).toISOString()
-  const ev = (id: string, title: string, from: number, len: number) => ({ id, title, group: 'Today', start: at(from), end: at(from + len) })
+  const shift = late ? -400 : 0
+  const ev = (id: string, title: string, from: number, len: number, group = 'Today') => ({ id, title, group, start: at(from + (group === 'Today' ? shift : 0)), end: at(from + (group === 'Today' ? shift : 0) + len) })
   return [
     {
-      id: 'calendar', label: 'Calendar (today)', count: 4, headline: '3 events still ahead today', items: [
+      id: 'calendar', label: 'Calendar (today)', count: late ? 0 : 3, headline: late ? 'nothing more on the calendar today; tomorrow 2 events, first 09:30 Dentist' : '3 events still ahead today', items: [
         { id: 'cal-0', title: "Mom's birthday", group: 'Today', sub: 'All day', allDay: true },
         ev('cal-1', 'Standup', -90, 15),
         ev('cal-2', 'Design review with Elif', 14, 30),
         ev('cal-3', '1:1 with Mert', 75, 30),
         ev('cal-4', 'Gym', 200, 60),
+        ev('cal-t-0', 'Dentist', 900, 30, 'Tomorrow'),
+        ev('cal-t-1', 'Standup', 960, 15, 'Tomorrow'),
       ],
     },
     {

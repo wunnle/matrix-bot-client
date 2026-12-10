@@ -260,7 +260,8 @@ const fakePreroll = async () => (prerollMs
   ? { chunks: Array.from({ length: Math.round(prerollMs / 100) }, () => tone(100)), capturedMs: prerollMs, droppedMs: 0 }
   : null)
 
-const fakeGetCards = async (section?: string) => fakeCards().filter((s) => !section || s.id === section)
+const lateEvening = new URLSearchParams(location.search).has('late')
+const fakeGetCards = async (section?: string) => fakeCards(Date.now(), lateEvening).filter((s) => !section || s.id === section)
 
 export default function VoiceHarness() {
   const [ctx, setCtx] = useState<AudioContext | null>(null)

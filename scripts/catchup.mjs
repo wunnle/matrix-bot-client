@@ -239,13 +239,13 @@ function minutes(ms) {
 }
 
 /** Today's events as card items (BEN-398): all-day first, then by start. */
-export function calendarItems(events, today) {
+export function calendarItems(events, today, group = "Today", prefix = "cal") {
   return events
     .filter((e) => (e.all_day ? e.start === today : ymd(new Date(e.start)) === today))
     .sort((a, b) => (a.all_day === b.all_day ? String(a.start).localeCompare(String(b.start)) : a.all_day ? -1 : 1))
     .map((e, i) => e.all_day
-      ? { id: `cal-${i}`, title: clip(e.title, 140), sub: "All day", group: "Today", allDay: true }
-      : { id: `cal-${i}`, title: clip(e.title, 140), sub: `${hm(e.start)}–${hm(e.end)} · ${minutes(new Date(e.end) - new Date(e.start))}`, start: e.start, end: e.end, group: "Today" });
+      ? { id: `${prefix}-${i}`, title: clip(e.title, 140), sub: "All day", group, allDay: true }
+      : { id: `${prefix}-${i}`, title: clip(e.title, 140), sub: `${hm(e.start)}–${hm(e.end)} · ${minutes(new Date(e.end) - new Date(e.start))}`, start: e.start, end: e.end, group });
 }
 
 async function calendar() {
@@ -254,7 +254,8 @@ async function calendar() {
   const tomorrow = ymd(new Date(now.getTime() + 86_400_000));
   const events = JSON.parse(await py("calendar_cache.py", ["get", "--date", today, "--days", "2"], 20_000));
   const items = calendarItems(events, today);
-  const later = calendarItems(events, tomorrow);
+  // Tomorrow's go on the card too: once today's are over, the screen shows them (BEN-399).
+  const later = calendarItems(events, tomorrow, "Tomorrow", "cal-t");
   const left = items.filter((e) => e.allDay || new Date(e.end) > now);
   const next = left.find((e) => !e.allDay);
   const line = (e) => `- ${e.allDay ? "all day" : e.sub.split(" · ")[0]} ${e.title}`;
@@ -265,13 +266,15 @@ async function calendar() {
     : left.length
       ? `${plural(left.length, "event")} still ahead today${next ? `; next ${hm(next.start)} ${next.title}` : ""}`
       : "nothing more on the calendar today";
+  const firstTomorrow = later.find((e) => !e.allDay);
+  const tail = left.some((e) => !e.allDay) ? "" : `; tomorrow ${later.length ? `${plural(later.length, "event")}${firstTomorrow ? `, first ${hm(firstTomorrow.start)} ${firstTomorrow.title}` : ""}` : "is free"}`;
   const detail = [
     `Today (${today}), as of ${hm(now.toISOString())}; events that ended since then are over too:`,
     "Still ahead:", ...(left.length ? left.map(line) : ["- nothing"]),
     ...(over.length ? ["", `Already over (don't bring these up unless he asks): ${over.map((e) => e.title).join("; ")}`] : []),
     "", `Tomorrow (${tomorrow}):`, ...(later.length ? later.map(line) : ["- nothing"]),
   ].join("\n");
-  return { headline, detail, items, count: left.length };
+  return { headline: headline + tail, detail, items: [...items, ...later], count: left.length };
 }
 
 // ── sections ───────────────────────────────────────────────────────────────

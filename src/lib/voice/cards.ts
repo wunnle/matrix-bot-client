@@ -76,7 +76,35 @@ export function nextEvent(items: CardItem[], now: number): CardItem | null {
   return items.find((it) => !it.allDay && it.end != null && Date.parse(it.end) > now) ?? null
 }
 
-export const itemKey = (section: string, id: string) => `${section}:${id}`
+/** No timed event of today is still going or ahead (BEN-399): the calendar moves on to tomorrow. */
+export function todayDone(items: CardItem[], now: number): boolean {
+  return !items.some((it) => it.group === 'Today' && !it.allDay && it.end != null && Date.parse(it.end) > now)
+}
+
+/** The calendar day on screen: the day of the event in focus, else today until it's done, then tomorrow. */
+export function calendarDay(items: CardItem[], focusItem: string | null, now: number): 'Today' | 'Tomorrow' {
+  const g = items.find((it) => it.id === focusItem)?.group
+  if (g === 'Today' || g === 'Tomorrow') return g
+  return todayDone(items, now) ? 'Tomorrow' : 'Today'
+}
+
+/** The items a section's screen lists; the calendar lists one day. */
+export function sectionItems(section: string, items: CardItem[], focusItem: string | null, now: number, group?: string): CardItem[] {
+  if (section !== 'calendar') return shownItems(items, focusItem, group)
+  const day = calendarDay(items, focusItem, now)
+  return items.filter((it) => (it.group === 'Tomorrow' ? 'Tomorrow' : 'Today') === day)
+}
+
+/** A topic button as it reads now: once today's events are over, Calendar asks about tomorrow. */
+export function starterView(s: (typeof STARTERS)[number], sec: CardSection | undefined, now: number): { label: string; say: string; n: number | null } {
+  if (s.section === 'calendar' && sec && todayDone(sec.items, now)) {
+    return { label: 'Tomorrow', say: "What's on my calendar tomorrow?", n: sec.items.filter((it) => it.group === 'Tomorrow').length }
+  }
+  const n = !sec ? null : s.group ? sec.items.filter((it) => it.group === s.group).length : sec.count ?? null
+  return { label: s.label, say: s.say, n }
+}
+
+export const itemKey =(section: string, id: string) => `${section}:${id}`
 
 export type CardAct = 'done' | 'pend' | 'unpend' | 'undone' | 'complete'
 /** What happened to an item this session; 'none' clears a mark (an undo). */

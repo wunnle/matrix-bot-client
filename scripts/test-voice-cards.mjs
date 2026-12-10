@@ -1,7 +1,7 @@
 // Voice mode's on-screen catch-up cards (BEN-398): src/lib/voice/cards.ts and
 // the item parsers in scripts/catchup.mjs.
 import assert from "node:assert/strict";
-import { matchItem, focusFrom, defaultItem, cardTarget, itemTokens, nowIndex, untilText, nextEvent, shownItems, resolveItem } from "../src/lib/voice/cards.ts";
+import { matchItem, focusFrom, defaultItem, cardTarget, itemTokens, nowIndex, untilText, nextEvent, shownItems, resolveItem, todayDone, calendarDay, sectionItems, starterView, STARTERS } from "../src/lib/voice/cards.ts";
 import { inboxItems, triageItems, calendarItems } from "./catchup.mjs";
 
 const discord = [
@@ -96,5 +96,31 @@ assert.equal(resolveItem(discord, "  "), null);
 assert.equal(defaultItem("calendar", day, t)?.id, "cal-2", "the next event");
 assert.equal(defaultItem("triage", triage, t)?.id, "COL-12345", "a lone item");
 assert.equal(defaultItem("discord", discord, t), null, "several: none until she picks one");
+
+// BEN-399: once today's timed events are over, the calendar shows tomorrow.
+const tmr = (hm) => `2026-12-11T${hm}:00+03:00`;
+const two = [...day,
+  { id: "cal-t0", title: "Dentist", group: "Tomorrow", start: tmr("09:30"), end: tmr("10:00") },
+  { id: "cal-t1", title: "Standup", group: "Tomorrow", start: tmr("10:00"), end: tmr("10:15") },
+];
+const late = Date.parse(at("18:00"));
+assert.equal(todayDone(two, t), false, "design review still ahead");
+assert.equal(todayDone(two, Date.parse(at("11:30"))), false, "one going on");
+assert.equal(todayDone(two, late), true, "only the all-day one left");
+assert.deepEqual(sectionItems("calendar", two, null, t).map((i) => i.id), ["cal-0", "cal-1", "cal-2"]);
+assert.deepEqual(sectionItems("calendar", two, null, late).map((i) => i.id), ["cal-t0", "cal-t1"]);
+assert.deepEqual(sectionItems("calendar", two, "cal-t1", t).map((i) => i.id), ["cal-t0", "cal-t1"], "a tomorrow event in focus shows tomorrow");
+assert.deepEqual(sectionItems("calendar", two, "cal-1", late).map((i) => i.id), ["cal-0", "cal-1", "cal-2"], "a today event in focus shows today");
+assert.equal(defaultItem("calendar", sectionItems("calendar", two, null, late), late)?.id, "cal-t0", "what's next: tomorrow's first");
+assert.equal(calendarDay(two, null, late), "Tomorrow");
+assert.deepEqual(sectionItems("tasks", tasks, null, late).map((i) => i.id), ["u1"], "other sections unchanged");
+const calSec = { id: "calendar", label: "Calendar", count: 1, headline: null, items: two };
+const calBtn = STARTERS.find((s) => s.section === "calendar");
+assert.deepEqual(starterView(calBtn, calSec, t), { label: "Calendar", say: calBtn.say, n: 1 });
+assert.deepEqual(starterView(calBtn, calSec, late), { label: "Tomorrow", say: "What's on my calendar tomorrow?", n: 2 });
+const tasksBtn = STARTERS.find((s) => s.section === "tasks");
+assert.equal(starterView(tasksBtn, { id: "tasks", label: "", count: 3, headline: null, items: tasks }, late).label, "Tasks");
+const calT = calendarItems([{ title: "Tomorrow thing", start: "2026-12-11T09:00:00+03:00", end: "2026-12-11T10:00:00+03:00", all_day: false }], "2026-12-11", "Tomorrow", "cal-t");
+assert.deepEqual([calT[0].id, calT[0].group], ["cal-t-0", "Tomorrow"]);
 
 console.log("voice cards: ok");

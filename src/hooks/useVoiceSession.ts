@@ -9,7 +9,7 @@ import { ASK_TIMEOUT_MS, askRoom, type AskResult } from '../lib/voice/askRoom'
 import { discardPreroll, takePreroll, type Preroll } from '../lib/voice/preroll'
 import { reachableAgents, roomHasAgent, type VoiceAgent } from '../lib/voice/agents'
 import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCards, fetchCatchup, fetchSnapshot, postAction, readBriefing, recentRoomMessages, saveTranscript, type TranscriptLine } from '../lib/voice/context'
-import { CARD_SECTIONS, cardTarget, defaultItem, focusFrom, itemKey, resolveItem, shownItems, type CardAct, type CardItem, type CardSection, type Cue, type Mark } from '../lib/voice/cards'
+import { CARD_SECTIONS, calendarDay, cardTarget, defaultItem, focusFrom, itemKey, resolveItem, sectionItems, type CardAct, type CardItem, type CardSection, type Cue, type Mark } from '../lib/voice/cards'
 import { ACTION_TOOLS, actionToolDefs, gate, proposalFor } from '../lib/voice/actions'
 import { grounded } from '../lib/voice/grounding'
 
@@ -103,7 +103,7 @@ function instructions(roomName: string, routing: Routing): string {
     '',
     "Catching up: the catch-up headlines below summarise six briefings that Sinan's server keeps fresh: calendar (his events today, and tomorrow in the detail), linear_inbox (his work Linear notifications), discord (work Discord threads waiting on him), triage (work Linear triage), observability (work alerts, New Relic, Sentry) and tasks (his Fastmail tasks and personal Linear issues). Words: Sinan calls his Fastmail reminders \"tasks\" and Linear items \"issues\"; use those words, never \"reminders\". For tasks, only overdue or due-today ones are news: don't mention tasks that aren't due yet unless he asks for them. When he wants to catch up (\"what's new\", \"catch me up\", \"neler var\"), go through them one at a time, most urgent first: say the headline in a sentence, then let him choose to hear more, skip, or move on. Skip sections with nothing in them. Don't read out every section unprompted.",
     "For anything beyond a headline, call read_briefing with that section: it answers instantly, so don't announce it. From the detail, summarise what matters: who wants what, what's blocked or overdue; name issues by their title rather than spelling out IDs, unless he asks. If the briefing says it failed or is old, mention that. Each section has an owner agent (Colonist for work, Data for personal tasks); if he wants more than the briefing has, or wants something done about it, that is an ask_room request to that owner.",
-    "For the calendar, only what's still ahead is news: the current event and the ones coming up. Never mention events that are already over, not even to say they're done (\"the eleven o'clock already wrapped up\" is exactly what he doesn't want), and count only what's ahead; past ones only if he asks about them.",
+    "For the calendar, only what's still ahead is news: the current event and the ones coming up. Never mention events that are already over, not even to say they're done (\"the eleven o'clock already wrapped up\" is exactly what he doesn't want), and count only what's ahead; past ones only if he asks about them. Once nothing timed is left today, the day is done: his calendar screen and button switch to tomorrow, \"what's next\" or \"what's on\" means tomorrow's events (the first one first), and calling show with calendar lights tomorrow's first event; say it's tomorrow (\"tomorrow you start with...\").",
     "His screen shows what your show tool tells it, nothing else, so keep it in step with your words: as you start on calendar, discord, tasks, linear_inbox or triage, call show with that section before you speak about it. Going through a section's items, take ONE item per turn: call show with the section and that item's title, then say a sentence or two about that item alone and stop. Never cover two items in one turn, since the screen can only highlight the one you showed. Set more: true when another item of that section comes next; the app then tells you to go on once he has heard you, unless he speaks first. Set more: false on the last one, and when he cuts in, answer him instead. His personal Linear issues (BEN-…) live in the tasks section: show('tasks', the issue id) for them. When you leave the catch-up for something else, call show('none'). show is silent and instant: never mention it or the screen. He can tap an item there. A tap is his turn, like saying \"tell me about this one\": it reaches you as \"(He tapped this item on his screen …)\" with the item. Stop what you were on and talk about that item; \"this\" means it until he picks another. Each show result says what is highlighted; when he says \"this\" or \"what's this?\" without having tapped, he means that highlighted item, so never say you can't see his screen. He can also type to you instead of talking; treat typed words exactly like spoken ones.",
     '',
     'When to answer yourself: greetings, small talk, simple general questions that need no personal context, and questions the context snapshot below already answers (what is on his calendar today or tomorrow, who is home, which lights are on, whether the AC or TV is on, what Spotify is playing, his due tasks, his in-progress Linear issues, what was said in the room lately). Answer those straight from the snapshot, without ask_room. For his calendar, stick to today: mention tomorrow only when he asks about it, or when nothing is left today.',
@@ -837,7 +837,9 @@ export function useVoiceSession({
           } else {
             const s = cardSectionsRef.current.find((x) => x.id === section)
             if (!s?.items.length) reloadCards(section)
-            const found = ref && s ? resolveItem(s.items, ref) : null
+            // The calendar lists one day: names resolve there first (a "Standup" both days).
+            const visible = s ? sectionItems(section, s.items, null, Date.now()) : []
+            const found = ref && s ? resolveItem(visible, ref) ?? resolveItem(s.items, ref) : null
             // Answering his tap, she doesn't get to move the screen off what he picked.
             const tap = tapped.current
             const overridden = !!(tap && tap.section === section && found?.id !== tap.id)
@@ -851,9 +853,10 @@ export function useVoiceSession({
               break
             }
             // With no item named, the screen lights the next event or a lone item; she should know which.
-            const lit = hit ?? (s && !ref ? defaultItem(section, shownItems(s.items, null), Date.now()) : null)
+            const lit = hit ?? (s && !ref ? defaultItem(section, visible, Date.now()) : null)
+            const day = section === 'calendar' && s ? calendarDay(s.items, hit?.id ?? null, Date.now()) : null
             out = !ref || hit
-              ? { shown: section, highlighted: lit ? lit.title : 'nothing' }
+              ? { shown: section, highlighted: lit ? lit.title : 'nothing', ...(day === 'Tomorrow' ? { screen: "tomorrow's events (today's are over)" } : {}) }
               : { shown: section, highlighted: 'nothing', note: `no item matches "${ref}"; call show again with one of these titles`, items: s?.items.map((it) => it.title).slice(0, 25) ?? [] }
             traceScreen(`show ${section}${ref ? ` "${ref}"` : ''} → ${lit ? lit.title : 'no highlight'}`)
           }

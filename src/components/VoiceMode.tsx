@@ -6,7 +6,7 @@ import { useVoiceSession, type VoiceStatus } from '../hooks/useVoiceSession'
 import { createVoiceAudioContext } from '../lib/voice/audio'
 import type { Preroll } from '../lib/voice/preroll'
 import { hapticTick } from '../lib/haptics'
-import { STARTERS, type CardSection } from '../lib/voice/cards'
+import { STARTERS, starterView, type CardSection } from '../lib/voice/cards'
 
 // Full-screen voice mode for a room (BEN-390). Opened from the header's voice
 // button, which creates the AudioContext inside its tap (iOS needs that) and
@@ -97,15 +97,15 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
         <div className="voice-starters" aria-label="Start with">
           {STARTERS.map((s) => {
             const sec = s.section ? cards.sections.find((x) => x.id === s.section) : undefined
-            const n = !sec ? null : s.group ? sec.items.filter((it) => it.group === s.group).length : sec.count ?? null
+            const { label, say, n } = starterView(s, sec, Date.now())
             return (
               <button
                 key={s.label}
                 type="button"
                 className={`voice-starter${s.section ? '' : ' voice-starter--main'}`}
-                onClick={() => { hapticTick(); if (s.section) cards.pointAt(s.section, undefined, s.group); sendText(s.say) }}
+                onClick={() => { hapticTick(); if (s.section) cards.pointAt(s.section, undefined, s.group); sendText(say) }}
               >
-                {s.label}
+                {label}
                 {n != null && <span className="voice-starter-n">{n}</span>}
               </button>
             )

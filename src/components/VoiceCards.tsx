@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { hapticTick } from '../lib/haptics'
-import { defaultItem, itemKey, nowIndex, shownItems, untilText, type CardItem, type CardSection, type Focus, type Mark } from '../lib/voice/cards'
+import { defaultItem, itemKey, nowIndex, sectionItems, untilText, type CardItem, type CardSection, type Focus, type Mark } from '../lib/voice/cards'
 
 // The one section Jane is talking about, as a list (BEN-398). No titles,
 // chips or buttons: the conversation says what it is. The item she's on is
@@ -39,7 +39,9 @@ export default function VoiceCards({ sections, focus, marks, selectItem }: Props
   const active = sections.find((s) => s.id === focus.section) ?? null
   const isCal = active?.id === 'calendar'
   const now = useMinute(isCal)
-  const items = active ? shownItems(active.items, focus.item, focus.group) : []
+  const items = active ? sectionItems(active.id, active.items, focus.item, now, focus.group) : []
+  // Tomorrow's list (once today is over) has no now line and no "in 14 h".
+  const ahead = isCal && items.some((it) => it.group === 'Tomorrow')
   const highlight = focus.item ?? (active ? defaultItem(active.id, items, now)?.id ?? null : null)
 
   useEffect(() => {
@@ -49,7 +51,7 @@ export default function VoiceCards({ sections, focus, marks, selectItem }: Props
 
   if (!active) return null
 
-  const lineAt = isCal ? nowIndex(items, now) : -1
+  const lineAt = isCal && !ahead ? nowIndex(items, now) : -1
   const timed = items.filter((it) => !it.allDay && it.end)
   const lastEnd = timed.length ? Math.max(...timed.map((it) => Date.parse(it.end!))) : null
 
@@ -69,7 +71,7 @@ export default function VoiceCards({ sections, focus, marks, selectItem }: Props
         const over = isCal && !it.allDay && it.end != null && Date.parse(it.end) <= now
         const tint = active.id === 'tasks' && /overdue/i.test(`${it.group} ${it.sub ?? ''}`)
         const sub = isCal
-          ? it.allDay ? null : [duration(it), untilText(it, now)].filter(Boolean).join(' · ') || null
+          ? it.allDay ? null : [duration(it), !ahead && untilText(it, now)].filter(Boolean).join(' · ') || null
           : it.sub
         return [
           i === lineAt && nowLine,
@@ -88,8 +90,8 @@ export default function VoiceCards({ sections, focus, marks, selectItem }: Props
           </button>,
         ]
       })}
-      {isCal && items.length > 0 && lineAt === items.length && nowLine}
-      {isCal && lastEnd != null && lastEnd > now && <p className="voice-list-foot">Free after {hm(lastEnd)}</p>}
+      {isCal && !ahead && items.length > 0 && lineAt === items.length && nowLine}
+      {isCal && !ahead && lastEnd != null && lastEnd > now && <p className="voice-list-foot">Free after {hm(lastEnd)}</p>}
     </div>
   )
 }

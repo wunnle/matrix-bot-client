@@ -70,6 +70,8 @@ class FakeXai {
   private typed: string | null = null
   /** Test Jane: the app told her to go on to the next item. */
   private goOn = false
+  private answered = false
+  private nudged = false
   private calls = 0
   constructor() {
     // Only the first socket plays the scripted user turn; reconnects just answer.
@@ -122,9 +124,9 @@ class FakeXai {
     const text = msg.type === 'conversation.item.create' && item?.role === 'user' ? item.content?.[0]?.text ?? '' : ''
     if (text && !text.startsWith('(From the app')) this.typed = text
     if (/^\(From the app, not spoken: he heard that one; go on/.test(text)) this.goOn = true
-    if (msg.type === 'conversation.item.create' || (msg.type === 'response.create' && String((msg.response as { instructions?: string } | undefined)?.instructions).includes('has just answered'))) {
-      log.deliveredAt ??= Date.now()
-    }
+    // The agent's answer reaches her as an app note, in a pause.
+    if (text.includes('has just answered')) { log.deliveredAt ??= Date.now(); this.answered = true }
+    if (text.startsWith('(From the app, not spoken:') && text.includes('still working')) this.nudged = true
     if (msg.type === 'session.update') log.instructions.push(String((msg.session as { instructions?: string }).instructions))
     if (msg.type === 'response.create' && catchup) {
       // After a show-first step the client should ask for the spoken part; any other ask is a bug.
@@ -150,9 +152,11 @@ class FakeXai {
       return
     }
     if (msg.type === 'response.create') {
-      const instr = (msg.response as { instructions?: string } | undefined)?.instructions
-      if (instr && !instr.includes('has just answered')) this.say(`n${log.sent.length}`, 'Hâlâ üzerinde çalışıyor.', 100)
-      else this.say(`g${log.sent.length}`, 'Tamam, salonun ışıkları kapandı.', 200)
+      if (this.answered) this.say(`g${log.sent.length}`, 'Tamam, salonun ışıkları kapandı.', 200)
+      else if (this.nudged) this.say(`n${log.sent.length}`, 'Hâlâ üzerinde çalışıyor.', 100)
+      // ask_room came back "asked" at once: say who, and carry on.
+      else this.say(`a${log.sent.length}`, 'Odaya soruyorum. Bu arada başka bir şey ister misin?', 100)
+      this.answered = this.nudged = false
       this.emit({ type: 'response.done' }, 900)
     }
   }

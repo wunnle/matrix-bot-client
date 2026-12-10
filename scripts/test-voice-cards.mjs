@@ -125,12 +125,14 @@ assert.equal(resolveItem(discord, "the matchmaking queue being stuck")?.id, "222
 assert.equal(resolveItem(discord, "nobody"), null);
 assert.equal(resolveItem(discord, "  "), null);
 
-// Once she uses show, her words no longer move the screen.
+// Once she uses show, show picks the section; her words after it pick the item there.
 const shown = { section: "discord", item: "111", at: 0 };
 const talk = [{ who: "grok", text: "Bob says the matchmaking queue is stuck" }];
-const secs = [{ id: "discord", label: "Discord", headline: null, items: discord }];
+const secs = [{ id: "discord", label: "Discord", headline: null, items: discord }, { id: "tasks", label: "Tasks", headline: null, items: tasks }];
 assert.equal(focusFrom(shown, talk, secs).item, "222", "words win while show is unused");
-assert.deepEqual(focusFrom(shown, talk, secs, false), { section: "discord", item: "111" });
+assert.deepEqual(focusFrom(shown, talk, secs, false), { section: "discord", item: "222" }, "her line after show moves the highlight");
+assert.deepEqual(focusFrom({ ...shown, at: 1 }, talk, secs, false), { section: "discord", item: "111" }, "a line before the show doesn't");
+assert.deepEqual(focusFrom({ section: "tasks", at: 0 }, talk, secs, false), { section: "tasks", item: null }, "words don't leave the shown section");
 assert.deepEqual(focusFrom(null, talk, secs, false), { section: null, item: null });
 
 console.log("voice cards: ok");

@@ -185,9 +185,18 @@ const fromCue = (cue: Cue | null): Focus =>
  * her words would fight what she chose.
  */
 export function focusFrom(cue: Cue | null, lines: Array<{ who: string; text: string }>, sections: CardSection[], fromWords = true): Focus {
-  if (!fromWords) return fromCue(cue)
   let i = lines.length - 1
   while (i >= 0 && lines[i].who !== 'grok') i--
+  if (!fromWords) {
+    // show picks the section; within it, the item follows her words, since she
+    // calls show once and then goes through several items in one breath.
+    const base = fromCue(cue)
+    const s = sections.find((x) => x.id === base.section)
+    if (!s || !cue || i < 0 || i < cue.at) return base
+    const hit = matchItem(lines[i].text, s.items)
+    if (!hit) return base
+    return { section: s.id, item: hit.id, ...(base.group && hit.group === base.group ? { group: base.group } : {}) }
+  }
   const cueWins = cue && (i < 0 || cue.at > i)
   if (cueWins) return fromCue(cue)
   const base = fromCue(cue)

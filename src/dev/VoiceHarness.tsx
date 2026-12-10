@@ -27,11 +27,13 @@ const log: {
   next: () => void; step: number; extraResponses: number
   /** Steps played because the app said "go on" after a show(more: true). */
   walked: number
+  /** Taps that reached her as his turn. */
+  taps: number
   /** Tells the Next button the step moved. */
   onStep: () => void
 } = {
   sent: [], roomMessages: [], appended: 0, opened: 0, closed: 0, speak: () => {}, instructions: [], snapshots: 0,
-  next: () => {}, step: 0, extraResponses: 0, walked: 0, onStep: () => {},
+  next: () => {}, step: 0, extraResponses: 0, walked: 0, taps: 0, onStep: () => {},
 }
 ;(window as unknown as { __voice: typeof log }).__voice = log
 
@@ -71,6 +73,7 @@ class FakeXai {
   /** Test Jane: the app told her to go on to the next item. */
   private goOn = false
   private answered = false
+  private tap: { section: string; title: string } | null = null
   private nudged = false
   private calls = 0
   constructor() {
@@ -122,7 +125,12 @@ class FakeXai {
     log.sent.push(msg)
     const item = msg.item as { role?: string; content?: Array<{ text?: string }> } | undefined
     const text = msg.type === 'conversation.item.create' && item?.role === 'user' ? item.content?.[0]?.text ?? '' : ''
-    if (text && !text.startsWith('(From the app')) this.typed = text
+    if (text.startsWith('(He tapped')) {
+      // A tap is his turn. Answer like a stubborn Grok: try to show another item first.
+      const m = /\n(\w+): (.+?)(?: \[| \(|\n|$)/.exec(text)
+      if (m) this.tap = { section: m[1], title: m[2] }
+      log.taps++
+    } else if (text && !text.startsWith('(From the app')) this.typed = text
     if (/^\(From the app, not spoken: he heard that one; go on/.test(text)) this.goOn = true
     // The agent's answer reaches her as an app note, in a pause.
     if (text.includes('has just answered')) { log.deliveredAt ??= Date.now(); this.answered = true }
@@ -130,7 +138,16 @@ class FakeXai {
     if (msg.type === 'session.update') log.instructions.push(String((msg.session as { instructions?: string }).instructions))
     if (msg.type === 'response.create' && catchup) {
       // After a show-first step the client should ask for the spoken part; any other ask is a bug.
-      if (this.goOn) {
+      if (this.tap) {
+        const { section, title } = this.tap
+        this.tap = null
+        const other: Record<string, string> = { discord: 'Alice in #frontend', tasks: 'Renew passport', linear_inbox: 'COL-4790', calendar: '1:1 with Mert' }
+        this.emit({ type: 'response.created' }, 0)
+        if (other[section]) this.emit({ type: 'response.function_call_arguments.done', call_id: `tapshow${log.sent.length}`, name: 'show', arguments: JSON.stringify({ section, item: other[section] }) }, 10)
+        this.say(`t${log.sent.length}`, `That one is ${title}.`, 60)
+        this.emit({ type: 'response.done' }, 600)
+        return
+      } else if (this.goOn) {
         // She walks on to the next item, the way Grok would: show it, then say it.
         this.goOn = false
         log.walked++

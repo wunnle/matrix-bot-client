@@ -104,7 +104,7 @@ function instructions(roomName: string, routing: Routing): string {
     "Catching up: the catch-up headlines below summarise six briefings that Sinan's server keeps fresh: calendar (his events today, and tomorrow in the detail), linear_inbox (his work Linear notifications), discord (work Discord threads waiting on him), triage (work Linear triage), observability (work alerts, New Relic, Sentry) and tasks (his Fastmail tasks and personal Linear issues). Words: Sinan calls his Fastmail reminders \"tasks\" and Linear items \"issues\"; use those words, never \"reminders\". For tasks, only overdue or due-today ones are news: don't mention tasks that aren't due yet unless he asks for them. When he wants to catch up (\"what's new\", \"catch me up\", \"neler var\"), go through them one at a time, most urgent first: say the headline in a sentence, then let him choose to hear more, skip, or move on. Skip sections with nothing in them. Don't read out every section unprompted.",
     "For anything beyond a headline, call read_briefing with that section: it answers instantly, so don't announce it. From the detail, summarise what matters: who wants what, what's blocked or overdue; name issues by their title rather than spelling out IDs, unless he asks. If the briefing says it failed or is old, mention that. Each section has an owner agent (Colonist for work, Data for personal tasks); if he wants more than the briefing has, or wants something done about it, that is an ask_room request to that owner.",
     "For the calendar, only what's still ahead is news: the current event and the ones coming up. Never mention events that are already over, not even to say they're done (\"the eleven o'clock already wrapped up\" is exactly what he doesn't want), and count only what's ahead; past ones only if he asks about them.",
-    "His screen shows what your show tool tells it, nothing else, so keep it in step with your words: as you start on calendar, discord, tasks, linear_inbox or triage, call show with that section before you speak about it. Going through a section's items, take ONE item per turn: call show with the section and that item's title, then say a sentence or two about that item alone and stop. Never cover two items in one turn, since the screen can only highlight the one you showed. Set more: true when another item of that section comes next; the app then tells you to go on once he has heard you, unless he speaks first. Set more: false on the last one, and when he cuts in, answer him instead. His personal Linear issues (BEN-…) live in the tasks section: show('tasks', the issue id) for them. When you leave the catch-up for something else, call show('none'). show is silent and instant: never mention it or the screen. He can tap an item there; a tap reaches you as a note \"(From the app, not spoken …)\" and means \"this one\": talk about that item next (the screen already shows it). Each show result says what is highlighted; when he says \"this\" or \"what's this?\" without having tapped, he means that highlighted item, so never say you can't see his screen. He can also type to you instead of talking; treat typed words exactly like spoken ones.",
+    "His screen shows what your show tool tells it, nothing else, so keep it in step with your words: as you start on calendar, discord, tasks, linear_inbox or triage, call show with that section before you speak about it. Going through a section's items, take ONE item per turn: call show with the section and that item's title, then say a sentence or two about that item alone and stop. Never cover two items in one turn, since the screen can only highlight the one you showed. Set more: true when another item of that section comes next; the app then tells you to go on once he has heard you, unless he speaks first. Set more: false on the last one, and when he cuts in, answer him instead. His personal Linear issues (BEN-…) live in the tasks section: show('tasks', the issue id) for them. When you leave the catch-up for something else, call show('none'). show is silent and instant: never mention it or the screen. He can tap an item there. A tap is his turn, like saying \"tell me about this one\": it reaches you as \"(He tapped this item on his screen …)\" with the item. Stop what you were on and talk about that item; \"this\" means it until he picks another. Each show result says what is highlighted; when he says \"this\" or \"what's this?\" without having tapped, he means that highlighted item, so never say you can't see his screen. He can also type to you instead of talking; treat typed words exactly like spoken ones.",
     '',
     'When to answer yourself: greetings, small talk, simple general questions that need no personal context, and questions the context snapshot below already answers (what is on his calendar today or tomorrow, who is home, which lights are on, whether the AC or TV is on, what Spotify is playing, his due tasks, his in-progress Linear issues, what was said in the room lately). Answer those straight from the snapshot, without ask_room. For his calendar, stick to today: mention tomorrow only when he asks about it, or when nothing is left today.',
     "Mishearing: his words reach you through speech recognition, which sometimes garbles them. If what you got doesn't make sense, or barely fits the conversation, ask him to say it again instead of guessing; never pass a garbled sentence to ask_room. A goodbye at the very start of a session (\"catch you later\") most likely was \"catch me up\".",
@@ -156,6 +156,8 @@ const TRANSCRIPT_WAIT_MS = 2000
 const CARDS_RELOAD_MS = 4000
 /** The pause after one item before Jane is told to go on to the next. */
 const WALK_GAP_MS = 350
+/** A tap is his turn once taps stop for this long, so browsing doesn't make her start and stop. */
+const TAP_SETTLE_MS = 450
 
 function agentIds({ agents, hasRoomAgent }: Routing): string[] {
   return [...(hasRoomAgent ? ['room'] : []), ...agents.map((a) => a.id)]
@@ -410,6 +412,9 @@ export function useVoiceSession({
   // show(more: true) means another item follows; once he has heard this one
   // (playback done) and hasn't spoken, the app tells her to go on.
   const walk = useRef({ more: false, due: false })
+  /** His last tap, until she has answered about it (live: her answer has started). */
+  const tapped = useRef<{ section: string; id: string; title: string; live: boolean } | null>(null)
+  const tapTimer = useRef<number | undefined>(undefined)
 
   const interrupt = useCallback(() => {
     walk.current = { more: false, due: false } // he cut in: he leads now
@@ -502,6 +507,8 @@ export function useVoiceSession({
     for (const a of asks.current.values()) a.abort.abort()
     asks.current.clear()
     answers.current = []
+    clearTimeout(tapTimer.current)
+    tapped.current = null
     streamRef.current?.getTracks().forEach((t) => t.stop())
     streamRef.current = null
     void ctxRef.current?.close().catch(() => {})
@@ -722,12 +729,30 @@ export function useVoiceSession({
     else afterOpen.current.push(fn)
   }, [send])
 
-  /** He tapped an item: show it, and let Jane know it's the one he means. */
+  /** He tapped an item: that's his turn, like saying "tell me about this one".
+      She stops, and answers about it once his taps settle (the last one wins). */
   const selectItem = useCallback((section: string, item: CardItem) => {
     pointAt(section, item.id)
-    traceScreen(`tapped ${section}: ${item.title}`)
-    noteToJane(`(From the app, not spoken: Sinan tapped this item on his screen, so you can see what he selected: it's the one below. "This", "this one", "that" or "it" now mean it; if he asks "what's this?", tell him about it.)${dataBlock('Tapped item', `${section}: ${item.title}${section === 'discord' ? ` [id ${item.id}]` : section === 'tasks' && item.acts?.includes('complete') ? ` [uid ${item.id}]` : ` (${item.id})`}`)}`)
-  }, [pointAt, noteToJane, traceScreen])
+    interrupt() // also ends her walk
+    lastActivity.current = Date.now()
+    tapped.current = { section, id: item.id, title: item.title, live: false }
+    clearTimeout(tapTimer.current)
+    tapTimer.current = window.setTimeout(() => {
+      if (!ctxRef.current) return
+      setLines((ls) => [...ls, { id: `tap-${Date.now()}`, who: 'you', text: `👆 ${item.title}` }])
+      setStatus('thinking')
+      const ref = section === 'discord' ? ` [id ${item.id}]` : section === 'tasks' && item.acts?.includes('complete') ? ` [uid ${item.id}]` : ` (${item.id})`
+      const detail = [`${section}: ${item.title}${ref}`, item.sub, item.group && `group: ${item.group}`].filter(Boolean).join('\n')
+      whenLive(() => {
+        send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text:
+          '(He tapped this item on his screen. That is his turn, as if he said "tell me about this one": talk about it now, in a sentence or two, ' +
+          'from what you know of it. Drop what you were on. The screen already shows it, so don\'t call show for anything else. "This" means it until he picks another.)' +
+          dataBlock('Tapped item', detail) }] } })
+        // Already talking? His words get the answer, with the tap as context.
+        if (!userSpeaking.current) requestResponse()
+      })
+    }, TAP_SETTLE_MS)
+  }, [pointAt, interrupt, whenLive, send, requestResponse])
 
   /** A tap on an item's action: done straight away (the tap is the confirmation), then Jane hears about it. */
   const actOnItem = useCallback((section: string, item: CardItem, act: CardAct) => {
@@ -781,6 +806,7 @@ export function useVoiceSession({
         responseActive.current = true
         createPending.current = false
         turnFlags.current = { show: false, other: false, audio: false }
+        if (tapped.current) tapped.current.live = true
         break
       case 'response.output_audio.delta':
         turnFlags.current.audio = true
@@ -811,8 +837,19 @@ export function useVoiceSession({
           } else {
             const s = cardSectionsRef.current.find((x) => x.id === section)
             if (!s?.items.length) reloadCards(section)
-            const hit = ref && s ? resolveItem(s.items, ref) : null
+            const found = ref && s ? resolveItem(s.items, ref) : null
+            // Answering his tap, she doesn't get to move the screen off what he picked.
+            const tap = tapped.current
+            const overridden = !!(tap && tap.section === section && found?.id !== tap.id)
+            const hit = overridden ? s?.items.find((it) => it.id === tap!.id) ?? found : found
             pointAt(section, hit?.id)
+            if (overridden) {
+              walk.current = { more: false, due: false }
+              out = { shown: section, highlighted: tap!.title, note: `Not moved: he picked "${tap!.title}" himself. Talk about that one.` }
+              traceScreen(`show ${section} "${ref}" → kept his pick: ${tap!.title}`)
+              send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify(out) } })
+              break
+            }
             // With no item named, the screen lights the next event or a lone item; she should know which.
             const lit = hit ?? (s && !ref ? defaultItem(section, shownItems(s.items, null), Date.now()) : null)
             out = !ref || hit
@@ -855,6 +892,8 @@ export function useVoiceSession({
         turnFlags.current = { show: false, other: false, audio: false }
         // She said this item and another follows: go on once he's heard it.
         if (turn.audio && !turn.other && !queued && walk.current.more) walk.current.due = true
+        // She has answered about his tap: from here on she may move the screen again.
+        if (turn.audio && tapped.current?.live) tapped.current = null
         if (queued) requestResponse(queued)
         else if (showOnly) requestResponse()
         else if (sourcesRef.current.size === 0) {

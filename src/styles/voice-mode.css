@@ -279,3 +279,25 @@
 @media (prefers-reduced-motion: reduce) {
   .voice-mode, .voice-orb, .voice-row { animation: none; transition: none; }
 }
+
+/* The Jane room's page (BEN-400): voice mode's look, in the room instead of
+   over the app, with a text box that goes to TextJane and a mic for voice. */
+.voice-mode.jane-screen {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  transform: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0 0 calc(14px + env(safe-area-inset-bottom));
+  animation: none;
+}
+.jane-orb { padding: 0; border: 0; cursor: default; -webkit-tap-highlight-color: transparent; }
+.voice-mode--cards .jane-orb { cursor: pointer; }
+.jane-line { white-space: pre-line; font-size: 17px; max-width: 360px; }
+.jane-type { padding-top: 12px; }

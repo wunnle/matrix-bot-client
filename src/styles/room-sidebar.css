@@ -433,12 +433,23 @@ button.room-sidebar-link {
 .room-overview-pinned summary h3 { display: flex; align-items: center; gap: 6px; margin: 0; }
 .room-overview-pinned h3 .room-overview-pinned-icon { margin: 0; font-size: 15px; color: var(--text-muted); }
 .room-overview-pinned details:not([open]) .room-overview-pinned-icon { opacity: 0.6; }
-.room-overview-pinned-body { padding: 4px 8px 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-.room-overview-pinned-body h1 { font-size: 16px; margin: 4px 0 8px; }
-.room-overview-pinned-body h2 { font-size: 14px; margin: 14px 0 6px; }
-.room-overview-pinned-body h3 { font-size: 13px; margin: 12px 0 4px; padding: 0; text-transform: none; letter-spacing: 0; color: var(--text); }
-.room-overview-pinned-body ul, .room-overview-pinned-body ol { padding-left: 18px; margin: 4px 0; }
-.room-overview-pinned-body p { margin: 4px 0; }
+/* .bot-text keeps raw newlines for plain messages (pre-wrap); in parsed
+   Markdown those are just the gaps between tags and showed as blank lines.
+   Selectors carry .room-overview so they beat .bot-text and the panel's own
+   section h3 whatever order the stylesheets load in. */
+.room-overview .room-overview-pinned-body { white-space: normal; padding: 2px 8px 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.room-overview .room-overview-pinned-body :is(h1, h2, h3, h4, h5, h6) {
+  padding: 0; border: 0; text-transform: none; letter-spacing: 0; line-height: 1.3; color: var(--text-strong);
+}
+.room-overview .room-overview-pinned-body h1 { font-size: 15px; margin: 12px 0 4px; }
+.room-overview .room-overview-pinned-body h2 { font-size: 14px; margin: 14px 0 4px; }
+.room-overview .room-overview-pinned-body h3 { font-size: 13px; margin: 10px 0 2px; }
+.room-overview .room-overview-pinned-body :is(h4, h5, h6) { font-size: 12px; margin: 8px 0 2px; color: var(--text-muted); }
+.room-overview .room-overview-pinned-body > :first-child { margin-top: 0; }
+.room-overview .room-overview-pinned-body :is(ul, ol) { padding-left: 16px; margin: 2px 0 6px; }
+.room-overview .room-overview-pinned-body li { margin: 0 0 2px; }
+.room-overview .room-overview-pinned-body li > :is(ul, ol) { margin: 2px 0 0; }
+.room-overview .room-overview-pinned-body p { margin: 0 0 6px; }
 
 /* The agent's plan: done steps fade, the current one stands out. */
 .room-overview-plan { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }

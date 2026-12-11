@@ -58,6 +58,7 @@ import { parseBrowserPage, storedPage, storePage } from '../lib/browser'
 import { useArtifactIndex, useArtifactsUpdatedAt } from '../hooks/useArtifactIndex'
 import { useLinearIndex } from '../hooks/useLinearIndex'
 import { useRoomStatus } from '../hooks/useRoomStatus'
+import { usePinnedDoc } from '../hooks/usePinnedDoc'
 import { useRoomPlan } from '../hooks/useRoomPlan'
 import { formAnswerBody, FORM_RESPONSE_KEY } from '../lib/form'
 import { locationContent } from '../lib/location'
@@ -274,6 +275,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
 
   // What the bot says the room is doing: the approval card waiting, the issue.
   const roomStatus = useRoomStatus(client, roomId)
+  const pinnedDoc = usePinnedDoc(client, roomId)
   const roomPlan = useRoomPlan(client, roomId, roomStatus.status?.planEventId ?? null)
   const { lastActionMessage, pendingApproval, modelPicker, choiceLists, choiceReplies, openChoices, pillActions } = useMessageActions(messages, roomStatus.status)
   // The header chip's dropdown, holding the command it sent. It opens at once
@@ -1928,7 +1930,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     plan: roomPlan,
     issues: roomStatus.issues,
     issuesFrom: roomStatus.issuesFrom,
-  }), [pendingApproval, agentBlocked, roomPlan, roomStatus])
+    pinned: pinnedDoc,
+  }), [pendingApproval, agentBlocked, roomPlan, roomStatus, pinnedDoc])
   // Artifacts open on their own tab, newest first unless one was picked
   // (undefined: the newest; null: the list).
   const [openArtifact, setOpenArtifact] = useState<string | null | undefined>(undefined)

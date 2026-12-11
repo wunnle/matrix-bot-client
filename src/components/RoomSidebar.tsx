@@ -4,6 +4,9 @@ import { isEmptyRoomMedia, type RoomLink, type RoomMedia, type RoomProject, type
 import { useLinearInfo, type LinearInfo, type LinearState } from '../lib/linearInfo'
 import { mapsUrl, formatCoords } from '../lib/location'
 import type { PlanStep } from '../lib/roomStatus'
+import type { PinnedDoc } from '../hooks/usePinnedDoc'
+import { threadMd } from '../lib/threadMarkdown'
+import { sanitizeHtml } from '../lib/sanitizeHtml'
 import ArtifactPreview from './ArtifactPreview'
 import BrowserPanel from './BrowserPanel'
 
@@ -54,6 +57,35 @@ function OverviewStatus({ overview, onJump }: { overview: RoomOverview; onJump: 
   )
 }
 
+/** A Markdown file pinned to the room, read-only. Folds; the fold is
+ *  remembered per document on this device. */
+function PinnedSection({ doc }: { doc: PinnedDoc }) {
+  const html = useMemo(() => sanitizeHtml(threadMd.parse(doc.markdown, { async: false }) as string), [doc.markdown])
+  const key = `pinned-doc-closed:${doc.title}`
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem(key) !== '1' } catch { return true }
+  })
+  const toggle = (e: React.SyntheticEvent<HTMLDetailsElement>) => {
+    const now = e.currentTarget.open
+    setOpen(now)
+    try { if (now) localStorage.removeItem(key); else localStorage.setItem(key, '1') } catch { /* private mode */ }
+  }
+  return (
+    <section className="room-sidebar-section room-overview-pinned">
+      <details open={open} onToggle={toggle}>
+        <summary>
+          <h3>
+            <span className="material-symbols-outlined room-overview-pinned-icon" aria-hidden="true">push_pin</span>
+            {doc.title}
+            <span>updated {ago(new Date(doc.updated).toISOString())}</span>
+          </h3>
+        </summary>
+        <div className="room-overview-pinned-body rich-html bot-text" dangerouslySetInnerHTML={{ __html: html }} />
+      </details>
+    </section>
+  )
+}
+
 /** A project's progress as Linear draws it: a ring in its status colour. */
 function ProgressRing({ percent, color }: { percent: number; color: string }) {
   const r = 6.5
@@ -96,6 +128,8 @@ export interface RoomOverview {
   issues: string[]
   /** 'agent' when it said so (construct-issue), 'name' when read from the room name. */
   issuesFrom: 'agent' | 'name' | null
+  /** A Markdown file pinned to the room (construct-pin), shown read-only. */
+  pinned?: PinnedDoc | null
 }
 
 // The panel's width on wide screens, dragged by its left edge and remembered.
@@ -415,6 +449,8 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
       {current === 'room' && overview ? (
         <div className="room-sidebar-body room-overview">
           <OverviewStatus overview={overview} onJump={onJump} />
+
+          {overview.pinned && <PinnedSection doc={overview.pinned} />}
 
           {overview.plan && (
             <section className="room-sidebar-section">

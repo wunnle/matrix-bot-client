@@ -426,6 +426,20 @@ button.room-sidebar-link {
 .room-overview-status--approval { --status: var(--agent-approval); background: color-mix(in srgb, var(--agent-approval) 10%, transparent); }
 .room-overview-status--blocked { --status: var(--agent-blocked); background: color-mix(in srgb, var(--agent-blocked) 10%, transparent); }
 .room-overview-status-icon { flex: none; font-size: 20px; color: var(--status); }
+/* A Markdown file pinned to the room (construct-pin), read-only. */
+.room-overview-pinned summary { list-style: none; cursor: pointer; border-radius: 8px; }
+.room-overview-pinned summary::-webkit-details-marker { display: none; }
+.room-overview-pinned summary:hover { background: var(--hover, color-mix(in srgb, var(--text) 6%, transparent)); }
+.room-overview-pinned summary h3 { display: flex; align-items: center; gap: 6px; margin: 0; }
+.room-overview-pinned h3 .room-overview-pinned-icon { margin: 0; font-size: 15px; color: var(--text-muted); }
+.room-overview-pinned details:not([open]) .room-overview-pinned-icon { opacity: 0.6; }
+.room-overview-pinned-body { padding: 4px 8px 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.room-overview-pinned-body h1 { font-size: 16px; margin: 4px 0 8px; }
+.room-overview-pinned-body h2 { font-size: 14px; margin: 14px 0 6px; }
+.room-overview-pinned-body h3 { font-size: 13px; margin: 12px 0 4px; padding: 0; text-transform: none; letter-spacing: 0; color: var(--text); }
+.room-overview-pinned-body ul, .room-overview-pinned-body ol { padding-left: 18px; margin: 4px 0; }
+.room-overview-pinned-body p { margin: 4px 0; }
+
 /* The agent's plan: done steps fade, the current one stands out. */
 .room-overview-plan { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .room-overview-step {

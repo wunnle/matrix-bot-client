@@ -66,7 +66,7 @@ import LocationPicker from './LocationPicker'
 import RoomViewToggle from './RoomViewToggle'
 import RoomPage from './views/RoomPage'
 import { useRoomViewKind } from '../hooks/useRoomViewKind'
-import { ROOM_VIEW_COMPOSER_HINT } from '../lib/roomView'
+import { ROOM_VIEW_COMPOSER_HINT, ROOM_VIEW_OWN_INPUT } from '../lib/roomView'
 import { hapticPress, hapticSend, hapticSuccess, hapticTick, hapticWarning } from '../lib/haptics'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { useAgentBlocked, formatResetsAt, blockedHeadline } from '../hooks/useAgentBlocked'
@@ -368,6 +368,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const [showPage, setShowPage] = useState(true)
   useEffect(() => { setShowPage(true) }, [roomId])
   const pageShown = showPage && viewKind !== null
+  /** The page has its own input (the Jane screen), so the composer goes (BEN-400). */
+  const pageOwnInput = pageShown && ROOM_VIEW_OWN_INPUT.has(viewKind)
   const bottomRef = useRef<HTMLDivElement>(null)
   const messagesRef = useRef<HTMLDivElement>(null)
   const codeScrollRef = useRef(new Map<string, number>())
@@ -2022,7 +2024,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     <BrowserOpenContext.Provider value={showBrowser}>
     <div className="chat-shell">
     <div
-      className={`chat-view${pageShown ? ' chat-view--page' : ''}`}
+      className={`chat-view${pageShown ? ' chat-view--page' : ''}${pageOwnInput ? ' chat-view--own-input' : ''}`}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       onDragEnter={handleDragEnter}
@@ -2186,7 +2188,15 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         )}
       </div>
 
-      {viewKind && showPage && <RoomPage kind={viewKind} client={client} roomId={roomId} />}
+      {viewKind && showPage && (
+        <RoomPage
+          kind={viewKind}
+          client={client}
+          roomId={roomId}
+          typing={thinking}
+          onTalk={() => { stopDictation(); setVoiceCtx(createVoiceAudioContext()) }}
+        />
+      )}
 
       {voiceCtx && (
         <VoiceMode
@@ -2195,6 +2205,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           roomName={roomName}
           audioContext={voiceCtx}
           onClose={() => setVoiceCtx(null)}
+          endCloses={viewKind === 'jane'}
         />
       )}
       {showEditor &&<RoomEditor roomId={roomId} onClose={() => { setShowEditor(false); loadPills(client, roomId).then(setPills) }} onLeave={() => { setShowEditor(false); onBack() }} />}

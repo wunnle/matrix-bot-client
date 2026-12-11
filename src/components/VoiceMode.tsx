@@ -56,9 +56,11 @@ interface Props {
   /** Made in the tap that opened voice mode. */
   audioContext: AudioContext
   onClose: () => void
+  /** End closes voice mode at once (the Jane room, whose page is the text side: BEN-400). Unmounting ends and logs the session. */
+  endCloses?: boolean
 }
 
-export default function VoiceMode({ client, roomId, roomName, audioContext, onClose, getToken, idleMs, preroll, getSnapshot, getCards }: Props) {
+export default function VoiceMode({ client, roomId, roomName, audioContext, onClose, endCloses, getToken, idleMs, preroll, getSnapshot, getCards }: Props) {
   const {
     status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now, start, end, orbRef, sendText, cards,
   } = useVoiceSession({ client, roomId, roomName, getToken, idleMs, preroll, getSnapshot, getCards })
@@ -169,7 +171,7 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
             <button
               type="button"
               className="voice-btn voice-btn--end"
-              onClick={() => { hapticTick(); end('user') }}
+              onClick={() => { hapticTick(); if (endCloses) onClose(); else end('user') }}
             >
               End
             </button>

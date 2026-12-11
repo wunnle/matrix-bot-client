@@ -27,7 +27,7 @@ assert.ok(!itemTokens({ title: "Review the issue today" }).includes("review"), "
 assert.deepEqual(focusFrom(null), { section: null, item: null });
 assert.deepEqual(focusFrom({ section: "discord", at: 0 }), { section: "discord", item: null });
 assert.deepEqual(focusFrom({ section: "discord", item: "111", at: 0 }), { section: "discord", item: "111" });
-assert.deepEqual(focusFrom({ section: "tasks", at: 0, group: "Personal Linear issues" }), { section: "tasks", item: null, group: "Personal Linear issues" });
+assert.deepEqual(focusFrom({ section: "tasks", at: 0, group: "Not due yet" }), { section: "tasks", item: null, group: "Not due yet" });
 
 // cardTarget: which card an action is about.
 assert.deepEqual(cardTarget({ kind: "complete_task", uid: "u1" }), { section: "tasks", id: "u1", mark: "done" });
@@ -65,11 +65,8 @@ assert.equal(nextEvent(day, Date.parse(at("13:00"))), null);
 // shownItems: hidden groups only when Jane is on one of their items.
 assert.deepEqual(shownItems(tasks, null).map((i) => i.id), ["u1"]);
 assert.deepEqual(shownItems(tasks, "u2").map((i) => i.id), ["u1", "u2"]);
-// The Issues button asks for a group by name; an issue in focus lists the issues alone.
-const withIssues = [...tasks, { id: "BEN-1", title: "Own issue", group: "Personal Linear issues" }, { id: "BEN-2", title: "Other", group: "Personal Linear issues" }];
-assert.deepEqual(shownItems(withIssues, null, "Personal Linear issues").map((i) => i.id), ["BEN-1", "BEN-2"]);
-assert.deepEqual(shownItems(withIssues, "BEN-2").map((i) => i.id), ["BEN-1", "BEN-2"]);
-assert.deepEqual(shownItems(withIssues, null).map((i) => i.id), ["u1"]);
+// A group asked for by name is listed on its own.
+assert.deepEqual(shownItems(tasks, null, "Not due yet").map((i) => i.id), ["u2"]);
 
 // calendarItems: today's only, all-day first, "10:00–10:15 · 15 min".
 const cal = calendarItems([

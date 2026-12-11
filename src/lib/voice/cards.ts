@@ -30,17 +30,13 @@ export const CARD_SECTIONS: Array<{ id: string; short: string }> = [
 ]
 
 /** Groups left off the screen unless Jane is talking about one of their items. */
-export const HIDDEN_GROUPS = new Set(['Not due yet', 'Kept pending', 'Personal Linear issues'])
-/** Groups that, once in focus, are listed on their own. */
-const OWN_GROUPS = new Set(['Personal Linear issues'])
+export const HIDDEN_GROUPS = new Set(['Not due yet', 'Kept pending'])
 
 /** The items a section's screen lists: the news, plus the hidden group Jane is in, if any. */
 export function shownItems(items: CardItem[], focusItem: string | null, group?: string): CardItem[] {
-  // A group asked for by name (the Issues button) is listed on its own.
+  // A group asked for by name is listed on its own.
   if (group) return items.filter((it) => it.group === group)
   const inFocus = items.find((it) => it.id === focusItem)?.group
-  // Issues aren't tasks: on one of them, the list is just the issues.
-  if (inFocus && OWN_GROUPS.has(inFocus)) return items.filter((it) => it.group === inFocus)
   return items.filter((it) => !HIDDEN_GROUPS.has(it.group) || it.group === inFocus)
 }
 
@@ -49,7 +45,6 @@ export const STARTERS: Array<{ label: string; say: string; section?: string; gro
   { label: 'Catch me up', say: 'Catch me up.' },
   { label: 'Calendar', say: "What's on my calendar for the rest of today?", section: 'calendar' },
   { label: 'Tasks', say: 'Which of my tasks are due?', section: 'tasks' },
-  { label: 'Issues', say: "What's open in my personal Linear issues?", section: 'tasks', group: 'Personal Linear issues' },
   { label: 'Discord', say: "What's waiting for me on Discord?", section: 'discord' },
   { label: 'Inbox', say: "What's new in my Linear inbox?", section: 'linear_inbox' },
   { label: 'Triage', say: "What's in triage?", section: 'triage' },

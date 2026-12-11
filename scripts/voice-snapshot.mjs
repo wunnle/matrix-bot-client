@@ -9,7 +9,8 @@
  *   home       ~/.hermes/scripts/ha_helper.py template    (people, lights, AC, Spotify)
  *   TV         ~/.hermes/scripts/tv.py power state        (HDMI-CEC; HA can't see the panel)
  *   reminders  ~/.hermes/scripts/fastmail_tasks.py list   (CalDAV VTODO, all lists)
- *   Linear     linear list --team BEN                     (in progress or assigned)
+ *
+ * No personal Linear (BEN): Sinan doesn't want it in Jane's catch-up.
  *
  * Fails soft: every source has a timeout and falls back to its last good
  * value, or is left out. Reminders take ~8 s live (CalDAV), so they refresh
@@ -95,20 +96,6 @@ async function tv() {
   return [`TV: ${t.state === "on" || t.state === "off" ? t.state : "unknown"}`];
 }
 
-const rank = (i) => ({ started: 0, unstarted: 1 })[i.state?.type] ?? 2;
-
-async function linear() {
-  const issues = JSON.parse(await run(`${HOME}/.local/bin/linear`, ["list", "--team", "BEN", "--limit", "100"], 8_000));
-  const open = issues
-    .filter((i) => !["completed", "canceled"].includes(i.state?.type))
-    .filter((i) => i.state?.type === "started" || i.assignee)
-    // In progress first, then assigned work that's queued, then the backlog.
-    .sort((a, b) => rank(a) - rank(b))
-    .slice(0, 6)
-    .map((i) => `${i.identifier} ${clip(i.title, 70)} [${i.state?.name}]`);
-  return [`Linear BEN, in progress or assigned: ${open.join("; ") || "none"}`];
-}
-
 async function reminders() {
   const tasks = JSON.parse(await py("fastmail_tasks.py", ["list", "--due", "dated", "--json"], REMINDERS_TIMEOUT_MS));
   const today = ymd(new Date());
@@ -165,7 +152,7 @@ let inflight = null;
 
 async function build() {
   const t0 = Date.now();
-  const parts = await Promise.all([source("home", home), source("tv", tv), source("calendar", calendar), source("linear", linear)]);
+  const parts = await Promise.all([source("home", home), source("tv", tv), source("calendar", calendar)]);
   const rem = lastGood.get("reminders");
   const now = new Date();
   const when = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
@@ -175,7 +162,6 @@ async function build() {
     ...parts.find((p) => p.name === "tv").lines,
     ...parts.find((p) => p.name === "calendar").lines,
     ...(rem && Date.now() - rem.at < 30 * 60_000 ? rem.lines : []),
-    ...parts.find((p) => p.name === "linear").lines,
   ];
   const errors = Object.fromEntries(parts.filter((p) => p.error).map((p) => [p.name, p.error]));
   if (!rem) errors.reminders = "not loaded yet";

@@ -7,7 +7,7 @@
  *   discord        colonist  Discord pings needing him + kept pending  5 min
  *   triage         colonist  work Linear issues waiting in triage     15 min
  *   observability  colonist  alert pipeline, new Sentry, open NR      15 min
- *   tasks          data      Fastmail reminders + personal Linear      5 min
+ *   tasks          data      Fastmail reminders (no BEN Linear)        5 min
  *   calendar       data      today's events (and tomorrow's in detail) 5 min
  *
  * No LLM anywhere: the same calls Colonist's tools and the Hermes helpers
@@ -181,53 +181,32 @@ async function observability() {
 
 const NOT_TASKS = new Set(["Deutsch"]);
 
+// Fastmail tasks only: Sinan doesn't want his personal Linear (BEN) in the catch-up.
 async function tasks() {
-  const [rem, lin] = await Promise.allSettled([
-    py("fastmail_tasks.py", ["list", "--json"], 45_000).then((s) => JSON.parse(s)),
-    run(`${HOME}/.local/bin/linear`, ["list", "--team", "BEN", "--limit", "100"], 15_000).then((s) => JSON.parse(s)),
-  ]);
-  if (rem.status === "rejected" && lin.status === "rejected") throw new Error(`reminders and Linear both failed: ${clip(rem.reason?.message, 80)}`);
+  const all = JSON.parse(await py("fastmail_tasks.py", ["list", "--json"], 45_000));
   const today = ymd(new Date());
-  const lines = [];
-  const head = [];
-  const items = [];
-  let count = 0;
   const taskItem = (group) => (t) => ({ id: t.uid, title: clip(t.title, 140), sub: [t.due ? (t.due < today ? `overdue · ${t.due}` : t.due === today ? "today" : t.due) : null, t.list && t.list !== "Reminders" ? t.list : null].filter(Boolean).join(" · "), due: t.due || undefined, group, acts: ["complete"] });
-  if (rem.status === "fulfilled") {
-    // Deutsch is a vocabulary list, not things to do.
-    const open = rem.value.filter((t) => !t.completed && !NOT_TASKS.has(t.list));
-    const overdue = open.filter((t) => t.due && t.due < today);
-    const dueToday = open.filter((t) => t.due === today);
-    // Sinan calls these "tasks" (Linear ones are "issues"); [uid …] is what
-    // Jane's complete_task takes (BEN-395).
-    // Its notes too: that's the detail he asks for ("what's this one about?").
-    const fmt = (t) => `- [uid ${t.uid}] ${clip(t.title, 100)}${t.due ? ` (due ${t.due})` : ""}${t.list && t.list !== "Reminders" ? ` [${t.list}]` : ""}${t.description?.trim() ? `\n  notes: ${clip(t.description.trim().replace(/\s+/g, " "), 300)}` : ""}`;
-    // Only due tasks are news; the rest stay listed (for their uids) but are
-    // mentioned only when he asks for them.
-    const due = [...overdue, ...dueToday];
-    const later = [...open.filter((t) => t.due && t.due > today).sort((a, b) => a.due.localeCompare(b.due)), ...open.filter((t) => !t.due)];
-    head.push(`tasks: ${overdue.length} overdue, ${dueToday.length} due today`);
-    lines.push(`Tasks (Fastmail) due: overdue or due today (${due.length}):`, ...(due.length ? due.map(fmt) : ["- none"]));
-    lines.push("", `Tasks not due yet, upcoming then undated (${later.length}); don't bring these up unless he asks for them:`, ...later.slice(0, 30).map(fmt));
-    items.push(...due.map(taskItem("Due")), ...later.slice(0, 30).map(taskItem("Not due yet")));
-    count = due.length;
-  } else {
-    lines.push(`Tasks (Fastmail): failed (${clip(rem.reason?.message, 100)})`);
-  }
-  if (lin.status === "fulfilled") {
-    const rank = (i) => ({ started: 0, unstarted: 1 })[i.state?.type] ?? 2;
-    const open = lin.value
-      .filter((i) => !["completed", "canceled"].includes(i.state?.type))
-      .filter((i) => i.state?.type === "started" || i.assignee)
-      .sort((a, b) => rank(a) - rank(b));
-    const started = open.filter((i) => i.state?.type === "started").length;
-    head.push(`personal Linear issues: ${started} in progress, ${open.length - started} queued`);
-    lines.push("", `Personal Linear issues (BEN), in progress or assigned (${open.length}):`, ...open.slice(0, 20).map((i) => `- ${i.identifier} ${clip(i.title, 100)} [${i.state?.name}]`));
-    items.push(...open.slice(0, 20).map((i) => ({ id: i.identifier, title: clip(i.title, 140), sub: `${i.identifier} · ${i.state?.name ?? ""}`, url: i.url, group: "Personal Linear issues" })));
-  } else {
-    lines.push("", `Personal Linear: failed (${clip(lin.reason?.message, 100)})`);
-  }
-  return { headline: head.join("; "), detail: lines.join("\n"), items, count };
+  // Deutsch is a vocabulary list, not things to do.
+  const open = all.filter((t) => !t.completed && !NOT_TASKS.has(t.list));
+  const overdue = open.filter((t) => t.due && t.due < today);
+  const dueToday = open.filter((t) => t.due === today);
+  // Sinan calls these "tasks"; [uid …] is what Jane's complete_task takes (BEN-395).
+  // Its notes too: that's the detail he asks for ("what's this one about?").
+  const fmt = (t) => `- [uid ${t.uid}] ${clip(t.title, 100)}${t.due ? ` (due ${t.due})` : ""}${t.list && t.list !== "Reminders" ? ` [${t.list}]` : ""}${t.description?.trim() ? `\n  notes: ${clip(t.description.trim().replace(/\s+/g, " "), 300)}` : ""}`;
+  // Only due tasks are news; the rest stay listed (for their uids) but are
+  // mentioned only when he asks for them.
+  const due = [...overdue, ...dueToday];
+  const later = [...open.filter((t) => t.due && t.due > today).sort((a, b) => a.due.localeCompare(b.due)), ...open.filter((t) => !t.due)];
+  const lines = [
+    `Tasks (Fastmail) due: overdue or due today (${due.length}):`, ...(due.length ? due.map(fmt) : ["- none"]),
+    "", `Tasks not due yet, upcoming then undated (${later.length}); don't bring these up unless he asks for them:`, ...later.slice(0, 30).map(fmt),
+  ];
+  return {
+    headline: `tasks: ${overdue.length} overdue, ${dueToday.length} due today`,
+    detail: lines.join("\n"),
+    items: [...due.map(taskItem("Due")), ...later.slice(0, 30).map(taskItem("Not due yet"))],
+    count: due.length,
+  };
 }
 
 function hm(iso) {

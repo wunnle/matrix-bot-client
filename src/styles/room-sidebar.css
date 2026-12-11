@@ -427,12 +427,7 @@ button.room-sidebar-link {
 .room-overview-status--blocked { --status: var(--agent-blocked); background: color-mix(in srgb, var(--agent-blocked) 10%, transparent); }
 .room-overview-status-icon { flex: none; font-size: 20px; color: var(--status); }
 /* A Markdown file pinned to the room (construct-pin), read-only. */
-.room-overview-pinned summary { list-style: none; cursor: pointer; border-radius: 8px; }
-.room-overview-pinned summary::-webkit-details-marker { display: none; }
-.room-overview-pinned summary:hover { background: var(--hover, color-mix(in srgb, var(--text) 6%, transparent)); }
-.room-overview-pinned summary h3 { display: flex; align-items: center; gap: 6px; margin: 0; }
-.room-overview-pinned h3 .room-overview-pinned-icon { margin: 0; font-size: 15px; color: var(--text-muted); }
-.room-overview-pinned details:not([open]) .room-overview-pinned-icon { opacity: 0.6; }
+.room-overview-pinned-updated { margin: 10px 8px 0; font-size: 11.5px; color: var(--text-faint); }
 /* .bot-text keeps raw newlines for plain messages (pre-wrap); in parsed
    Markdown those are just the gaps between tags and showed as blank lines.
    Selectors carry .room-overview so they beat .bot-text and the panel's own

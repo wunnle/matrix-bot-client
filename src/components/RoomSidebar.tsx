@@ -57,31 +57,15 @@ function OverviewStatus({ overview, onJump }: { overview: RoomOverview; onJump: 
   )
 }
 
-/** A Markdown file pinned to the room, read-only. Folds; the fold is
- *  remembered per document on this device. */
+/** A Markdown file pinned to the room, read-only: just the text, with when
+ *  it last changed underneath. */
 function PinnedSection({ doc }: { doc: PinnedDoc }) {
   const html = useMemo(() => sanitizeHtml(threadMd.parse(doc.markdown, { async: false }) as string), [doc.markdown])
-  const key = `pinned-doc-closed:${doc.title}`
-  const [open, setOpen] = useState(() => {
-    try { return localStorage.getItem(key) !== '1' } catch { return true }
-  })
-  const toggle = (e: React.SyntheticEvent<HTMLDetailsElement>) => {
-    const now = e.currentTarget.open
-    setOpen(now)
-    try { if (now) localStorage.removeItem(key); else localStorage.setItem(key, '1') } catch { /* private mode */ }
-  }
+  const updated = ago(new Date(doc.updated).toISOString())
   return (
-    <section className="room-sidebar-section room-overview-pinned">
-      <details open={open} onToggle={toggle}>
-        <summary>
-          <h3>
-            <span className="material-symbols-outlined room-overview-pinned-icon" aria-hidden="true">push_pin</span>
-            {doc.title}
-            <span>updated {ago(new Date(doc.updated).toISOString())}</span>
-          </h3>
-        </summary>
-        <div className="room-overview-pinned-body rich-html bot-text" dangerouslySetInnerHTML={{ __html: html }} />
-      </details>
+    <section className="room-sidebar-section room-overview-pinned" aria-label={doc.title}>
+      <div className="room-overview-pinned-body rich-html bot-text" dangerouslySetInnerHTML={{ __html: html }} />
+      <p className="room-overview-pinned-updated">Updated {updated === 'now' ? 'just now' : /\d$/.test(updated) ? updated : `${updated} ago`}</p>
     </section>
   )
 }

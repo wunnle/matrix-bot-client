@@ -131,7 +131,7 @@ class FakeXai {
       if (m) this.tap = { section: m[1], title: m[2] }
       log.taps++
     } else if (text && !text.startsWith('(From the app')) this.typed = text
-    if (/^\(From the app, not spoken: he heard that one; go on/.test(text)) this.goOn = true
+    if (/^\(From the app, not spoken: go on to the next item/.test(text)) this.goOn = true
     // The agent's answer reaches her as an app note, in a pause.
     if (text.includes('has just answered')) { log.deliveredAt ??= Date.now(); this.answered = true }
     if (text.startsWith('(From the app, not spoken:') && text.includes('still working')) this.nudged = true

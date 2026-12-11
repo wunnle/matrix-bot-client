@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import VoiceCards from './VoiceCards'
 import { createPortal } from 'react-dom'
 import type * as sdk from 'matrix-js-sdk'
@@ -7,6 +7,16 @@ import { createVoiceAudioContext } from '../lib/voice/audio'
 import type { Preroll } from '../lib/voice/preroll'
 import { hapticTick } from '../lib/haptics'
 import { STARTERS, starterView, type CardSection } from '../lib/voice/cards'
+
+/** Her line in a fixed-height box that keeps the newest words in view as it grows. */
+function FollowText({ className, text }: { className: string; text: string }) {
+  const ref = useRef<HTMLParagraphElement | null>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [text])
+  return <p ref={ref} className={className}>{text}</p>
+}
 
 // Full-screen voice mode for a room (BEN-390). Opened from the header's voice
 // button, which creates the AudioContext inside its tap (iOS needs that) and
@@ -80,14 +90,14 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
           <VoiceCards sections={cards.sections} focus={cards.focus} marks={cards.marks} selectItem={cards.selectItem} />
           <div className="voice-dock" aria-live="polite">
             {orb}
-            <p className="voice-dock-caption">{lastLine && status !== 'waiting' && status !== 'connecting' ? lastLine : statusText}</p>
+            <FollowText className="voice-dock-caption" text={lastLine && status !== 'waiting' && status !== 'connecting' ? lastLine : statusText} />
           </div>
         </>
       ) : (
         <div className="voice-mode-stage" aria-live="polite">
           {orb}
           <p className="voice-mode-status">{statusText}</p>
-          {lastLine && <p className="voice-mode-line">{lastLine}</p>}
+          {lastLine && <FollowText className="voice-mode-line" text={lastLine} />}
           {error && <p className="voice-mode-error">{error}</p>}
           {!live && elapsedMs > 0 && <p className="voice-mode-used">{clock(elapsedMs)} used</p>}
         </div>

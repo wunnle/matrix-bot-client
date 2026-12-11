@@ -1,5 +1,5 @@
-// Jane's own writes (BEN-395): src/lib/voice/actions.ts. Nothing runs until
-// Sinan has heard it said back and answered yes.
+// Jane's own writes (BEN-395): src/lib/voice/actions.ts. Discord marks run at
+// once; tasks and issues wait until Sinan has heard them said back and said yes.
 import assert from "node:assert/strict";
 import { gate, proposalFor } from "../src/lib/voice/actions.ts";
 
@@ -35,6 +35,9 @@ assert.ok("error" in proposalFor("discord_mark", { id: "the katan one", action: 
 const d = proposalFor("discord_mark", { id: "id 1315678901234567890", action: "done", about: "Marc's review request" });
 assert.equal(d.payload.id, "1315678901234567890");
 assert.match(d.say, /^mark as done: Marc's review request$/);
+// Discord marks need no confirmation; tasks and issues do.
+assert.deepEqual(gate(d, false, null, []), { go: true }, "discord runs at once");
+assert.equal(p.confirm, true);
 
 // Completing a task takes the uid from the tasks briefing's "[uid …]".
 assert.ok("error" in proposalFor("complete_task", { uid: "the codeowner one", about: "x" }));

@@ -19,6 +19,7 @@
  *   /catchup[/<id>]  the catch-up cache: headlines, or one section (BEN-392, catchup.mjs)
  *   /voice-log       POST a voice session's transcript; posted as @jane in the Jane room (BEN-396)
  *   /voice-action    POST one of Jane's confirmed writes: Discord done/pending, reminder, Linear task (BEN-395)
+ *   /jane-memory     GET Jane's shared memory, POST one entry to it (BEN-397, jane_memory.py)
  *
  * Config, read before the handlers load (they read process.env at import):
  *   ~/.hermes/.env                   CONSTRUCT_INTENT_SECRET → INTENT_SECRET
@@ -306,6 +307,47 @@ async function voiceActionRoute(req, res) {
   }
 }
 
+/**
+ * GET/POST /jane-memory (BEN-397): Jane's memory, shared by both sides of her.
+ * It is the `jane` Hermes profile's built-in memory, which TextJane (the Jane
+ * room) uses natively. VoiceJane reads it at session start and adds to it
+ * with her remember tool. Both go through ~/.hermes/scripts/jane_memory.py,
+ * which uses Hermes' own MemoryStore (lock, caps, § format).
+ *   GET              → { memory: [..], user: [..], limits }
+ *   POST {target: "user"|"memory", content} → Hermes' memory-tool result
+ */
+const { execFile } = await import("node:child_process");
+const JANE_MEMORY = [`${HOME}/.hermes/hermes-agent/venv/bin/python`, `${HOME}/.hermes/scripts/jane_memory.py`];
+
+function janeMemory(args) {
+  return new Promise((resolve, reject) => {
+    execFile(JANE_MEMORY[0], [JANE_MEMORY[1], ...args], { timeout: 20_000 }, (err, stdout, stderr) => {
+      try { return resolve(JSON.parse(stdout)); } catch { /* no JSON: a crash */ }
+      reject(new Error(String(stderr || err?.message || "no output").trim().split("\n").pop()));
+    });
+  });
+}
+
+async function janeMemoryRoute(req, res) {
+  if (cors(req, res)) return;
+  res.setHeader("Cache-Control", "no-store");
+  if (!(await authorized(req))) return res.status(401).json({ error: "unauthorized" });
+  try {
+    if (req.method === "GET") return res.status(200).json(await janeMemory(["show"]));
+    if (req.method !== "POST") return res.status(405).json({ error: "method not allowed" });
+    const b = await parseBody(req);
+    const content = typeof b?.content === "string" ? b.content.trim().slice(0, 500) : "";
+    if (!content) return res.status(400).json({ success: false, error: "content is required" });
+    const target = b.target === "user" ? "user" : "memory";
+    const out = await janeMemory(["add", "--target", target, "--content", content]);
+    console.log(`jane-memory: add ${target} ${out.success ? "ok" : `refused: ${out.error}`}`);
+    return res.status(200).json(out);
+  } catch (err) {
+    console.error("jane-memory:", err?.message || err);
+    return res.status(502).json({ success: false, error: String(err?.message || err).slice(0, 200) });
+  }
+}
+
 const handlers = new Map();
 async function handlerFor(route) {
   if (!handlers.has(route)) {
@@ -376,6 +418,7 @@ const server = http.createServer(async (req, res) => {
     if (path === "/voice-snapshot") return await voiceSnapshotRoute(req, res);
     if (path === "/voice-log") return await voiceLogRoute(req, res);
     if (path === "/voice-action") return await voiceActionRoute(req, res);
+    if (path === "/jane-memory") return await janeMemoryRoute(req, res);
     const catchup = path.match(/^\/catchup(?:\/([a-z_]+))?$/);
     if (catchup) return await catchupRoute(req, res, url, catchup[1]);
     const route = path.match(/^\/api\/([a-z-]+)$/)?.[1];

@@ -141,6 +141,45 @@ export async function postAction(payload: Record<string, unknown>): Promise<Acti
   }
 }
 
+// ── memory (BEN-397) ───────────────────────────────────────────────────────
+// Jane's memory is the `jane` Hermes profile's built-in memory, so TextJane
+// (the Jane room) and VoiceJane share it: read at session start, added to with
+// the remember tool. GET/POST /jane-memory in construct-api.mjs.
+
+/** Her memory as instruction text ('' when unavailable or empty). Never throws. */
+export async function fetchMemory(): Promise<string> {
+  const j = await piGet('/jane-memory', SNAPSHOT_TIMEOUT_MS)
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((e): e is string => typeof e === 'string' && !!e.trim()) : [])
+  const user = list(j?.user), memory = list(j?.memory)
+  if (!user.length && !memory.length) return ''
+  const clean = (e: string) => `- ${e.replace(/<<<|>>>/g, '').replace(/\s*\n\s*/g, ' ').trim()}`
+  return [
+    '',
+    "Your memory, shared with TextJane (your text side, in the Jane room): what either of you saved in earlier sessions. Use it; don't recite it.",
+    ...(user.length ? ['About Sinan:', ...user.map(clean)] : []),
+    ...(memory.length ? ['Notes:', ...memory.map(clean)] : []),
+  ].join('\n')
+}
+
+/** remember's tool output, as JSON. Never throws. */
+export async function remember(target: string, content: string): Promise<string> {
+  const base = piApiBase()
+  const secret = intentCredential()
+  if (!base || !secret) return JSON.stringify({ status: 'error', error: "Sinan's server can't be reached from here." })
+  try {
+    const r = await fetch(`${base}/jane-memory`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-intent-secret': secret },
+      body: JSON.stringify({ target: target === 'user' ? 'user' : 'memory', content }),
+      signal: AbortSignal.timeout(20_000),
+    })
+    const j = await r.json().catch(() => ({}))
+    return JSON.stringify(j.success ? { status: 'saved' } : { status: 'error', error: j.error || `server answered ${r.status}` })
+  } catch {
+    return JSON.stringify({ status: 'error', error: "Sinan's server didn't answer in time." })
+  }
+}
+
 // ── history (BEN-396) ──────────────────────────────────────────────────────
 
 /** 'screen': what the screen showed or he tapped, for reading a session back (BEN-398). */
@@ -194,7 +233,8 @@ export function recentRoomMessages(client: sdk.MatrixClient, roomId: string, n =
 }
 
 /** All of it, as fenced blocks for the session's instructions. */
-export function contextBlocks(snapshot: string, roomMessages: string, catchup = ''): string {
-  return dataBlock('Context snapshot', snapshot) + dataBlock('Catch-up headlines', catchup) + dataBlock('Recent room messages', roomMessages)
+export function contextBlocks(snapshot: string, roomMessages: string, catchup = '', memory = ''): string {
+  // Memory is hers (written by her or TextJane, scanned by Hermes), so it isn't fenced as data.
+  return memory + dataBlock('Context snapshot', snapshot) + dataBlock('Catch-up headlines', catchup) + dataBlock('Recent room messages', roomMessages)
 }
 

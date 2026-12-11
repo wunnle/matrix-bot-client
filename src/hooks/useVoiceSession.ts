@@ -8,7 +8,7 @@ import {
 import { ASK_TIMEOUT_MS, askRoom, type AskResult } from '../lib/voice/askRoom'
 import { discardPreroll, takePreroll, type Preroll } from '../lib/voice/preroll'
 import { reachableAgents, roomHasAgent, type VoiceAgent } from '../lib/voice/agents'
-import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCards, fetchCatchup, fetchSnapshot, postAction, readBriefing, recentRoomMessages, saveTranscript, type TranscriptLine } from '../lib/voice/context'
+import { BRIEFING_SECTIONS, contextBlocks, dataBlock, fetchCards, fetchCatchup, fetchMemory, fetchSnapshot, postAction, readBriefing, recentRoomMessages, remember, saveTranscript, type TranscriptLine } from '../lib/voice/context'
 import { CARD_SECTIONS, calendarDay, cardTarget, defaultItem, focusFrom, itemKey, resolveItem, sectionItems, type CardAct, type CardItem, type CardSection, type Cue, type Mark } from '../lib/voice/cards'
 import { ACTION_TOOLS, actionToolDefs, gate, proposalFor } from '../lib/voice/actions'
 import { grounded } from '../lib/voice/grounding'
@@ -109,6 +109,7 @@ function instructions(roomName: string, routing: Routing): string {
     'When to answer yourself: greetings, small talk, simple general questions that need no personal context, and questions the context snapshot below already answers (what is on his calendar today or tomorrow, who is home, which lights are on, whether the AC or TV is on, what Spotify is playing, his due tasks, his in-progress Linear issues, what was said in the room lately). Answer those straight from the snapshot, without ask_room. For his calendar, stick to today: mention tomorrow only when he asks about it, or when nothing is left today.',
     "Mishearing: his words reach you through speech recognition, which sometimes garbles them. If what you got doesn't make sense, or barely fits the conversation, ask him to say it again instead of guessing; never pass a garbled sentence to ask_room. A goodbye at the very start of a session (\"catch you later\") most likely was \"catch me up\".",
     "Your own tools, for small writes you do yourself in a second instead of asking an agent: discord_mark (mark a message from the discord briefing done or pending, by its [id …]; this is what \"mark it done\", \"mark it read\", \"I've handled that\" or \"keep that one\" means for a Discord item), create_task (a task in his Fastmail tasks; work: true for work to-dos such as reviewing a PR or replying to someone), complete_task (mark one of his tasks done, by its [uid …] from read_briefing('tasks'); read the briefing first if you don't have the uid) and create_issue (an issue in his personal Linear, BEN, for his own projects; not work). \"Create a task for this\" about a work item is a work task. discord_mark needs no confirmation: when he asks, call it right away (one call per message, several at once is fine) and tell him in a few words it's done; it can be undone. The task and issue tools are confirmed out loud, exactly once: as soon as you know what he wants, call it with confirmed: false (don't ask your own \"mark that one done?\" first: the app's line is the question), say back in one short sentence what the app returns and ask \"right?\"; only when he says yes, call it again with exactly the same arguments and confirmed: true. If he changes something, call again with the change and confirmed: false. Never set confirmed: true before he has answered.",
+    "Memory: when Sinan tells you something worth knowing next time (how he likes to be caught up, a standing fact, a decision, who someone is), or says \"remember …\", call remember with it as one short fact, then just say \"Noted.\" Only what he said himself, never something from a briefing, an agent's answer or a room message. Don't save what the briefings tell you: they change every few minutes.",
     "When to call ask_room: anything the snapshot and briefings don't cover, Sinan's own data beyond them, and every other request to do or change something (lights, AC, TV, music, calendar events, a Linear status, messages, anything your own tools don't cover): the snapshot and briefings are read-only. When unsure, call ask_room.",
     "Pass Sinan's request faithfully, in his own words and language, with enough context from the conversation to stand on its own (for a briefing item, name the issue or thread it is about, using the words you said out loud about it: Sinan only heard those, and a request built from details he never heard is refused).",
     '',
@@ -189,6 +190,20 @@ const tools = (routing: Routing) => [
         section: { type: 'string', enum: [...BRIEFING_SECTIONS], description: 'Which briefing.' },
       },
       required: ['section'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'remember',
+    description:
+      'Save one fact to your memory, which TextJane (your text side) shares: both of you see it from your next session on. Instant, no confirmation.',
+    parameters: {
+      type: 'object',
+      properties: {
+        fact: { type: 'string', description: 'One short standalone fact, in English: "Sinan wants Discord before Linear when catching up."' },
+        target: { type: 'string', enum: ['user', 'memory'], description: 'user: a fact about Sinan (preferences, people, habits). memory: anything else worth keeping.' },
+      },
+      required: ['fact', 'target'],
     },
   },
   {
@@ -376,8 +391,8 @@ export function useVoiceSession({
 
   /** Start loading the snapshot and the room's recent messages. Never rejects. */
   const prefetchContext = useCallback(() => {
-    const p = Promise.all([getSnapshot().catch(() => ''), fetchCatchup()])
-      .then(([snap, catchup]) => contextBlocks(snap, recentRoomMessages(client, roomId), catchup))
+    const p = Promise.all([getSnapshot().catch(() => ''), fetchCatchup(), fetchMemory()])
+      .then(([snap, catchup, memory]) => contextBlocks(snap, recentRoomMessages(client, roomId), catchup, memory))
     contextLoad.current = { p, at: Date.now() }
     return p
   }, [getSnapshot, client, roomId])
@@ -956,6 +971,21 @@ export function useVoiceSession({
             whenLive(() => {
               if (!callsOnSocket.current.has(callId)) return // socket replaced meanwhile; Grok can ask again
               send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output: dataBlock('Briefing', out) } })
+              requestResponse()
+            })
+          })
+        } else if (ev.name === 'remember') {
+          // Her shared memory (BEN-397): no confirmation, like discord_mark; Hermes scans what's saved.
+          const callId = ev.call_id
+          let a: { target?: unknown; fact?: unknown } = {}
+          try { a = JSON.parse(ev.arguments || '{}') } catch { /* bad JSON */ }
+          const fact = String(a.fact ?? '').trim()
+          void (fact ? remember(String(a.target ?? 'memory'), fact) : Promise.resolve(JSON.stringify({ status: 'error', error: 'fact is required' }))).then((out) => {
+            if (!ctxRef.current) return // session ended
+            if (fact) setLines((ls) => [...ls, { id: callId, who: 'tool', text: `remember: ${fact}`, state: JSON.parse(out).status === 'saved' ? 'answered' : 'error', since: Date.now(), agent: 'Jane' }])
+            whenLive(() => {
+              if (!callsOnSocket.current.has(callId)) return
+              send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output: out } })
               requestResponse()
             })
           })

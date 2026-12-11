@@ -437,13 +437,24 @@ button.room-sidebar-link {
    Markdown those are just the gaps between tags and showed as blank lines.
    Selectors carry .room-overview so they beat .bot-text and the panel's own
    section h3 whatever order the stylesheets load in. */
-.room-overview .room-overview-pinned-body { white-space: normal; padding: 2px 8px 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-.room-overview .room-overview-pinned-body :is(h1, h2, h3, h4, h5, h6) {
-  padding: 0; border: 0; text-transform: none; letter-spacing: 0; line-height: 1.3; color: var(--text-strong);
+/* Light on purpose: no rules, no underlines, one weight step for headings. */
+.room-overview .room-overview-pinned-body {
+  white-space: normal; padding: 2px 8px 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
+  color: var(--text-muted);
 }
-.room-overview .room-overview-pinned-body h1 { font-size: 15px; margin: 12px 0 4px; }
-.room-overview .room-overview-pinned-body h2 { font-size: 14px; margin: 14px 0 4px; }
-.room-overview .room-overview-pinned-body h3 { font-size: 13px; margin: 10px 0 2px; }
+.room-overview .room-overview-pinned-body :is(h1, h2, h3, h4, h5, h6) {
+  padding: 0; border: 0; text-transform: none; letter-spacing: 0; line-height: 1.35;
+  font-weight: 500; color: var(--text);
+}
+.room-overview .room-overview-pinned-body h1 { font-size: 14px; margin: 14px 0 2px; }
+.room-overview .room-overview-pinned-body h2 { font-size: 13.5px; margin: 14px 0 2px; }
+.room-overview .room-overview-pinned-body h3 { font-size: 13px; margin: 12px 0 2px; }
+.room-overview .room-overview-pinned-body :is(strong, b) { font-weight: 500; color: var(--text); }
+.room-overview .room-overview-pinned-body hr { border: 0; height: 0; margin: 10px 0; }
+.room-overview .room-overview-pinned-body a { text-decoration: none; }
+.room-overview .room-overview-pinned-body a:hover { text-decoration: underline; }
+.room-overview .room-overview-pinned-body code { background: none; border: 0; padding: 0; }
+.room-overview .room-overview-pinned-body blockquote { border: 0; margin: 4px 0; padding: 0; font-style: italic; }
 .room-overview .room-overview-pinned-body :is(h4, h5, h6) { font-size: 12px; margin: 8px 0 2px; color: var(--text-muted); }
 .room-overview .room-overview-pinned-body > :first-child { margin-top: 0; }
 .room-overview .room-overview-pinned-body :is(ul, ol) { padding-left: 16px; margin: 2px 0 6px; }

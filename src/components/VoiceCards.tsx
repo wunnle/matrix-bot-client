@@ -69,7 +69,6 @@ export default function VoiceCards({ sections, focus, marks, selectItem }: Props
         const mark = marks[itemKey(active.id, it.id)] ?? 'none'
         const on = it.id === highlight
         const over = isCal && !it.allDay && it.end != null && Date.parse(it.end) <= now
-        const tint = active.id === 'tasks' && /overdue/i.test(`${it.group} ${it.sub ?? ''}`)
         const sub = isCal
           ? it.allDay ? null : [duration(it), !ahead && untilText(it, now)].filter(Boolean).join(' · ') || null
           : it.sub
@@ -79,7 +78,7 @@ export default function VoiceCards({ sections, focus, marks, selectItem }: Props
             key={it.id}
             type="button"
             data-focus={on}
-            className={`voice-row${on ? ' voice-row--focus' : ''}${over ? ' voice-row--over' : ''}${tint ? ' voice-row--overdue' : ''} voice-row--${mark}`}
+            className={`voice-row${on ? ' voice-row--focus' : ''}${over ? ' voice-row--over' : ''} voice-row--${mark}`}
             onClick={() => { hapticTick(); selectItem(active.id, it) }}
           >
             {isCal && <span className="voice-row-time">{it.allDay || !it.start ? 'All day' : hm(Date.parse(it.start))}</span>}

@@ -10,7 +10,6 @@
   --vm-muted: #8a8a93;
   --vm-faint: #5c5c64;
   --vm-now: #ff4d4f;
-  --vm-overdue: #f2a65a;
   position: fixed;
   inset: 0;
   z-index: 1000;
@@ -122,8 +121,6 @@
 .voice-row:active { background: var(--vm-focus); }
 .voice-row--focus { background: var(--vm-focus); color: var(--vm-text); }
 .voice-row--over { opacity: 0.45; }
-.voice-row--overdue { color: color-mix(in srgb, var(--vm-overdue) 75%, var(--vm-muted)); }
-.voice-row--overdue.voice-row--focus { color: var(--vm-overdue); }
 .voice-row--done .voice-row-title { text-decoration: line-through; }
 .voice-row--done, .voice-row--pending { opacity: 0.45; }
 .voice-row--busy { opacity: 0.7; }
@@ -148,7 +145,6 @@
   overflow-wrap: anywhere;
 }
 .voice-row--focus .voice-row-sub { color: var(--vm-muted); }
-.voice-row--overdue .voice-row-sub { color: inherit; opacity: 0.8; }
 
 .voice-now { display: flex; align-items: center; gap: 8px; padding: 2px 14px; }
 .voice-now-time { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--vm-now); }

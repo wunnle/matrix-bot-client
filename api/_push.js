@@ -297,8 +297,19 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
   // idle, see presence.ts.)
   //
   // Empty on any error, so an unreadable heartbeat notifies rather than mutes.
+  //
+  // Native clients beat every 15s (presence.ts) and count only while their
+  // last beat is under 25s old. With the 75s window, backgrounding the app
+  // muted its room for up to 75s whenever the "going hidden" beat didn't land,
+  // which iOS often doesn't let it: the WebView freezes first, or another
+  // device's beat, read before it, writes the old visible entry back. That
+  // resurrected entry keeps its old ts, so the short window also expires it.
+  // Erring towards a notification you didn't need beats missing one.
   const ENGAGED_MS = 90 * 1000;
-  const visible = (await activePromise).filter((c) => c.visible);
+  const NATIVE_FRESH_MS = 25 * 1000;
+  const visible = (await activePromise).filter(
+    (c) => c.visible && (!c.native || startedAt - c.ts < NATIVE_FRESH_MS)
+  );
   const active = visible.filter(
     (c) => c.lastInputAt != null && startedAt - c.lastInputAt < ENGAGED_MS
   );

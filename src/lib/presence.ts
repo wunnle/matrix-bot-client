@@ -8,11 +8,15 @@
  * little longer than this interval so a missed beat doesn't flap.
  */
 import { Capacitor } from '@capacitor/core'
+import { App as CapacitorApp } from '@capacitor/app'
 import { intentCredential } from './matrix'
 import { apiUrl } from './apiUrl'
 import { isMacApp } from './liveActivity'
 
-const BEAT_MS = 45_000
+// Native beats faster: the gateway counts a native client only while its last
+// beat is under 25s old (api/_push.js), so a missed "going hidden" beat mutes
+// the phone for seconds rather than over a minute.
+const BEAT_MS = Capacitor.isNativePlatform() ? 15_000 : 45_000
 
 let timer: ReturnType<typeof setInterval> | null = null
 let currentRoomId: string | null = null
@@ -157,7 +161,14 @@ export function startPresenceHeartbeat(): () => void {
   window.addEventListener('construct:app-active', onAppActive)
   window.addEventListener('focus', onFocus)
   window.addEventListener('blur', onBlur)
+  // Native: iOS reports leaving the app here before the WebView's
+  // visibilitychange, and sometimes freezes the page before that fires at all.
+  // Beating hidden on the first signal gives the request its best chance.
+  const appState = Capacitor.isNativePlatform()
+    ? CapacitorApp.addListener('appStateChange', ({ isActive }) => void beat(!isActive))
+    : null
   return () => {
+    void appState?.then((s) => s.remove())
     if (timer) { clearInterval(timer); timer = null }
     document.removeEventListener('visibilitychange', onVisibility)
     for (const e of INPUT_EVENTS) window.removeEventListener(e, onInput, { capture: true })

@@ -238,6 +238,18 @@ final class NotificationActionRouter: NSObject, UNUserNotificationCenterDelegate
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // On a Mac the app counts as "in the foreground" whenever its window is
+        // open, even behind other apps, and the default here (the Capacitor
+        // plugin's, with no presentationOptions set) is to show nothing. So
+        // every push that arrived while Construct was open somewhere on screen
+        // vanished. The gateway already skips the push when you're actually
+        // reading the room here (api/_push.js), so whatever arrives should show.
+        // The iPhone keeps the old behaviour: foreground there means you're
+        // looking at the app, which toasts other rooms itself.
+        if ProcessInfo.processInfo.isiOSAppOnMac {
+            completionHandler([.banner, .list, .sound])
+            return
+        }
         guard let chained,
               chained.responds(to: #selector(UNUserNotificationCenterDelegate.userNotificationCenter(_:willPresent:withCompletionHandler:))) else {
             completionHandler([])

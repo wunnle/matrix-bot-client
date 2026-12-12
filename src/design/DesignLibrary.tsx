@@ -111,6 +111,25 @@ const MESSAGES = {
     machine: { kind: 'notification', source: 'claude-subagent' },
     subagent: { id: 't1', description: 'Survey room list rendering', agentType: 'Explore', status: 'running', lines: [{ emoji: '📖', tool: 'read', content: 'src/components/RoomList.tsx' }], toolUses: 7, durationMs: 42000 },
   }),
+  alertsDigest: bot('🗂️ Colonist digest · 2 items', {
+    authorName: 'Colonist',
+    alerts: {
+      title: 'Colonist digest',
+      items: [
+        { level: 'info', source: 'Sentry', context: 'react-native-general', title: 'ApplicationNotResponding: ANR for at least 5000 ms.', text: 'New production issue', meta: 'REACT-NATIVE-GENERAL-247 · 1 event · 1 user', url: 'https://sentry.io/issues/1/' },
+        { level: 'info', source: 'Discord', context: '#team-engineering', title: 'William - Dec 20 - Jan 02 - Holiday vacation', text: "William: @Team Engineering Hey guys, I'm spending the holidays in the countryside. I'll still be somewhat working and reachable, but signal tends to go down sometimes. 🟡 Dec 20 - Jan 02 -> Available if urgent (have computer & ca", url: 'https://discord.com/channels/1/2/3' },
+        { level: 'warning', source: 'New Relic', context: 'production', title: 'High memory usage', text: 'on game-server', meta: 'warning', url: 'https://one.newrelic.com/' },
+      ],
+    },
+  }),
+  alertUrgent: bot('🚨 **Linear · Urgent** · COL-512 Checkout fails on iOS 18\n\n[[Explain COL-512]] [[Mute Linear 1h]]', {
+    authorName: 'Colonist',
+    alerts: { items: [{ level: 'urgent', source: 'Linear', context: 'Urgent', title: 'COL-512 Checkout fails on iOS 18', meta: 'In Progress · Dang', url: 'https://linear.app/' }] },
+  }),
+  alertResolved: bot('✅ cleared', {
+    authorName: 'Colonist',
+    alerts: { items: [{ level: 'resolved', source: 'New Relic', context: 'production', title: 'Active games dropped', text: 'on matchmaker', meta: 'cleared after 12m' }] },
+  }),
   threads: bot('threads', {
     threads: [
       { title: 'Why the build failed', summary: 'A type error in RoomList.tsx after the merge.', body: 'The merge kept both `agent` fields.\n\n```\nsrc/components/RoomList.tsx:88 TS2300 Duplicate identifier\n```\n\nFixed by dropping the older one.' },
@@ -348,6 +367,12 @@ export default function DesignLibrary() {
 
       <Section title="Cards" note="com.construct.cards: with image, price and actions; a plain link card.">
         <Frame className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.cards} /></div></Frame>
+      </Section>
+
+      <Section title="Alerts" note="com.construct.alerts: a pipeline's digest or a single alert as rows; the icon colour is the level. [[…]] buttons in the body still show.">
+        <Frame label="Digest" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertsDigest} /></div></Frame>
+        <Frame label="Instant" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertUrgent} choiceOpen /></div></Frame>
+        <Frame label="Resolved" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertResolved} /></div></Frame>
       </Section>
 
       <Section title="Accordion" note="com.construct.threads: a title and summary that open into the full text.">

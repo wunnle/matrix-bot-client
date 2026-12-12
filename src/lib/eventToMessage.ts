@@ -4,6 +4,7 @@ import { getRoomOwners } from './roomOwners'
 import type { EncryptedFile } from './attachmentCrypto.js'
 import { parseArtifact } from './artifact'
 import { parseBrowserPage } from './browser'
+import { parseAlerts } from './alerts'
 import { extractFormBlock, formResponseFromContent } from './form'
 import { extractLocationBlocks, locationFromContent } from './location'
 import { sanitizeHtml } from './sanitizeHtml'
@@ -160,6 +161,7 @@ export function eventToMessage(
   const subagent = parseSubagent(content?.['com.construct.subagent'])
   const artifact = parseArtifact(content?.['com.construct.artifact'])
   const browser = parseBrowserPage(content?.['com.construct.browser'])
+  const alerts = parseAlerts(content?.['com.construct.alerts'])
 
   // Voice mode's relayed requests (BEN-390) carry com.construct.voice; they
   // get the same mic mark as dictated messages.
@@ -208,6 +210,7 @@ export function eventToMessage(
     subagent,
     artifact,
     browser,
+    alerts,
     timestamp: event.getTs(),
     replyTo,
     isOwnMessage,

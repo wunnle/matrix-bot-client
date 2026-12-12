@@ -5,7 +5,7 @@ import { AgentActivityBar } from '../AgentActivityBar'
 import { parseActions, stripActionMarkersInRichHtml } from '../../lib/actions'
 import { parseToolProgressMessage } from '../../lib/toolProgress'
 import { formatDate, formatSentAt } from '../../lib/chatFormat'
-import { ArtifactBlock, BrowserBlock, LocationLink, SubagentBlock, ThreadBlock } from './MessageCards'
+import { AlertBlock, ArtifactBlock, BrowserBlock, LocationLink, SubagentBlock, ThreadBlock } from './MessageCards'
 import { ChoiceList, FormCard } from './MessageChoices'
 
 export interface MessageRowProps {
@@ -250,7 +250,7 @@ function MessageRowInner({
                               <div className="message-pin-surface">
                                 {quote}
                                 <div
-                                  className={`bot-text ${cleanHtml ? 'bot-text-rich' : ''} ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${msg.machine && !msg.subagent && !msg.artifact && !msg.browser ? 'bot-text-machine' : ''}${msg.subagent || msg.artifact || msg.browser ? ' bot-text-card' : ''}`}
+                                  className={`bot-text ${cleanHtml ? 'bot-text-rich' : ''} ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${msg.machine && !msg.subagent && !msg.artifact && !msg.browser && !msg.alerts ? 'bot-text-machine' : ''}${msg.subagent || msg.artifact || msg.browser || msg.alerts ? ' bot-text-card' : ''}`}
                                   onClick={cleanHtml ? onRichClick : undefined}
                                   onPointerDown={cleanHtml ? onRichPointerDown : undefined}
                                   title={msg.machine?.source ? `Machine message from ${msg.machine.source}` : undefined}
@@ -261,6 +261,8 @@ function MessageRowInner({
                                     ? <ArtifactBlock artifact={msg.artifact} />
                                     : msg.browser
                                     ? <BrowserBlock page={msg.browser} />
+                                    : msg.alerts
+                                    ? <AlertBlock alerts={msg.alerts} />
                                     : msg.threads
                                     ? <div className="msg-threads">{msg.threads.map((t, i) => <ThreadBlock key={i} thread={t} />)}</div>
                                     : msg.cards

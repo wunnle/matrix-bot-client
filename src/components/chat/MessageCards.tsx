@@ -5,6 +5,7 @@ import { threadMd } from '../../lib/threadMarkdown'
 import { formatDuration } from '../../lib/chatFormat'
 import { formatCoords, mapsUrl, mapTiles, MAP_ATTRIBUTION } from '../../lib/location'
 import { ArtifactOpenContext, BrowserOpenContext } from './openContexts'
+import type { AlertLevel, ConstructAlerts } from '../../lib/alerts'
 
 export function ThreadBlock({ thread }: { thread: ConstructThread }) {
   const [expanded, setExpanded] = React.useState(false)
@@ -161,6 +162,50 @@ export function BrowserBlock({ page }: { page: NonNullable<Message['browser']> }
       </span>
       <span className="material-icons artifact-card-open" aria-hidden="true">chevron_right</span>
     </a>
+  )
+}
+
+const ALERT_ICON: Record<AlertLevel, string> = {
+  urgent: 'error',
+  warning: 'warning',
+  info: 'notifications',
+  resolved: 'check_circle',
+}
+
+// A pipeline's alerts (com.construct.alerts): one row per alert, its level as
+// the icon colour, the source and where it came from above the title, and the
+// whole row a link to the alert itself.
+export function AlertBlock({ alerts }: { alerts: ConstructAlerts }) {
+  const n = alerts.items.length
+  return (
+    <div className="alert-card">
+      {alerts.title && (
+        <div className="alert-card-header">
+          <span className="alert-card-title">{alerts.title}</span>
+          {n > 1 && <span className="alert-card-count">{n} items</span>}
+        </div>
+      )}
+      {alerts.items.map((a, i) => {
+        const inner = (
+          <>
+            <span className={`material-symbols-outlined alert-row-icon alert-row-icon--${a.level}`} aria-label={a.level}>{ALERT_ICON[a.level]}</span>
+            <span className="alert-row-text">
+              <span className="alert-row-source">
+                <span className="alert-row-source-name">{a.source}</span>
+                {a.context && <> · {a.context}</>}
+              </span>
+              <span className="alert-row-title">{a.title}</span>
+              {a.text && <span className="alert-row-body">{a.text}</span>}
+              {a.meta && <span className="alert-row-meta">{a.meta}</span>}
+            </span>
+            {a.url && <span className="material-icons alert-row-open" aria-hidden="true">open_in_new</span>}
+          </>
+        )
+        return a.url
+          ? <a key={i} className="alert-row" href={a.url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>{inner}</a>
+          : <div key={i} className="alert-row">{inner}</div>
+      })}
+    </div>
   )
 }
 

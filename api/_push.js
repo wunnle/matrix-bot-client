@@ -31,6 +31,18 @@ export const AGENT_BOT_IDS = new Set(
 const avatarCache = new Map(); // roomId -> { mxc, ts }
 const AVATAR_TTL_MS = 10 * 60 * 1000;
 
+/** First 8 characters of a pushkey: enough to tell devices apart in a log. */
+function shortKey(pushkey) {
+  return String(pushkey).slice(0, 8);
+}
+
+/** One line per push, saying what happened to it on each device, so a missed
+    notification can be explained afterwards (journalctl -u construct-api on
+    the Pi, Vercel's function logs otherwise). Grep for "push ". */
+function logPush(source, roomId, eventId, outcome) {
+  console.log(`push ${source} ${roomId ?? "-"} ${eventId ?? "-"}: ${outcome}`);
+}
+
 export async function roomStateEvent(roomId, type, stateKey = "") {
   if (!ACCESS_TOKEN) return null;
   const url = `${HOMESERVER}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/${type}/${encodeURIComponent(stateKey)}`;
@@ -252,7 +264,10 @@ export function webPushPayloadFor({ room_id, room_name, content, counts }, avata
 export async function deliver(notification, { dedupeKey = notification.event_id, source = "homeserver" } = {}) {
   const { room_id, content, event_id, sender, devices = [] } = notification;
   const reason = suppressReason(content);
-  if (!room_id || reason) return { rejected: [], suppressed: reason ?? "no room" };
+  if (!room_id || reason) {
+    logPush(source, room_id, event_id, `suppressed:${reason ?? "no room"}`);
+    return { rejected: [], suppressed: reason ?? "no room" };
+  }
 
   const rejected = [];
   // APNs devices that now show an alert for this room.
@@ -276,6 +291,7 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
   // slow run comes back as the same event twice and notifies twice. Recognise
   // the repeat and acknowledge it without acting again.
   if (await seenEventBefore(dedupeKey, 5 * 60 * 1000)) {
+    logPush(source, room_id, event_id, "duplicate");
     return { rejected: [], duplicate: true };
   }
 
@@ -348,6 +364,27 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
     (c) => !c.pushkey && isNativeClient(c) && shows(c)
   );
 
+  // Why a device is kept quiet, naming the client responsible, or null to
+  // notify it. Same rules as the checks above; the reason goes into the
+  // per-push log line so a missed notification can be explained afterwards.
+  const who = (c) => (c?.pushkey ? shortKey(c.pushkey) : c?.clientId ?? "?");
+  const quietReason = (pushkey, native) => {
+    if (native && showingRoom(pushkey)) return "showing-room";
+    if (native && unregisteredNativeHere) {
+      return `unregistered-native(${who(active.find((c) => !c.pushkey && isNativeClient(c) && shows(c)))})`;
+    }
+    if (!native && inForeground(pushkey)) return "foreground";
+    if (chattingElsewhere(pushkey)) {
+      return `chatting-on(${who(active.find((c) => c.pushkey !== pushkey && shows(c)))})`;
+    }
+    if (workingElsewhere(pushkey)) {
+      return `working-on(${who(working.find((c) => c.pushkey !== pushkey))})`;
+    }
+    return null;
+  };
+  // One entry per device: "<key> sent", "<key> skip:<reason>", "<key> apns:<status> <body>".
+  const decisions = [];
+
   // Shared by the APNs payload (service extension) and the Web Push icon.
   const avatarUrl = signedMediaUrl(await avatarPromise);
 
@@ -363,13 +400,10 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
         if (!apnsConfigured()) {
           return; // APNs not configured — don't reject, token may be valid later
         }
-        if (
-          showingRoom(pushkey) ||
-          unregisteredNativeHere ||
-          chattingElsewhere(pushkey) ||
-          workingElsewhere(pushkey)
-        ) {
+        const quiet = quietReason(pushkey, true);
+        if (quiet) {
           presenceSkipped += 1;
+          decisions.push(`${shortKey(pushkey)} skip:${quiet}`);
           return;
         }
         const apnsPayload = apnsPayloadFor(notification, avatarUrl);
@@ -386,21 +420,28 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
           rejected.push(pushkey);
         }
         if (r.status === 200) alerted.push(pushkey);
+        decisions.push(
+          `${shortKey(pushkey)} ${r.status === 200 ? "sent" : `apns:${r.status} ${String(r.body ?? "").slice(0, 80)}`.trim()}`
+        );
         return;
       }
 
       // Skipped here rather than in the service worker: on iOS a push that
       // shows nothing counts as silent, and Safari revokes the subscription
       // for those. Not sending it at all is safe.
-      if (inForeground(pushkey) || chattingElsewhere(pushkey) || workingElsewhere(pushkey)) {
+      const quiet = quietReason(pushkey, false);
+      if (quiet) {
         presenceSkipped += 1;
+        decisions.push(`${shortKey(pushkey)} skip:${quiet}`);
         return;
       }
 
       try {
         ensureVapid();
         await webpush.sendNotification(subscription, JSON.stringify(webPushPayloadFor(notification, avatarUrl)));
+        decisions.push(`${shortKey(pushkey)} sent`);
       } catch (err) {
+        decisions.push(`${shortKey(pushkey)} webpush:${err.statusCode ?? "error"}`);
         if (err.statusCode === 410 || err.statusCode === 404) {
           rejected.push(pushkey);
         }
@@ -422,7 +463,9 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
     devices: devices.length,
     activeClients: active.length,
     presenceSkipped,
+    decisions,
   });
+  logPush(source, room_id, event_id, decisions.join(", ") || "no devices");
 
   return { rejected };
 }

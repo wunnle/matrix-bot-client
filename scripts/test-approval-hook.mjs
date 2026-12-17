@@ -75,6 +75,10 @@ const CASES = [
   ['construct-activity end --id deploy --tone success', 'allow'],
   ['/tmp/construct-activity start --id x --title y', 'deny'],             // not the PATH one
   ['construct-browse https://example.com --title Docs', 'allow'],
+  ['construct-browse https://example.com --default --title Docs', 'allow'],  // through the bot, its own rooms
+  ['construct-browse --default --clear', 'allow'],
+  ['construct-browse https://example.com --default --account ~/projects/selfhost-matrix/accounts/accountant.json', 'deny'],
+  ['construct-browse --default --clear --as accounts/sinan.json', 'deny'],
   ['construct-rename "BEN-359 Scruffy captures"', 'allow'],
   ['construct-issue BEN-359 BEN-364', 'allow'],
   ['construct-issue --clear', 'allow'],

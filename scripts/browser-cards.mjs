@@ -13,6 +13,16 @@ export function browserUrl(raw) {
   } catch { return null }
 }
 
+/**
+ * A room's home page: room state `com.construct.browser`, state key "". A room
+ * with one opens on its Browser tab showing that page (src/lib/browserPage.ts).
+ * Empty content ({}) clears it.
+ */
+export const BROWSER_HOME_EVENT = 'com.construct.browser'
+export function browserHomeContent({ url, title } = {}) {
+  return url ? { url, ...(title ? { title } : {}) } : {}
+}
+
 export function browserContent({ url, title }) {
   const label = title || new URL(url).host
   return {

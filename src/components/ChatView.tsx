@@ -54,7 +54,8 @@ import { createVoiceAudioContext } from '../lib/voice/audio'
 import ApprovalBar from './ApprovalBar'
 import ModelMenu from './ModelMenu'
 import { artifactIdOf, parseArtifact } from '../lib/artifact'
-import { parseBrowserPage, storedPage, storePage } from '../lib/browser'
+import { parseBrowserPage, roomEntry, storedPage, storePage } from '../lib/browser'
+import { useRoomHomePage } from '../hooks/useRoomHomePage'
 import { useArtifactIndex, useArtifactsUpdatedAt } from '../hooks/useArtifactIndex'
 import { useLinearIndex } from '../hooks/useLinearIndex'
 import { useRoomStatus } from '../hooks/useRoomStatus'
@@ -1883,9 +1884,12 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   }, [sidebarMotion])
   const sidebarMounted = showSidebar || sidebarMotion === 'out'
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('room')
+  // A room with a home page (room state) opens on it in the Browser tab.
+  const homePage = useRoomHomePage(client, roomId)
   const toggleSidebar = (open: boolean) => {
-    // Opening starts on the Room tab: what the agent is doing.
-    if (open) setSidebarTab('room')
+    // Opening starts on the Room tab, what the agent is doing; or on the
+    // Browser tab, in a room with a home page.
+    if (open) setSidebarTab(homePage ? 'browser' : 'room')
     setShowSidebar(open)
     if (window.matchMedia(WIDE).matches) {
       try { localStorage.setItem(SIDEBAR_KEY, open ? '1' : '0') } catch { /* not remembered */ }
@@ -1998,6 +2002,20 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     setOpenArtifact(undefined)
     setBrowserPage(storedPage(roomId))
     setArtifactsSeenAt(storedSeen(roomId))
+  }
+  // Unless it has a home page: then the Browser tab on that page, beside the
+  // chat on a wide screen. Once per room visit and home page, so it also comes
+  // up when the room's state arrives after the room opened, or changes.
+  const homeKey = homePage ? `${roomId}\n${homePage.url}` : null
+  const [homeShown, setHomeShown] = useState<string | null>(null)
+  if (homeKey !== homeShown && (homeKey || artifactRoom !== roomId)) {
+    setHomeShown(homeKey)
+    if (homeKey) {
+      const entry = roomEntry(homePage, storedPage(roomId), window.matchMedia(WIDE).matches)
+      setSidebarTab(entry.tab)
+      setBrowserPage(entry.page)
+      if (entry.open !== undefined) setShowSidebar(entry.open)
+    }
   }
   const jumpToMessage = (eventId: string) => {
     const row = messagesRef.current?.querySelector(`[data-event-id="${window.CSS.escape(eventId)}"]`)

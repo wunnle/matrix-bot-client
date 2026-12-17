@@ -1421,6 +1421,9 @@ export function bashIsSafe(command, cwd) {
     if (base === 'systemctl' && systemctlRestartIsSafe(tokens)) return true
     if (base === 'tailscale') return tailscaleIsRead(tokens)
     if (CHROMIUM_BINS.has(base)) return chromiumIsRender(tokens, effCwd, cwd)
+    // construct-browse --account sends as whoever's token that file holds,
+    // into any room they're in: Sinan's call, not the agent's.
+    if (base === 'construct-browse' && tokens.some((t) => t === '--account' || t === '--as')) return false
     if (isHelperBin(tokens[0])) return true
     if (SAFE_BASH_BINS.has(base) || PREAPPROVED_BINS.has(base)) {
       const binGuard = GUARDED_BINS[base]

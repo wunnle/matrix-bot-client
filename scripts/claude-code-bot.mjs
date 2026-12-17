@@ -31,7 +31,7 @@ import { createCardPoster } from './subagent-cards.mjs'
 import { roomTitle } from './room-title.mjs'
 import { LINEAR_INDEX_EVENT, issueKeys, withMentions } from './linear-index.mjs'
 import { ARTIFACT_INDEX_EVENT, SNAPSHOT_MAX_BYTES, artifactContent, artifactEdit, artifactIndex, createArtifactRegistry } from './artifact-cards.mjs'
-import { browserContent, browserUrl } from './browser-cards.mjs'
+import { BROWSER_HOME_EVENT, browserContent, browserHomeContent, browserUrl } from './browser-cards.mjs'
 import { ROOM_STATUS_EVENT, normalizeIssues, parseRoomStatus, patchRoomStatus } from './room-status.mjs'
 import { PLAN_EVENT, applyPlanOp } from './room-plan.mjs'
 
@@ -854,8 +854,20 @@ function handleBrowse(req, res) {
     try { payload = JSON.parse(raw) } catch { return reply(400, { error: 'malformed request' }) }
     const { roomId, title } = payload ?? {}
     const url = browserUrl(payload?.url)
-    if (typeof roomId !== 'string' || !url) return reply(400, { error: 'roomId and an http(s) url are required' })
+    // --default: the room's home page, as room state; no url clears it.
+    const asDefault = payload?.default === true
+    if (typeof roomId !== 'string' || (!url && !asDefault)) return reply(400, { error: 'roomId and an http(s) url are required' })
     if (client.getRoom(roomId)?.getMyMembership() !== 'join') return reply(404, { error: `not in ${roomId}` })
+    if (asDefault) {
+      try {
+        await client.sendStateEvent(roomId, BROWSER_HOME_EVENT, browserHomeContent({ url, title: typeof title === 'string' ? title.trim().slice(0, 200) : '' }), '')
+        log(`[${roomId}] home page ${url ?? 'removed'}`)
+        return reply(200, { ok: true })
+      } catch (e) {
+        log(`[${roomId}] could not set the home page: ${e.message}`)
+        return reply(e.httpStatus === 403 ? 403 : 502, { error: e.message })
+      }
+    }
     try {
       const sent = await client.sendMessage(roomId, browserContent({ url, title: typeof title === 'string' ? title.trim().slice(0, 200) : '' }))
       log(`[${roomId}] opened ${url} in the browser tab`)

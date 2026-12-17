@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { apiUrl } from './apiUrl'
 import { intentCredential } from './matrix'
+import { webUrl } from './browserPage'
 
 /**
  * The room sidebar's Browser tab: a page open beside the chat. The user types
@@ -12,26 +13,7 @@ import { intentCredential } from './matrix'
  * (`tailscale serve`, see scripts/construct-preview.mjs), and pages that refuse
  * to be framed open outside instead.
  */
-export interface ConstructBrowserPage {
-  url: string
-  title?: string
-}
-
-/** com.construct.browser from message content, or undefined when it isn't a valid one. */
-export function parseBrowserPage(value: unknown): ConstructBrowserPage | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const raw = value as Record<string, unknown>
-  const url = typeof raw.url === 'string' ? webUrl(raw.url) : null
-  if (!url) return undefined
-  return { url, title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined }
-}
-
-function webUrl(s: string): string | null {
-  try {
-    const u = new URL(s)
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null
-  } catch { return null }
-}
+export { BROWSER_HOME_EVENT, parseBrowserPage, roomEntry, type ConstructBrowserPage, type RoomEntry } from './browserPage'
 
 /** What was typed in the address bar as a URL: https:// unless it says otherwise. */
 export function addressToUrl(input: string): string | null {

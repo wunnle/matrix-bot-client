@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getClient } from '../lib/matrix'
 import { resolveMediaUrl } from '../lib/mediaUrl'
 import type { ConstructArtifact } from '../types'
+import { FRAME_LINK_SCRIPT, injectsFrameLinks, useFramesParked } from '../lib/frameHandoff'
 
 // claude.ai serves a published page inside this skeleton, so a page written
 // for it has no doctype or head of its own; without one it renders in quirks
@@ -14,13 +15,16 @@ const SKELETON_HEAD =
   'img{max-width:100%}[hidden]{display:none!important}</style></head><body>'
 
 function wrapArtifactPage(html: string): string {
+  // On native, links go through the app's handoff (frameHandoff.ts) instead of
+  // a popup from inside the frame.
+  const extra = injectsFrameLinks() ? FRAME_LINK_SCRIPT : ''
   if (/^\s*(<!doctype|<html)/i.test(html)) {
     // A full document: only make its links leave the frame.
     return /<head[^>]*>/i.test(html)
-      ? html.replace(/<head[^>]*>/i, (m) => `${m}<base target="_blank">`)
-      : html
+      ? html.replace(/<head[^>]*>/i, (m) => `${m}<base target="_blank">${extra}`)
+      : html.replace(/^(\s*<!doctype[^>]*>)?/i, (m) => `${m}${extra}`)
   }
-  return `${SKELETON_HEAD}${html}</body></html>`
+  return `${SKELETON_HEAD}${extra}${html}</body></html>`
 }
 
 /**
@@ -35,6 +39,7 @@ export default function ArtifactPreview({ snapshot, title }: {
 }) {
   const [src, setSrc] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
+  const parked = useFramesParked()
 
   // One page per mount: the sidebar keys this by the copy's mxc, so a new
   // version starts fresh rather than resetting state here.
@@ -66,6 +71,7 @@ export default function ArtifactPreview({ snapshot, title }: {
 
   if (failed) return <p className="artifact-preview-note">Couldn't load the in-app copy. Open it on claude.ai instead.</p>
   if (!src) return <div className="artifact-preview-loading" aria-label="Loading" />
+  if (parked) return <div className="artifact-frame-parked" />
   return (
     <iframe
       className="artifact-frame"

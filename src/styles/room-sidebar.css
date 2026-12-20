@@ -154,6 +154,8 @@
 }
 .artifact-preview-note { padding: 16px 20px; font-size: 14px; color: var(--text-muted); line-height: 1.5; }
 .artifact-preview-loading { flex: 1; background: var(--bg-active); animation: live-pulse 1.4s ease-in-out infinite; }
+/* Holds the frame's place while a link opens in the browser (frameHandoff.ts). */
+.artifact-frame-parked { flex: 1; min-height: 0; background: var(--bg-active); }
 /* The Browser tab: back, reload, the address, open outside. */
 .browser-bar {
   display: flex;

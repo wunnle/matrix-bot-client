@@ -5,10 +5,12 @@ import { Capacitor } from '@capacitor/core'
 import { Keyboard } from '@capacitor/keyboard'
 import './index.css'
 import App from './App.tsx'
+import { installFrameHandoff } from './lib/frameHandoff'
 
 if (Capacitor.isNativePlatform()) {
   Keyboard.setAccessoryBarVisible({ isVisible: false }).catch(() => {})
 }
+installFrameHandoff()
 
 // Register up front rather than only when web push is enabled: the worker also
 // caches the app shell, which is what lets a remote-loading native build (and

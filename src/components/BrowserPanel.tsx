@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { addressToUrl, checkFrameable, openOutside, reachOf, storedHistory, storeHistory } from '../lib/browser'
 import type { BrowserHistory } from '../lib/browser'
+import { useFramesParked } from '../lib/frameHandoff'
 
 // How long a page may take before the bar offers to open it outside. A
 // refused frame often looks like a page that never finishes.
@@ -24,6 +25,7 @@ export default function BrowserPanel({ url, onUrl, roomId }: {
 }) {
   const [history, setHistory] = useState<BrowserHistory>(() => (roomId ? storedHistory(roomId) : { stack: [], at: -1 }))
   const current = history.stack[history.at] ?? null
+  const parked = useFramesParked()
   // A page arriving from outside (an agent's card, another room's memory).
   if (url && url !== current) {
     setHistory((h) => ({ stack: [...h.stack.slice(0, h.at + 1), url], at: h.at + 1 }))
@@ -198,7 +200,7 @@ export default function BrowserPanel({ url, onUrl, roomId }: {
               {outside}
             </div>
           )}
-          <iframe
+          {parked ? <div className="artifact-frame-parked" /> : <iframe
             key={frameKey}
             className="artifact-frame"
             title={new URL(current).hostname}
@@ -210,7 +212,7 @@ export default function BrowserPanel({ url, onUrl, roomId }: {
             allow="clipboard-write; fullscreen"
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
             onLoad={() => setLoadedKey(frameKey)}
-          />
+          />}
         </>
       )}
     </div>

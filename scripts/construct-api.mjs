@@ -20,6 +20,7 @@
  *   /voice-log       POST a voice session's transcript; posted as @jane in the Jane room (BEN-396)
  *   /voice-action    POST one of Jane's confirmed writes: Discord done/pending, reminder, Linear task (BEN-395)
  *   /jane-memory     GET Jane's shared memory, POST one entry to it (BEN-397, jane_memory.py)
+ *   /perf            POST the app's boot/tap timings; read with construct-perf
  *
  * Config, read before the handlers load (they read process.env at import):
  *   ~/.hermes/.env                   CONSTRUCT_INTENT_SECRET → INTENT_SECRET
@@ -348,6 +349,37 @@ async function janeMemoryRoute(req, res) {
   }
 }
 
+/**
+ * POST /perf: field timings from the app (src/lib/perf.ts), one JSON object
+ * per launch ("boot") or per session end ("session"). Appended to a local
+ * JSONL file, rotated at 5 MB; read with `construct-perf` (scripts/construct-perf.mjs).
+ * No message content goes in: phases, tap latencies and element class names.
+ */
+const { appendFileSync, statSync, renameSync, mkdirSync } = await import("node:fs");
+const PERF_DIR = `${HOME}/.local/state/construct`;
+const PERF_LOG = `${PERF_DIR}/perf.jsonl`;
+
+async function perfRoute(req, res) {
+  if (cors(req, res)) return;
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "POST") return res.status(405).json({ error: "method not allowed" });
+  if (!(await authorized(req))) return res.status(401).json({ error: "unauthorized" });
+  const raw = await readBody(req);
+  if (raw.length > 32_000) return res.status(413).json({ error: "too big" });
+  let b;
+  try { b = JSON.parse(raw.toString("utf8")); } catch { return res.status(400).json({ error: "bad json" }); }
+  if (b?.kind !== "boot" && b?.kind !== "session") return res.status(400).json({ error: "bad kind" });
+  try {
+    mkdirSync(PERF_DIR, { recursive: true });
+    try { if (statSync(PERF_LOG).size > 5_000_000) renameSync(PERF_LOG, `${PERF_LOG}.1`); } catch { /* first write */ }
+    appendFileSync(PERF_LOG, JSON.stringify({ at: new Date().toISOString(), ua: String(req.headers["user-agent"] || "").slice(0, 160), ...b }) + "\n");
+  } catch (err) {
+    console.error("perf:", err?.message || err);
+    return res.status(500).json({ error: "could not store" });
+  }
+  return res.status(204).end();
+}
+
 const handlers = new Map();
 async function handlerFor(route) {
   if (!handlers.has(route)) {
@@ -419,6 +451,7 @@ const server = http.createServer(async (req, res) => {
     if (path === "/voice-log") return await voiceLogRoute(req, res);
     if (path === "/voice-action") return await voiceActionRoute(req, res);
     if (path === "/jane-memory") return await janeMemoryRoute(req, res);
+    if (path === "/perf") return await perfRoute(req, res);
     const catchup = path.match(/^\/catchup(?:\/([a-z_]+))?$/);
     if (catchup) return await catchupRoute(req, res, url, catchup[1]);
     const route = path.match(/^\/api\/([a-z-]+)$/)?.[1];

@@ -11,6 +11,7 @@ import { Keyboard } from '@capacitor/keyboard'
 import { usePushNotifications } from './hooks/usePushNotifications'
 import { saveIntentConfig, isMacApp, macZoom } from './lib/liveActivity'
 import { refreshDeviceToken, clearDeviceToken } from './lib/deviceToken'
+import { setPlatform as setPerfPlatform } from './lib/perf'
 import './App.css'
 
 // Default room the "Ask Construct" Shortcut targets (Bender).
@@ -37,6 +38,7 @@ export default function App() {
     // phantom software keyboard's accessory bar from popping up over inputs.
     void isMacApp().then(mac => {
       if (!mac) return
+      setPerfPlatform('mac')
       document.documentElement.classList.add('mac-app')
       // The WebView's pageZoom (set natively on Mac) leaves dvh and the box
       // fixed elements size against at their unzoomed size, so the layout ran

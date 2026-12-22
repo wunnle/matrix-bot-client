@@ -6,6 +6,17 @@ import { Keyboard } from '@capacitor/keyboard'
 import './index.css'
 import App from './App.tsx'
 import { installFrameHandoff } from './lib/frameHandoff'
+import { loadAuth } from './lib/auth'
+import { startPerf } from './lib/perf'
+
+startPerf()
+
+// Signed in: start fetching and compiling the crypto WASM (5 MB) now, so it
+// runs alongside React's first render and the sync store opening instead of
+// after them. initRustCrypto later awaits the same module promise.
+if (loadAuth() && location.pathname !== '/design') {
+  import('@matrix-org/matrix-sdk-crypto-wasm').then((m) => m.initAsync()).catch(() => {})
+}
 
 if (Capacitor.isNativePlatform()) {
   Keyboard.setAccessoryBarVisible({ isVisible: false }).catch(() => {})

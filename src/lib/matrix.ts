@@ -6,6 +6,7 @@ import { AGENT_ROOM_TYPE, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom, seedAgentPi
 import { isBotAgentInvite } from './agentInvite'
 import { loggingFetch, startConnectionLog } from './connectionLog'
 import { startHangRecorder } from './hangRecorder'
+import { mark, note, syncLanded } from './perf'
 
 // The Claude Code bot, whose agent-room invites are accepted without asking.
 // Pinned rather than inferred from rooms already joined: one manual Accept of a
@@ -396,6 +397,7 @@ export function recoverFromLostStorage() {
 }
 
 async function doInit(auth: AuthState): Promise<RoomSummary[]> {
+  mark('init')
   // Persist room timeline to IndexedDB so subsequent loads skip the full sync wait
   let s: sdk.IndexedDBStore | null = null
   try {
@@ -404,15 +406,8 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
       dbName: `construct:store:${auth.userId}`,
       localStorage: window.localStorage,
     })
-    await s.startup()
-    // The sync store's connection dies at the same moment the crypto store's
-    // does, and unlike that one it says so.
-    s.on('closed', () => {
-      console.warn('IndexedDB connection lost, reloading')
-      recoverFromLostStorage()
-    })
   } catch (e) {
-    console.warn('IndexedDB store init failed, falling back to in-memory:', e)
+    console.warn('IndexedDB store unavailable, falling back to in-memory:', e)
     s = null
   }
   client = sdk.createClient({
@@ -428,6 +423,31 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
   const c = client
   startConnectionLog(c)
   startHangRecorder(c)
+
+  // startClient waits on /versions before it replays the cached sync, so on a
+  // slow network the rooms couldn't open until that round trip finished. Ask
+  // now, while the stores open; the SDK keeps the answer and reuses it.
+  c.getVersions().then(() => mark('versions'), () => {})
+
+  // Opening the sync store (which reads the whole saved sync back) and
+  // starting the crypto WASM don't depend on each other: run them together
+  // instead of one after the other.
+  const storeReady = (async () => {
+    if (!s) return
+    try {
+      await s.startup()
+      // The sync store's connection dies at the same moment the crypto store's
+      // does, and unlike that one it says so.
+      s.on('closed', () => {
+        console.warn('IndexedDB connection lost, reloading')
+        recoverFromLostStorage()
+      })
+    } catch (e) {
+      console.warn('IndexedDB store init failed, falling back to in-memory:', e)
+      c.store = new sdk.MemoryStore({ localStorage: window.localStorage })
+    }
+    mark('store')
+  })()
 
   const storageKey = getCryptoStorageKey(auth.userId, auth.deviceId)
 
@@ -461,12 +481,22 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
     }
   }
   writeCryptoOwner(owner)
+  mark('crypto')
+  await storeReady
+
+  // The first network sync after launch, and after every resume, for the
+  // field timings (perf.ts). Cheap: a flag check per sync.
+  c.on(sdk.ClientEvent.Sync, (state: string, _prev: string | null, data?: { fromCache?: boolean }) => {
+    if (state === 'SYNCING' && !data?.fromCache) syncLanded()
+  })
 
   return new Promise<RoomSummary[]>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Sync timed out')), 30000)
 
     const onSync = (state: string) => {
       if (state === 'PREPARED' || state === 'SYNCING') {
+        mark('prepared')
+        note('rooms', c.getRooms().length)
         clearTimeout(timeout)
         c.off(sdk.ClientEvent.Sync, onSync)
         c.getCrypto()?.checkKeyBackupAndEnable().catch(() => {})

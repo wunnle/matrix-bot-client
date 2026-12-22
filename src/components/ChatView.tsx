@@ -7,6 +7,7 @@ import {
   useState,
   useCallback,
   useMemo,
+  useSyncExternalStore,
   type CSSProperties,
 } from 'react'
 import * as sdk from 'matrix-js-sdk'
@@ -155,6 +156,35 @@ const enableSwipeBack =
     // iOS-specific standalone flag (non-standard, still used)
     (navigator as unknown as { standalone?: boolean }).standalone === true)
 
+/** The composer's text, outside React state. As state it re-rendered all of
+ *  ChatView (timeline, header, bars) on every keystroke; now the textarea is
+ *  uncontrolled, this mirrors it, and the view subscribes only to whether
+ *  there is any text. */
+function createDraftStore() {
+  let value = ''
+  const subs = new Set<() => void>()
+  return {
+    get: () => value,
+    set: (v: string) => {
+      if (v === value) return
+      value = v
+      subs.forEach((f) => f())
+    },
+    subscribe: (f: () => void) => {
+      subs.add(f)
+      return () => { subs.delete(f) }
+    },
+  }
+}
+
+function sizeComposer(el: HTMLTextAreaElement) {
+  el.style.height = 'auto'
+  // Where CSS sizes the field itself (field-sizing, on the Mac), leave it:
+  // scrollHeight is rounded, and under the Mac's page zoom that left the box
+  // a fraction off and the text jittering.
+  if (!composerSizesItself()) el.style.height = `${el.scrollHeight}px`
+}
+
 function SortablePill({ pill, onActivate }: { pill: string; onActivate: () => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pill })
   const style = {
@@ -199,7 +229,16 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const [searchParams, setSearchParams] = useSearchParams()
   const [cameraPrompt, setCameraPrompt] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
-  const [input, setInput] = useState('')
+  const [draft] = useState(createDraftStore)
+  const setInput = useCallback((v: string) => {
+    draft.set(v)
+    const el = textareaRef.current
+    if (el && el.value !== v) {
+      el.value = v
+      sizeComposer(el)
+    }
+  }, [draft])
+  const hasText = useSyncExternalStore(draft.subscribe, () => draft.get().trim() !== '')
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [showEditor, setShowEditor] = useState(false)
   // Voice mode (BEN-390): the AudioContext made in the tap that opened it.
@@ -1268,13 +1307,19 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // Autocomplete
   useEffect(() => {
     const all = [...pills, ...(config?.suggestions ?? [])]
-    if (input.trim().length < 2 || !all.length) {
-      setSuggestions([])
-      return
+    const update = () => {
+      const input = draft.get()
+      let next: string[] = []
+      if (input.trim().length >= 2 && all.length) {
+        const q = fold(input)
+        next = all.filter((s) => fold(s).includes(q)).slice(0, 5)
+      }
+      // Same list → same array, so a keystroke that changes nothing renders nothing.
+      setSuggestions((prev) => (prev.length === next.length && prev.every((s, i) => s === next[i]) ? prev : next))
     }
-    const q = fold(input)
-    setSuggestions(all.filter((s) => fold(s).includes(q)).slice(0, 5))
-  }, [input, config])
+    update()
+    return draft.subscribe(update)
+  }, [draft, pills, config])
 
   const onAutoSend = useCallback((text: string) => {
     void autoSendToMessage.current?.(text)
@@ -1282,7 +1327,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
 
   const onDictationText = useCallback((full: string) => {
     setInput(full)
-  }, [])
+  }, [setInput])
 
   const {
     dictating,
@@ -1348,7 +1393,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     )
     if (!dictationSupported) return
     setTimeout(() => {
-      startDictation(input, dictationAutoSend ? { autoSend: true } : undefined)
+      startDictation(draft.get(), dictationAutoSend ? { autoSend: true } : undefined)
     }, 300)
   }, [
     isFocused,
@@ -1358,7 +1403,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     dictationSupported,
     startDictation,
     dictationAutoSend,
-    input,
+    draft,
     setSearchParams,
   ])
 
@@ -1439,7 +1484,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       setSending(false)
       if (keepFocus) textareaRef.current?.focus()
     }
-  }, [client, roomId, sending, scrollToBottom, stopDictation])
+  }, [client, roomId, sending, scrollToBottom, stopDictation, setInput])
 
   // A form's Submit: an ordinary message the agent reads as your answer, tagged
   // so the form can show what you picked and stop taking answers.
@@ -1558,7 +1603,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       setSending(false)
       textareaRef.current?.focus()
     }
-  }, [client, roomId, sending, scrollToBottom, stopDictation])
+  }, [client, roomId, sending, scrollToBottom, stopDictation, setInput])
 
   // What the location picker's Send does. Anything typed stays in the
   // composer for after, like a photo from the camera prompt.
@@ -1657,7 +1702,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      sendComposer(input)
+      sendComposer(draft.get())
     }
   }
 
@@ -1845,7 +1890,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
 
   const sheetMsg = actionSheetId ? visibleMessages.find((m) => m.eventId === actionSheetId) : undefined
 
-  const composing = input.trim() !== '' && !addingPill
+  const composing = hasText && !addingPill
 
   // The tool group the run is adding to right now — the one the timeline ends
   // in, when a run is on. Its chip carries the step in flight.
@@ -2800,14 +2845,10 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           <textarea
             ref={textareaRef}
             rows={1}
-            value={input}
+            defaultValue={draft.get()}
             onChange={(e) => {
-              setInput(e.target.value)
-              e.target.style.height = 'auto'
-              // Where CSS sizes the field itself (field-sizing, on the Mac),
-              // leave it: scrollHeight is rounded, and under the Mac's page
-              // zoom that left the box a fraction off and the text jittering.
-              if (!composerSizesItself()) e.target.style.height = `${e.target.scrollHeight}px`
+              draft.set(e.target.value)
+              sizeComposer(e.target)
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
@@ -2816,7 +2857,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
             readOnly={dictating}
             aria-readonly={dictating || undefined}
           />
-          {showDictation && !input.trim() && (
+          {showDictation && !hasText && (
             <button
               type="button"
               className={
@@ -2835,7 +2876,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
                     setTimeout(() => setSendError(''), 4000)
                     return
                   }
-                  startDictation(input, dictationAutoSend ? { autoSend: true } : undefined)
+                  startDictation(draft.get(), dictationAutoSend ? { autoSend: true } : undefined)
                 }
               }}
               disabled={sending}
@@ -2859,8 +2900,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
               </span>
             </button>
           )}
-          {(input.trim() || pending || !showDictation) && (
-            <button className="send-btn" onClick={() => sendComposer(input)} disabled={sending || (!input.trim() && !pending)}>
+          {(hasText || pending || !showDictation) && (
+            <button className="send-btn" onClick={() => sendComposer(draft.get())} disabled={sending || (!hasText && !pending)}>
               {sending ? '…' : <><span className="send-btn-label">Send</span><span className="send-btn-icon">↑</span></>}
             </button>
           )}

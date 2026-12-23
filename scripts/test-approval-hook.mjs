@@ -605,6 +605,11 @@ for (const [file, expected] of [
   ['/home/wunnle/.hermes/scripts/event_notes.py', 'allow'],
   ['/home/wunnle/.hermes/rooms.yaml', 'allow'],
   ['/home/wunnle/.claude/projects/-home-wunnle-matrix-pwa/memory/MEMORY.md', 'allow'],
+  ['/home/wunnle/.hermes/plugins/platforms/construct-matrix/adapter.py', 'allow'],
+  ['/home/wunnle/.hermes/plugins/fast-commands/jev_router.py', 'allow'],
+  ['/home/wunnle/.hermes/plugins/holographic/__init__.py', 'deny'],   // installed, not in git
+  ['/home/wunnle/.hermes/plugins/fast-commands/../../config.yaml', 'deny'],
+  ['/home/wunnle/.hermes/plugins/fast-commands/.env', 'deny'],
   ['/home/wunnle/.hermes/config.yaml', 'deny'],
   ['/home/wunnle/.hermes/profiles/colonist/SOUL.md', 'deny'],
   ['/home/wunnle/.hermes/skills/x/.env', 'deny'],

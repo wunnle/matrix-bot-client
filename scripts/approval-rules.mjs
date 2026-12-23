@@ -687,6 +687,10 @@ const PREAPPROVED_WRITES = [
   `${HOME}/Documents/Obsidian/Bender/`,
   `${HOME}/.hermes/skills/`,
   `${HOME}/.hermes/scripts/`,
+  // Sinan's own gateway plugins, by name: these are the ones ~/.hermes tracks in
+  // git, so an edit can be undone. Installed plugins are not, and still ask, as
+  // does the gateway restart that makes an edit live.
+  /^\.hermes\/plugins\/(fast-commands|skill-shadow|platforms\/construct-matrix)\//,
   /^\.hermes\/profiles\/[^/]+\/skills\//,
   /^\.hermes\/(profiles\/[^/]+\/)?rooms\.yaml$/,
   /^\.claude\/projects\/[^/]+\/memory\//,

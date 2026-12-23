@@ -322,11 +322,12 @@ private func configureWebKeyboardOnce() {
     guard isPad || isMac else { return }   // iPhone unaffected
     didConfigureWebKeyboard = true
 
-    // An empty zero-size view is more reliable than nil: returning nil lets iOS
-    // fall back to the default assistant bar on a fresh input session (e.g.
-    // after switching rooms), whereas an empty view stays empty.
-    let emptyAccessory = UIView(frame: .zero)
-    let accessoryBlock: @convention(block) (AnyObject) -> UIView? = { _ in emptyAccessory }
+    // On iPad this must be nil: any accessory view, even an empty one, makes
+    // iPadOS draw the split keyboard's background across the gap between its
+    // halves, hiding the chat. The shortcuts bar stays away because the
+    // inputAssistantItem is emptied below. The Mac keeps the empty view.
+    let macAccessory = isMac ? UIView(frame: .zero) : nil
+    let accessoryBlock: @convention(block) (AnyObject) -> UIView? = { _ in macAccessory }
     let accessorySel = NSSelectorFromString("inputAccessoryView")
     if let m = class_getInstanceMethod(cls, accessorySel) {
         method_setImplementation(m, imp_implementationWithBlock(accessoryBlock))

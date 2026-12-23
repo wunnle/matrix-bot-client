@@ -7,7 +7,8 @@
 
    Only same-origin GETs are touched: /api and /_matrix must always hit the
    network, and cross-origin requests (matrix.org, media) are left alone. */
-const SHELL_CACHE = "construct-shell-v1";
+// v2: v1 could hold index.html under a build asset's name (see isRealAsset).
+const SHELL_CACHE = "construct-shell-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -40,6 +41,12 @@ self.addEventListener("activate", (event) => {
 });
 
 const CACHEABLE_ASSET = /\.(?:js|css|woff2?|ttf|png|jpg|jpeg|svg|webp|wasm)$/;
+
+/* Around a deploy, an edge that doesn't have a new build file yet can answer
+   its URL with index.html and a 200. Kept, that would stand in for the script
+   on every launch from then on: a blank app that relaunching can't fix. */
+const isRealAsset = (res) =>
+  res.ok && !(res.headers.get("content-type") || "").includes("text/html");
 
 self.addEventListener("fetch", (event) => {
   const req = event.request;
@@ -82,7 +89,7 @@ self.addEventListener("fetch", (event) => {
       (hit) =>
         hit ||
         fetch(req).then((res) => {
-          if (res.ok) {
+          if (isRealAsset(res)) {
             const copy = res.clone();
             caches.open(SHELL_CACHE).then((c) => c.put(req, copy)).catch(() => {});
           }

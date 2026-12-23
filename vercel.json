@@ -4,7 +4,7 @@
   "framework": "vite",
   "rewrites": [
     { "source": "/_matrix/push/v1/notify", "destination": "/api/matrix-push" },
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
   ],
   "headers": [
     {

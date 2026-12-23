@@ -45,7 +45,7 @@ async function debugNotifications() {
     }),
     await line('Shell cache', async () => {
       if (!('caches' in window)) return 'unsupported'
-      const keys = await (await caches.open('construct-shell-v1')).keys()
+      const keys = await (await caches.open('construct-shell-v2')).keys()
       return keys.length ? `${keys.length} entries` : 'empty'
     }),
     // Absent in WKWebView — the native app is pushed via APNs.

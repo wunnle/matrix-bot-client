@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import * as sdk from 'matrix-js-sdk'
 import { DndContext, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type Modifier } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
@@ -7,7 +7,7 @@ import type { AuthState } from '../types'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useTuckedSearch } from '../hooks/useTuckedSearch'
 import { ONE_COLUMN_QUERY, ROOMS_IN_A_ROW_QUERY } from '../lib/layoutWidths'
-import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, lastActivityTs, byRecentActivity, cacheRooms, getClient, getRoomOrder, getRemoteRoomOrder, setRoomOrder, cacheRoomOrder, applyRoomOrder, ROOM_ORDER_EVENT, getRoomUnreadCount, isInvite, acceptInvite, toRoomSummary, toRoomSummaries, listedRoomsKey, sendErrorMessage, type RoomSummary } from '../lib/matrix'
+import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, lastActivityTs, byRecentActivity, cacheRooms, getClient, getRoomOrder, getRemoteRoomOrder, setRoomOrder, cacheRoomOrder, applyRoomOrder, ROOM_ORDER_EVENT, roomUnread, isInvite, acceptInvite, toRoomSummary, toRoomSummaries, listedRoomsKey, sendErrorMessage, type RoomSummary } from '../lib/matrix'
 import { seedAgentPills, backfillAgentPills, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom } from '../lib/roomMeta'
 import { canSpawnFrom, ensureSpawnHostRoom, spawnAgentRoom } from '../lib/spawnAgent'
 import SpawnSheet from './SpawnSheet'
@@ -20,6 +20,7 @@ import NotificationCenter from './NotificationCenter'
 import { hapticPress } from '../lib/haptics'
 import { parseActions } from '../lib/actions'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
+import { noticeLabel, type RoomNotice } from '../lib/roomNotice'
 import { agentStatusLabel, mostUrgent, needsYou, type NeedsYou, type RoomAgentState } from '../lib/roomAgentState'
 import type { RoomNotification } from '../hooks/useRoomNotifications'
 import CommandPalette, { type Command } from './CommandPalette'
@@ -118,12 +119,12 @@ export const SortableRoomCard = memo(function SortableRoomCard({ room, isActive,
       onClick={selectHandler(room, onSelect, onOpenBeside)}
       {...dragOutProps(room, !!onOpenBeside)}
       aria-description={
-        (agent && agentStatusLabel(agent)) ?? (room.unreadCount > 0 || hasNotification ? 'Unread' : undefined)
+        (agent && agentStatusLabel(agent)) ?? (room.notice ? noticeLabel(room.notice) : room.unreadCount > 0 || hasNotification ? 'Unread' : undefined)
       }
     >
       <div className="room-card-avatar" {...listeners}>
         {avatar ? <img src={avatar} alt="" /> : <span>{roomInitial(room.name)}</span>}
-        <RoomCardBadge agent={agent} unread={room.unreadCount > 0 || hasNotification} />
+        <RoomCardBadge agent={agent} notice={room.notice} unread={room.unreadCount > 0 || hasNotification} />
       </div>
       <div className="room-card-name">{room.name}</div>
       <PaneBadge n={paneNumber} />
@@ -190,29 +191,47 @@ function previewLine(body?: string): string {
     .split('\n').map((l) => l.trim()).find(Boolean) ?? ''
 }
 
-// One iOS-style badge per tile, showing only what matters most: the agent is
-// waiting on you, else it's working, else there's something unread. The count
-// never mattered — a dot says "go look" just as well.
-const AGENT_BADGE_ICON: Record<Exclude<RoomAgentState['kind'], 'idle' | 'working'>, string> = {
-  approval: 'lock',
-  question: 'question_mark',
-  blocked: 'hourglass_top',
+function sameUnread(r: RoomSummary, unread: Pick<RoomSummary, 'unreadCount' | 'notice'>): boolean {
+  return r.unreadCount === unread.unreadCount && r.notice === unread.notice
 }
 
-function RoomCardBadge({ agent, unread }: { agent?: RoomAgentState; unread: boolean }) {
+function readNotice(roomId: string, userId: string): RoomNotice | undefined {
+  try {
+    const room = getClient().getRoom(roomId)
+    return room ? roomUnread(room, userId, true).notice : undefined
+  } catch { return undefined }
+}
+
+// One iOS-style badge per tile, showing only what matters most: the agent is
+// waiting on you, else it's working, else what it left you, else there's
+// something unread. The count never mattered: a dot says "go look" as well.
+type BadgeKind = Exclude<RoomAgentState['kind'], 'idle' | 'working'> | RoomNotice
+
+// Drawn as one set, same stroke and caps, so no badge looks heavier than the
+// next. The colour is in the icon; the disc only carries a tint of it.
+const BADGE_ICON: Record<BadgeKind, ReactNode> = {
+  approval: <><rect x="6" y="11" width="12" height="8.5" rx="1.5" /><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3" /></>,
+  question: <path d="M8 8a4 4 0 1 1 6 3.500c-1.300.8-2 1.300-2 2.500M12 19.500v.01" />,
+  blocked: <path d="M7 4.500h10M7 19.500h10M8.500 4.500c0 4 7 11 7 15M15.500 4.500c0 4-7 11-7 15" />,
+  important: <path d="M12 4v9.500M12 19.500v.01" />,
+  update: <path d="M5 8.500h14M5 15.500h8" />,
+}
+
+function RoomCardBadge({ agent, notice, unread }: { agent?: RoomAgentState; notice?: RoomNotice; unread: boolean }) {
   if (agent?.kind === 'working') {
-    // Drawn, not a glyph: a spinning font glyph wobbles off-centre by however
-    // far the font's metrics put it from the middle of its box.
+    // A CSS ring, not a glyph: a spinning font glyph wobbles off-centre by
+    // however far the font's metrics put it from the middle of its box.
     return (
       <span className="room-card-badge room-card-badge--working" aria-hidden>
         <span className="room-card-badge-spinner" />
       </span>
     )
   }
-  if (agent && agent.kind !== 'idle') {
+  const kind = agent && agent.kind !== 'idle' ? agent.kind : notice
+  if (kind) {
     return (
-      <span className={`room-card-badge room-card-badge--${agent.kind}`} aria-hidden>
-        <span className="material-symbols-outlined">{AGENT_BADGE_ICON[agent.kind]}</span>
+      <span className={`room-card-badge room-card-badge--${kind}`} aria-hidden>
+        <svg viewBox="0 0 24 24">{BADGE_ICON[kind]}</svg>
       </span>
     )
   }
@@ -535,16 +554,16 @@ export default function RoomList({
         return
       }
       if (type !== 'm.room.message' && type !== 'm.room.encrypted') return
-      const newCount = onScreenRef.current.includes(room.roomId) ? 0 : getRoomUnreadCount(room, auth.userId)
+      const unread = roomUnread(room, auth.userId, onScreenRef.current.includes(room.roomId))
       const last = lastPreviewMessage(room)
       const activeTs = lastActivityTs(room)
       setRooms((prev) => {
         let changed = false
         const next = prev.map((r) => {
           if (r.roomId !== room.roomId) return r
-          if (r.unreadCount === newCount && r.lastMessage === last?.body && r.lastTs === last?.ts && r.activeTs === activeTs) return r
+          if (sameUnread(r, unread) && r.lastMessage === last?.body && r.lastTs === last?.ts && r.activeTs === activeTs) return r
           changed = true
-          return { ...r, unreadCount: newCount, lastMessage: last?.body, lastTs: last?.ts, activeTs }
+          return { ...r, ...unread, lastMessage: last?.body, lastTs: last?.ts, activeTs }
         })
         return changed ? next : prev
       })
@@ -556,13 +575,13 @@ export default function RoomList({
     }
 
     const onReceipt = (_event: sdk.MatrixEvent, room: sdk.Room) => {
-      const newCount = onScreenRef.current.includes(room.roomId) ? 0 : getRoomUnreadCount(room, auth.userId)
+      const unread = roomUnread(room, auth.userId, onScreenRef.current.includes(room.roomId))
       setRooms((prev) => {
         let changed = false
         const next = prev.map((r) => {
-          if (r.roomId !== room.roomId || r.unreadCount === newCount) return r
+          if (r.roomId !== room.roomId || sameUnread(r, unread)) return r
           changed = true
-          return { ...r, unreadCount: newCount }
+          return { ...r, ...unread }
         })
         return changed ? next : prev
       })
@@ -606,13 +625,13 @@ export default function RoomList({
       if (onScreenRef.current.includes(roomId)) return
       const room = client.getRoom(roomId)
       if (!room) return
-      const newCount = getRoomUnreadCount(room, auth.userId)
+      const unread = roomUnread(room, auth.userId)
       setRooms((prev) => {
         let changed = false
         const next = prev.map((r) => {
-          if (r.roomId !== roomId || r.unreadCount === newCount) return r
+          if (r.roomId !== roomId || sameUnread(r, unread)) return r
           changed = true
-          return { ...r, unreadCount: newCount }
+          return { ...r, ...unread }
         })
         return changed ? next : prev
       })
@@ -629,13 +648,16 @@ export default function RoomList({
     setRooms((prev) => {
       let changed = false
       const next = prev.map((r) => {
-        if (!ids.includes(r.roomId) || r.unreadCount === 0) return r
+        if (!ids.includes(r.roomId)) return r
+        // An open question outlives being read; the rest clears.
+        const notice = r.notice === 'question' ? readNotice(r.roomId, auth.userId) : undefined
+        if (r.unreadCount === 0 && r.notice === notice) return r
         changed = true
-        return { ...r, unreadCount: 0 }
+        return { ...r, unreadCount: 0, notice }
       })
       return changed ? next : prev
     })
-  }, [onScreenKey])
+  }, [onScreenKey, auth.userId])
 
   // Home-screen / dock icon count, kept current while the app is open; the
   // service worker sets it on each push. Rooms with unread, not messages — the

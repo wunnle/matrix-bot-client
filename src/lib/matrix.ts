@@ -9,6 +9,10 @@ import { startHangRecorder } from './hangRecorder'
 import { mark, note, syncLanded } from './perf'
 import { withSavedVersions } from './serverVersions'
 import { clearDrafts } from './drafts'
+import { isChoiceList, parseActions } from './actions'
+import { extractFormBlock } from './form'
+import { getRoomOwners } from './roomOwners'
+import { NOTICE_KEY, parseNotice, roomNotice, type NoticeMessage, type RoomNotice } from './roomNotice'
 
 // The Claude Code bot, whose agent-room invites are accepted without asking.
 // Pinned rather than inferred from rooms already joined: one manual Accept of a
@@ -89,6 +93,8 @@ export interface RoomSummary {
   agentTreeHasChildren?: boolean
   agentTreeRails?: boolean[]
   unreadCount: number
+  /** What a Hermes room's agent left you, in place of the plain unread dot. */
+  notice?: RoomNotice
   avatarMxc?: string
   // Absent in caches written before invites were supported — treat as 'join'.
   membership?: 'join' | 'invite'
@@ -191,10 +197,15 @@ function countsAsUnread(event: sdk.MatrixEvent, userId: string): boolean {
 // Count unread messages using the local read receipt position rather than
 // the server-side notification count, which can stay stale across restarts.
 export function getRoomUnreadCount(room: sdk.Room, userId: string): number {
+  return unreadEvents(room, userId)?.length ?? room.getUnreadNotificationCount()
+}
+
+// Undefined when there is nothing local to count from.
+function unreadEvents(room: sdk.Room, userId: string): sdk.MatrixEvent[] | undefined {
   const timeline = recentEvents(room)
   const readUpTo = room.getEventReadUpTo(userId)
   if (!readUpTo) {
-    return timeline.filter(e => countsAsUnread(e, userId)).length
+    return timeline.filter(e => countsAsUnread(e, userId))
   }
   const readIdx = timeline.findIndex(e => e.getId() === readUpTo)
   if (readIdx === -1) {
@@ -203,10 +214,52 @@ export function getRoomUnreadCount(room: sdk.Room, userId: string): number {
     // Fall back to its timestamp so we still count from the right place instead
     // of trusting the server notification count, which counts the same noise.
     const readTs = room.getReadReceiptForUserId(userId)?.data?.ts
-    if (!readTs) return room.getUnreadNotificationCount()
-    return timeline.filter(e => e.getTs() > readTs && countsAsUnread(e, userId)).length
+    if (!readTs) return undefined
+    return timeline.filter(e => e.getTs() > readTs && countsAsUnread(e, userId))
   }
-  return timeline.slice(readIdx + 1).filter(e => countsAsUnread(e, userId)).length
+  return timeline.slice(readIdx + 1).filter(e => countsAsUnread(e, userId))
+}
+
+export function isAgentRoom(room: sdk.Room): boolean {
+  return room.currentState.getStateEvents('m.room.create', '')?.getContent()?.type === AGENT_ROOM_TYPE
+}
+
+/** The unread half of a RoomSummary. A room on screen counts as read. */
+export function roomUnread(room: sdk.Room, userId: string, onScreen = false): Pick<RoomSummary, 'unreadCount' | 'notice'> {
+  return {
+    unreadCount: onScreen ? 0 : getRoomUnreadCount(room, userId),
+    // Agent rooms have their own badges (roomAgentState).
+    notice: isAgentRoom(room) ? undefined : getRoomNotice(room, userId, onScreen),
+  }
+}
+
+function getRoomNotice(room: sdk.Room, userId: string, onScreen: boolean): RoomNotice | undefined {
+  const unread = new Set(onScreen ? [] : unreadEvents(room, userId))
+  const owners = getRoomOwners(room)
+  const messages: NoticeMessage[] = []
+  for (const e of recentEvents(room)) {
+    if (e.getType() !== 'm.room.message' || e.isRedacted()) continue
+    const sender = e.getSender() ?? ''
+    if (sender === userId) {
+      if (e.getRelation()?.rel_type !== 'm.replace') messages.push({ own: true, ts: e.getTs(), unread: false })
+      continue
+    }
+    if (!countsAsUnread(e, userId)) continue
+    const content = e.replacingEvent()?.getContent()?.['m.new_content'] ?? e.getContent()
+    if (content['com.construct.tool_progress'] || content['com.construct.interim']) continue
+    const body = typeof content.body === 'string' ? content.body : ''
+    messages.push({
+      own: false,
+      ts: e.getTs(),
+      unread: unread.has(e),
+      tag: parseNotice(content[NOTICE_KEY]),
+      form: !!extractFormBlock(body).form,
+      // Only counts while unread, so read history is spared the parse.
+      choices: unread.has(e) && isChoiceList(parseActions(body).actions),
+      peer: owners.size > 0 && !owners.has(sender),
+    })
+  }
+  return roomNotice(messages)
 }
 
 function listedRooms(c: sdk.MatrixClient): sdk.Room[] {
@@ -277,12 +330,12 @@ export function toRoomSummary(room: sdk.Room, userId: string): RoomSummary {
     lastMessage: last?.body,
     lastTs: last?.ts,
     activeTs: invited ? undefined : lastActivityTs(room),
-    agent: room.currentState.getStateEvents('m.room.create', '')?.getContent()?.type === AGENT_ROOM_TYPE,
+    agent: isAgentRoom(room),
     // The bot sets it on !end and empties it when the room is used again.
     archived: room.currentState.getStateEvents(ARCHIVED_EVENT, '')?.getContent()?.archived_at != null,
     scope: room.currentState.getStateEvents(SCOPE_EVENT, '')?.getContent()?.scope || undefined,
     // An unjoined room has no readable timeline, so a count would be meaningless.
-    unreadCount: invited ? 0 : getRoomUnreadCount(room, userId),
+    ...(invited ? { unreadCount: 0 } : roomUnread(room, userId)),
     avatarMxc,
     membership: invited ? 'invite' : 'join',
     invitedBy: invited

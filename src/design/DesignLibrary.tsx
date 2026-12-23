@@ -217,7 +217,10 @@ const OVERVIEW_SAMPLES: RoomOverview[] = [
 
 const room = (name: string, extra: Partial<RoomSummary> = {}): RoomSummary =>
   ({ roomId: `!${name}`, name, unreadCount: 0, membership: 'join', ...extra })
-const TILES = [room('Hermes'), room('Spotify', { unreadCount: 2 }), room('Day'), room('Watchlist')]
+const TILES = [
+  room('Data', { unreadCount: 1, notice: 'important' }), room('Scruffy', { unreadCount: 1, notice: 'update' }),
+  room('Kleiner', { notice: 'question' }), room('Finances', { unreadCount: 2 }), room('Jane'),
+]
 const AGENTS: { room: RoomSummary; avatar: string; agent?: RoomAgentState; active?: boolean }[] = [
   { room: room('Discord Digest', { lastMessage: 'Approve: git push origin main' }), avatar: avatar('invader', 'brick'), agent: { kind: 'approval' } },
   { room: room('Grok Bot Lessons', { lastMessage: 'Agreed. For agent rooms the avatar is just…' }), avatar: avatar('saucer', 'amber'), active: true },
@@ -287,7 +290,7 @@ export default function DesignLibrary() {
         </div>
       </Section>
 
-      <Section title="Room list" note="Tiles for Hermes rooms, rows for agent rooms. Badges: approval, working, question, usage limit, unread.">
+      <Section title="Room list" note="Tiles for Hermes rooms, rows for agent rooms. Tile badges: important, update, question, unread. Row badges: approval, working, question, usage limit, unread.">
         <Frame className="dl-roomlist">
           <DndContext>
             <SortableContext items={TILES.map((r) => r.roomId)}>

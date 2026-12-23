@@ -167,7 +167,7 @@
 .room-card.active .room-card-avatar:has(img) { background: transparent; }
 
 /* The tile's one badge, iOS-style: cut out of the icon by a ring of the grid's
-   background. A bare dot for unread; a glyph on a state colour for the agent. */
+   background. A bare dot for unread; a coloured icon for anything more specific. */
 .room-card-badge {
   --badge-color: var(--accent);
   position: absolute;
@@ -181,7 +181,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--badge-ink, #fff);
 }
 .room-card-badge--unread {
   top: -3px;
@@ -189,19 +189,27 @@
   width: 12px;
   height: 12px;
 }
-.room-card-badge .material-symbols-outlined {
-  font-size: 15px;
-  line-height: 1;
-  font-variation-settings: 'opsz' 20, 'wght' 400, 'FILL' 1, 'GRAD' 0;
+.room-card-badge svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.room-card-badge--working { --badge-color: var(--agent-working); }
-.room-card-badge--approval { --badge-color: var(--agent-approval); }
-.room-card-badge--question { --badge-color: var(--agent-question); }
-.room-card-badge--blocked { --badge-color: var(--agent-blocked); }
+/* A light disc tinted with the state's colour, the icon in the colour itself:
+   solid discs fought with the avatars. */
+.room-card-badge--working { --badge-color: #d3e6ff; --badge-ink: #0a62c4; }
+.room-card-badge--approval { --badge-color: #ffe3c2; --badge-ink: #a34f00; }
+.room-card-badge--question { --badge-color: #d0f2da; --badge-ink: #11713a; }
+.room-card-badge--blocked,
+.room-card-badge--important { --badge-color: #ffd9d6; --badge-ink: #c02626; }
+.room-card-badge--update { --badge-color: #e2e2ee; --badge-ink: #55556f; }
 .room-card-badge-spinner {
   width: 12px;
   height: 12px;
-  border: 2px solid #fff;
+  border: 2px solid currentColor;
   border-top-color: transparent;
   border-radius: 50%;
   animation: room-card-badge-spin 0.9s linear infinite;

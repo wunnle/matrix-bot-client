@@ -7,6 +7,8 @@ import { isBotAgentInvite } from './agentInvite'
 import { loggingFetch, startConnectionLog } from './connectionLog'
 import { startHangRecorder } from './hangRecorder'
 import { mark, note, syncLanded } from './perf'
+import { withSavedVersions } from './serverVersions'
+import { clearDrafts } from './drafts'
 
 // The Claude Code bot, whose agent-room invites are accepted without asking.
 // Pinned rather than inferred from rooms already joined: one manual Accept of a
@@ -349,6 +351,7 @@ export async function destroyAndWipeStores(userId: string) {
   writeCryptoOwner('stale')
   await wipeIndexedDbs((name) => name.includes('crypto') || name.startsWith(`construct:store:${userId}`))
   localStorage.removeItem(`construct:rooms:${userId}`)
+  clearDrafts(userId)
 }
 
 // iOS WebKit drops every IndexedDB connection the page holds when it kills its
@@ -417,7 +420,7 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
     deviceId: auth.deviceId,
     // Required for getEventTimeline (/context); defaults to false otherwise.
     timelineSupport: true,
-    fetchFn: loggingFetch,
+    fetchFn: withSavedVersions(loggingFetch, auth, () => note('versionsSaved', 1)),
     ...(s ? { store: s } : {}),
   })
   const c = client
@@ -425,8 +428,10 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
   startHangRecorder(c)
 
   // startClient waits on /versions before it replays the cached sync, so on a
-  // slow network the rooms couldn't open until that round trip finished. Ask
-  // now, while the stores open; the SDK keeps the answer and reuses it.
+  // slow network the rooms couldn't open until that round trip finished. The
+  // answer saved by the last launch comes back at once (withSavedVersions); on
+  // a first launch, asking now at least overlaps with the stores opening. The
+  // SDK keeps the answer and reuses it.
   c.getVersions().then(() => mark('versions'), () => {})
 
   // Opening the sync store (which reads the whole saved sync back) and

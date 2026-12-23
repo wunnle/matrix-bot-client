@@ -22,6 +22,7 @@
 import { apnsSendWithFallback, apnsConfigured, LIVE_ACTIVITY_TOPIC } from "./_apns.js";
 import { authorized } from "./_auth.js";
 import { cors } from "./_cors.js";
+import { cancelRetries } from "./_push-retry.js";
 import { ID_PATTERN, registerToken, forgetActivity, reconcile, listActivities } from "./_activities.js";
 
 const HOMESERVER = process.env.MATRIX_HOMESERVER || "https://matrix-client.matrix.org";
@@ -239,6 +240,15 @@ export default async function handler(req, res) {
             ? Date.now() - req.body.idleMs
             : null,
       };
+      // An alert still waiting to be retried is old news once its room is read.
+      // A visible phone is being looked at; a desktop window only counts from
+      // its last input (see deliver in _push.js).
+      if (entry.visible) {
+        cancelRetries(
+          [entry.roomId, ...(entry.roomIds ?? [])].filter(Boolean),
+          entry.native ? Date.now() : entry.lastInputAt ?? 0
+        );
+      }
       const clients = { ...(current.clients ?? {}), [key]: entry };
       // Drop the pre-fix entries this client wrote under its pushkey, so one
       // device stops being counted twice while old builds are still installed.

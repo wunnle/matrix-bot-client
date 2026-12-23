@@ -12,7 +12,8 @@
  * code path. Underscore prefix keeps Vercel from routing this as an endpoint.
  */
 import webpush from "web-push";
-import { apnsSend, apnsConfigured, isEnvMismatch } from "./_apns.js";
+import { apnsSendWithFallback, apnsConfigured } from "./_apns.js";
+import { isRetryable, retryLater } from "./_push-retry.js";
 import { recordNotify, recordAlerted, activeClients, seenEventBefore } from "./live-activity.js";
 import { signedMediaUrl } from "./_media-sig.js";
 
@@ -42,6 +43,15 @@ function shortKey(pushkey) {
 function logPush(source, roomId, eventId, outcome) {
   console.log(`push ${source} ${roomId ?? "-"} ${eventId ?? "-"}: ${outcome}`);
 }
+
+/** What Apple said, for the log line. */
+function apnsOutcome(r) {
+  return r.status === 200 ? "sent" : `apns:${r.status} ${String(r.body ?? "").slice(0, 80)}`.trim();
+}
+
+// The newest unread count sent to each device, so an alert retried minutes
+// later doesn't put an old number back on the icon.
+const lastBadge = new Map(); // pushkey -> unread
 
 export async function roomStateEvent(roomId, type, stateKey = "") {
   if (!ACCESS_TOKEN) return null;
@@ -407,22 +417,29 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
           return;
         }
         const apnsPayload = apnsPayloadFor(notification, avatarUrl);
-        // Dev builds register sandbox tokens; production/TestFlight builds
-        // register production ones. Try production first, fall back to sandbox
-        // on either mismatch Apple reports:
-        //   BadDeviceToken          — production key, but a sandbox token
-        //   BadEnvironmentKeyInToken — sandbox-only auth key hitting production
-        let r = await apnsSend("api.push.apple.com", pushkey, apnsPayload);
-        if (isEnvMismatch(r)) {
-          r = await apnsSend("api.sandbox.push.apple.com", pushkey, apnsPayload);
-        }
+        if (apnsPayload.aps.badge != null) lastBadge.set(pushkey, apnsPayload.aps.badge);
+        // A timeout doesn't say whether Apple got it, so every attempt carries
+        // the event id: a retry replaces the first alert, never doubles it.
+        const send = () => {
+          if (apnsPayload.aps.badge != null) apnsPayload.aps.badge = lastBadge.get(pushkey);
+          return apnsSendWithFallback(pushkey, apnsPayload, { collapseId: event_id });
+        };
+        const r = await send();
         if (r.status === 410 || (r.status === 400 && r.body.includes("BadDeviceToken"))) {
           rejected.push(pushkey);
         }
         if (r.status === 200) alerted.push(pushkey);
-        decisions.push(
-          `${shortKey(pushkey)} ${r.status === 200 ? "sent" : `apns:${r.status} ${String(r.body ?? "").slice(0, 80)}`.trim()}`
-        );
+        const willRetry = isRetryable(r) && retryLater({
+          roomId: room_id,
+          pushkey,
+          at: startedAt,
+          send,
+          onDone: async (last, attempts) => {
+            logPush(`${source}-retry`, room_id, event_id, `${shortKey(pushkey)} ${apnsOutcome(last)} (retry ${attempts})`);
+            if (last.status === 200) await recordAlerted(room_id, [pushkey]);
+          },
+        });
+        decisions.push(`${shortKey(pushkey)} ${apnsOutcome(r)}${willRetry ? " (will retry)" : ""}`);
         return;
       }
 
@@ -484,10 +501,8 @@ export async function deliverBadge({ counts, devices = [] }) {
   await Promise.all(
     devices.map(async ({ pushkey }) => {
       if (!pushkey || parseWebPushKey(pushkey)) return;
-      const payload = { aps: { badge: counts.unread } };
-      const opts = { priority: 5 };
-      let r = await apnsSend("api.push.apple.com", pushkey, payload, opts);
-      if (isEnvMismatch(r)) r = await apnsSend("api.sandbox.push.apple.com", pushkey, payload, opts);
+      lastBadge.set(pushkey, counts.unread);
+      const r = await apnsSendWithFallback(pushkey, { aps: { badge: counts.unread } }, { priority: 5 });
       if (r.status === 410 || (r.status === 400 && r.body.includes("BadDeviceToken"))) rejected.push(pushkey);
     })
   );

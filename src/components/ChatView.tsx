@@ -91,6 +91,7 @@ import { useMessageActions } from '../hooks/useMessageActions'
 import { fold } from '../lib/commandSearch'
 import { agentStatusLabel, type RoomAgentState } from '../lib/roomAgentState'
 import { MOD_KEY } from '../lib/paletteKeys'
+import { createDraftStore } from '../lib/drafts'
 
 interface Props {
   roomId: string
@@ -156,27 +157,6 @@ const enableSwipeBack =
     // iOS-specific standalone flag (non-standard, still used)
     (navigator as unknown as { standalone?: boolean }).standalone === true)
 
-/** The composer's text, outside React state. As state it re-rendered all of
- *  ChatView (timeline, header, bars) on every keystroke; now the textarea is
- *  uncontrolled, this mirrors it, and the view subscribes only to whether
- *  there is any text. */
-function createDraftStore() {
-  let value = ''
-  const subs = new Set<() => void>()
-  return {
-    get: () => value,
-    set: (v: string) => {
-      if (v === value) return
-      value = v
-      subs.forEach((f) => f())
-    },
-    subscribe: (f: () => void) => {
-      subs.add(f)
-      return () => { subs.delete(f) }
-    },
-  }
-}
-
 function sizeComposer(el: HTMLTextAreaElement) {
   el.style.height = 'auto'
   // Where CSS sizes the field itself (field-sizing, on the Mac), leave it:
@@ -229,7 +209,15 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const [searchParams, setSearchParams] = useSearchParams()
   const [cameraPrompt, setCameraPrompt] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
-  const [draft] = useState(createDraftStore)
+  const [draft] = useState(() => createDraftStore(userId, roomId))
+  // For a message on its way out: see clearForSend in lib/drafts.
+  const clearComposerForSend = useCallback(() => {
+    draft.clearForSend()
+    const el = textareaRef.current
+    if (!el) return
+    el.value = ''
+    el.style.height = 'auto'
+  }, [draft])
   const setInput = useCallback((v: string) => {
     draft.set(v)
     const el = textareaRef.current
@@ -414,6 +402,12 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const messagesRef = useRef<HTMLDivElement>(null)
   const codeScrollRef = useRef(new Map<string, number>())
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  // A restored draft can be several lines long. Measured as the room comes on
+  // screen, since a hidden one has no height.
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    if (isActive && el?.value) sizeComposer(el)
+  }, [isActive, pageOwnInput])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   // A pasted, dropped or picked file waits here until Send, so it can go out
@@ -1453,8 +1447,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     // message alone.
     const clearedComposer = (textareaRef.current?.value ?? '') === text
     if (clearedComposer) {
-      setInput('')
-      if (textareaRef.current) textareaRef.current.style.height = 'auto'
+      clearComposerForSend()
       setSuggestions([])
     }
     setSending(true)
@@ -1474,6 +1467,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         'com.construct.version': __CONSTRUCT_VERSION__,
         ...extra,
       } as any)
+      if (clearedComposer) draft.settle()
       return true
     } catch (err: any) {
       if (clearedComposer) setInput(text) // restore input so message isn't lost
@@ -1484,7 +1478,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       setSending(false)
       if (keepFocus) textareaRef.current?.focus()
     }
-  }, [client, roomId, sending, scrollToBottom, stopDictation, setInput])
+  }, [client, roomId, sending, scrollToBottom, stopDictation, setInput, clearComposerForSend, draft])
 
   // A form's Submit: an ordinary message the agent reads as your answer, tagged
   // so the form can show what you picked and stop taking answers.
@@ -1542,8 +1536,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     stopDictation()
     const text = caption.trim()
     setPending(null)
-    setInput('')
-    if (textareaRef.current) textareaRef.current.style.height = 'auto'
+    clearComposerForSend()
     setSuggestions([])
     setSending(true)
     requestAnimationFrame(scrollToBottom)
@@ -1590,6 +1583,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         })
       }
       await client.sendMessage(roomId, msgContent as any)
+      draft.settle()
       if (previewUrl) URL.revokeObjectURL(previewUrl)
       return true
     } catch (err: any) {
@@ -1603,7 +1597,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       setSending(false)
       textareaRef.current?.focus()
     }
-  }, [client, roomId, sending, scrollToBottom, stopDictation, setInput])
+  }, [client, roomId, sending, scrollToBottom, stopDictation, setInput, clearComposerForSend, draft])
 
   // What the location picker's Send does. Anything typed stays in the
   // composer for after, like a photo from the camera prompt.

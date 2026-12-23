@@ -55,6 +55,8 @@ import { createVoiceAudioContext } from '../lib/voice/audio'
 import ApprovalBar from './ApprovalBar'
 import ModelMenu from './ModelMenu'
 import RoomDetails from './RoomDetails'
+import { ONE_COLUMN_QUERY, PANEL_BESIDE_QUERY } from '../lib/layoutWidths'
+import { useMediaQuery } from '../hooks/useMediaQuery'
 import { artifactIdOf, parseArtifact } from '../lib/artifact'
 import { parseBrowserPage, roomEntry, storedPage, storePage } from '../lib/browser'
 import { useRoomHomePage } from '../hooks/useRoomHomePage'
@@ -129,9 +131,11 @@ const MSG_CAP = 200 // max messages kept in state; old ones dropped from the fro
 // gives way to a retry. /messages has no timeout of its own.
 const INITIAL_LOAD_TIMEOUT_MS = 8000
 
-// Where the side panel is a column rather than a sheet; matches the CSS.
-const WIDE = '(min-width: 641px)'
+// Whether the side panel was left open, where it is a column beside the chat.
 const SIDEBAR_KEY = 'room-sidebar-open'
+function storedSidebarOpen(): boolean {
+  try { return localStorage.getItem(SIDEBAR_KEY) !== '0' } catch { return true }
+}
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 // The newest artifact time the panel was open for, per room.
 const SEEN_KEY = 'room-sidebar-seen:'
@@ -427,7 +431,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
 
   useEffect(() => {
     if (!isFocused) return
-    if (window.matchMedia('(max-width: 640px)').matches) return
+    if (window.matchMedia(ONE_COLUMN_QUERY).matches) return
     // Something in this pane already has it (a click on a field or button):
     // leave it there.
     const el = document.activeElement
@@ -1728,10 +1732,10 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       onBack()
     }
     // Left swipe from the right edge opens the side panel (on Artifacts when
-    // the room has any). Phone only; a wide screen shows it as a column. No
+    // the room has any), except where it is a column beside the chat. No
     // browser owns this edge the way it owns the left one, beyond Safari's
     // rarely-used "forward", so it is on in the browser too.
-    if (dx < -60 && dy < 80 && touchStartX.current > window.innerWidth - 32 && !window.matchMedia(WIDE).matches) {
+    if (dx < -60 && dy < 80 && touchStartX.current > window.innerWidth - 32 && !window.matchMedia(PANEL_BESIDE_QUERY).matches) {
       toggleSidebar(true)
     }
     touchStartX.current = null
@@ -1916,11 +1920,17 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
   // The room's side panel. A column on wide screens, open unless you closed it
-  // (remembered across rooms and launches); a sheet on the phone, closed each time.
-  const [showSidebar, setShowSidebar] = useState(() => {
-    if (!window.matchMedia(WIDE).matches) return false
-    try { return localStorage.getItem(SIDEBAR_KEY) !== '0' } catch { return true }
-  })
+  // (remembered across rooms and launches); over the chat on narrower ones,
+  // closed each time.
+  const panelBeside = useMediaQuery(PANEL_BESIDE_QUERY)
+  const [showSidebar, setShowSidebar] = useState(() => panelBeside && storedSidebarOpen())
+  // Shrinking the window (half an iPad's screen) would leave an open column
+  // floating over the chat, so it goes; growing it back brings it back.
+  const [wasBeside, setWasBeside] = useState(panelBeside)
+  if (wasBeside !== panelBeside) {
+    setWasBeside(panelBeside)
+    setShowSidebar(panelBeside && storedSidebarOpen())
+  }
   // It slides in when opened and out when closed, staying mounted until it is
   // gone ('out'). Not when it was already open on arrival, and not at all with
   // reduced motion. The timer ends it if the animation never runs (a hidden tab).
@@ -1944,7 +1954,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     // Browser tab, in a room with a home page.
     if (open) setSidebarTab(homePage ? 'browser' : 'room')
     setShowSidebar(open)
-    if (window.matchMedia(WIDE).matches) {
+    if (window.matchMedia(PANEL_BESIDE_QUERY).matches) {
       try { localStorage.setItem(SIDEBAR_KEY, open ? '1' : '0') } catch { /* not remembered */ }
     }
   }
@@ -2040,7 +2050,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       const page = parseBrowserPage(c?.['com.construct.browser'])
       if (!artifact && !page) return
       handled.add(id)
-      if (!window.matchMedia(WIDE).matches) return
+      if (!window.matchMedia(PANEL_BESIDE_QUERY).matches) return
       if (artifact) showArtifact(artifact.url)
       else if (page) showBrowser(page.url)
     }
@@ -2072,7 +2082,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   if (homeKey !== homeShown && (homeKey || artifactRoom !== roomId)) {
     setHomeShown(homeKey)
     if (homeKey) {
-      const entry = roomEntry(homePage, storedPage(roomId), window.matchMedia(WIDE).matches)
+      const entry = roomEntry(homePage, storedPage(roomId), window.matchMedia(PANEL_BESIDE_QUERY).matches)
       setSidebarTab(entry.tab)
       setBrowserPage(entry.page)
       if (entry.open !== undefined) setShowSidebar(entry.open)
@@ -2081,8 +2091,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const jumpToMessage = (eventId: string) => {
     const row = messagesRef.current?.querySelector(`[data-event-id="${window.CSS.escape(eventId)}"]`)
     if (!row) { showToast('Not in the loaded part of the chat'); return }
-    // On the phone the sheet covers the chat; get out of the way first.
-    if (!window.matchMedia(WIDE).matches) setShowSidebar(false)
+    // Over the chat, the panel covers it; get out of the way first.
+    if (!window.matchMedia(PANEL_BESIDE_QUERY).matches) setShowSidebar(false)
     row.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
   const jumpToMessageRef = useRef(jumpToMessage)

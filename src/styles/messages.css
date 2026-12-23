@@ -55,7 +55,7 @@
 /* The column is --chat-desktop-width of text where the chat has room for it,
    and keeps the phone's gutter where it doesn't (a side panel open beside it,
    a narrow window), as the composer below does, instead of meeting the edges. */
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .messages-inner {
     max-width: calc(var(--chat-desktop-width) + 32px);
   }

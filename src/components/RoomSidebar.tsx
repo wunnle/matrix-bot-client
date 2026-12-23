@@ -9,6 +9,7 @@ import { threadMd } from '../lib/threadMarkdown'
 import { sanitizeHtml } from '../lib/sanitizeHtml'
 import ArtifactPreview from './ArtifactPreview'
 import BrowserPanel from './BrowserPanel'
+import { PANEL_BESIDE_QUERY } from '../lib/layoutWidths'
 
 // Brand marks (Simple Icons), drawn in the text colour.
 const LINEAR_PATH = 'M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z'
@@ -89,8 +90,8 @@ function ProgressRing({ percent, color }: { percent: number; color: string }) {
 /**
  * A room's side panel: what was shared in it (issues and PRs, Obsidian notes,
  * links, images, files, places), collected from the loaded
- * messages. A column beside the chat on wide screens, a full sheet on the
- * phone. A row opens its thing; "In chat" under it finds the message it came from.
+ * messages. A column beside the chat on wide screens, floating over it on
+ * narrower ones, a full sheet on the phone. A row opens its thing; "In chat" under it finds the message it came from.
  * When agents published pages to claude.ai, an Artifacts tab shows them, one
  * at a time, from the copy the bot keeps (claude.ai itself can't be framed).
  * The Browser tab opens any page beside the chat (BrowserPanel).
@@ -124,6 +125,8 @@ const WIDTH_KEY: Record<WidthMode, string> = { list: 'room-sidebar-width', page:
 const MIN_WIDTH = 260
 // The chat keeps at least this much of the row.
 const CHAT_MIN = 360
+// Floating over the chat, it leaves a strip of it to tap (as in the stylesheet).
+const FLOATING_MARGIN = 56
 
 function storedWidth(mode: WidthMode): number | undefined {
   try {
@@ -133,7 +136,8 @@ function storedWidth(mode: WidthMode): number | undefined {
 }
 
 function clampWidth(w: number): number {
-  return Math.round(Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - CHAT_MIN)))
+  const kept = window.matchMedia(PANEL_BESIDE_QUERY).matches ? CHAT_MIN : FLOATING_MARGIN
+  return Math.round(Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - kept)))
 }
 
 export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, onLoadMore, onJump, onOpenImage, onClose, motion, onMotionEnd, tab, onTab, openArtifact, onOpenArtifact, browserUrl, onBrowserUrl, roomId, linearSample, overview, details, active = true }: {
@@ -219,7 +223,8 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
     if (e.key === 'ArrowRight') { e.preventDefault(); setWidth(clampWidth(current - step), true) }
   }
 
-  // On the phone the panel is a sheet: a swipe to the right puts it away.
+  // Over the chat (a sheet on the phone, floating on half an iPad), a swipe to
+  // the right puts it away.
   // Not from inside a page, which keeps its own touches.
   const swipeRef = useRef<{ x: number; y: number } | null>(null)
   const onSwipeStart = (e: React.TouchEvent) => {
@@ -228,7 +233,7 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
   const onSwipeEnd = (e: React.TouchEvent) => {
     const start = swipeRef.current
     swipeRef.current = null
-    if (!start || window.matchMedia('(min-width: 641px)').matches) return
+    if (!start || window.matchMedia(PANEL_BESIDE_QUERY).matches) return
     const dx = e.changedTouches[0].clientX - start.x
     const dy = Math.abs(e.changedTouches[0].clientY - start.y)
     if (dx > 80 && dy < 60) onClose()
@@ -369,6 +374,8 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
   ] as const).filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`)
 
   return (
+    <>
+    <div className={`room-sidebar-backdrop${motion === 'out' ? ' room-sidebar-backdrop--out' : ''}`} onClick={onClose} aria-hidden="true" />
     <aside
       ref={asideRef}
       className={`room-sidebar${mode === 'page' ? ' room-sidebar--wide' : ''}${resizing ? ' room-sidebar--resizing' : ''}${motion ? ` room-sidebar--${motion}` : ''}`}
@@ -648,5 +655,6 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
       </div>
       )}
     </aside>
+    </>
   )
 }

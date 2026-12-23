@@ -59,7 +59,7 @@
   margin-right: auto;
 }
 
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .chat-footer > * {
     max-width: var(--chat-desktop-width);
   }

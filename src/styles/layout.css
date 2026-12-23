@@ -110,7 +110,7 @@
 }
 
 /* Mobile: sidebar full-width, hidden when room open */
-@media (max-width: 640px) {
+@media (max-width: 700px) {
   .layout-body {
     position: relative;
   }

@@ -28,7 +28,7 @@
   animation: fadeIn 0.15s ease;
 }
 
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .room-editor-overlay {
     left: var(--sidebar-width);
   }

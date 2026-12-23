@@ -9,17 +9,44 @@
   background: var(--bg);
   padding-top: max(env(safe-area-inset-top), var(--window-controls-top, 0px));
 }
-/* …a column beside the chat on wider screens, as wide as it was last dragged
-   (--room-sidebar-width, set by RoomSidebar). */
-@media (min-width: 641px) {
+/* …floating over the chat's right side where there is some chat left to see
+   beside it, as wide as it was last dragged (--room-sidebar-width, set by
+   RoomSidebar)… */
+@media (min-width: 561px) {
   .room-sidebar {
-    position: relative;
-    z-index: auto;
-    flex: none;
+    inset: 0 0 0 auto;
     width: var(--room-sidebar-width, 320px);
+    max-width: calc(100% - 56px);
     border-left: 1px solid var(--border);
+    box-shadow: -12px 0 40px rgba(0, 0, 0, 0.45);
+    padding-top: env(safe-area-inset-top);
   }
 }
+/* …and a column beside the chat once there is room for both (lib/layoutWidths). */
+@media (min-width: 1100px) {
+  .room-sidebar {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    flex: none;
+    max-width: none;
+    box-shadow: none;
+  }
+}
+/* Behind the floating panel: a tap on the chat puts the panel away. */
+.room-sidebar-backdrop { display: none; }
+@media (min-width: 561px) and (max-width: 1099.98px) {
+  .room-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 149;
+    background: rgba(0, 0, 0, 0.35);
+    animation: room-sidebar-backdrop-in 240ms ease-out;
+  }
+  .room-sidebar-backdrop--out { opacity: 0; transition: opacity 200ms ease-in; pointer-events: none; }
+}
+@keyframes room-sidebar-backdrop-in { from { opacity: 0; } }
 /* Opening and closing slide it in from the right and back out, the way the
    phone's swipes move it. On a wide screen the chat takes its new width at
    once, so its text rewraps a single time rather than on every frame: opening,
@@ -30,15 +57,15 @@
 .room-sidebar--out { animation: room-sidebar-out 200ms cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
 @keyframes room-sidebar-in { from { transform: translateX(100%); } }
 @keyframes room-sidebar-out { to { transform: translateX(100%); } }
-@media (min-width: 641px) {
+@media (min-width: 1100px) {
   .room-sidebar--out { position: absolute; inset: 0 0 0 auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .room-sidebar--in, .room-sidebar--out { animation: none; }
+  .room-sidebar--in, .room-sidebar--out, .room-sidebar-backdrop { animation: none; transition: none; }
 }
-/* The drag handle: a strip over the left border, wide screens only. */
+/* The drag handle: a strip over the left border, unless it is a full sheet. */
 .room-sidebar-resize { display: none; }
-@media (min-width: 641px) {
+@media (min-width: 561px) {
   .room-sidebar-resize {
     display: block;
     position: absolute;
@@ -96,7 +123,7 @@
 .room-sidebar-tab:hover { color: var(--text); }
 .room-sidebar-tab--on { background: var(--bg); color: var(--text-strong); }
 /* A page needs more room than a list; the chat column gives it up. */
-@media (min-width: 641px) {
+@media (min-width: 561px) {
   .room-sidebar.room-sidebar--wide { width: var(--room-sidebar-width, min(560px, 45vw)); }
 }
 .artifact-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -208,7 +235,7 @@
   font-size: 16px;
   text-overflow: ellipsis;
 }
-@media (min-width: 641px) { .browser-address { font-size: 13px; } }
+@media (min-width: 701px) { .browser-address { font-size: 13px; } }
 .browser-address:focus { outline: none; border-color: var(--accent); background: var(--bg); }
 .browser-note { padding: 16px 20px; font-size: 14px; color: var(--text-muted); line-height: 1.5; }
 .browser-note p { margin: 0 0 10px; }

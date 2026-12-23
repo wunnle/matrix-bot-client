@@ -161,7 +161,7 @@
 /* On desktop the tiles live in the sidebar, so a bottom sheet over the chat
    pane opened far from the click with a drag handle nothing can drag. There it
    is a centered dialog over the whole window instead. */
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .spawn-sheet-overlay { left: 0; align-items: center; padding: 24px; }
   .spawn-sheet {
     max-width: 520px;

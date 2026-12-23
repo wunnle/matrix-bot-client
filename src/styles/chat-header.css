@@ -37,7 +37,7 @@
   margin: 0 auto;
 }
 
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .chat-header-inner { max-width: var(--chat-desktop-width); }
 }
 
@@ -157,7 +157,7 @@
   display: none;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 700px) {
   .back { display: block; }
   /* The header reaches the window's left edge here, where iPadOS puts its
      window buttons. Set natively (MainViewController). */
@@ -241,7 +241,7 @@
   padding: 0 16px 12px;
 }
 
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .pinned-strip { max-width: var(--chat-desktop-width); }
   .pinned-toggle { padding: 1px 0; }
   .pinned-strip-inner { padding: 0 0 12px; }

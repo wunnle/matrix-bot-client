@@ -426,7 +426,10 @@ const PREAPPROVED_BINS = new Set(['linear', 'obsidian'])
 // `tailscale serve` (never Funnel, so never the public internet) and opens it.
 // `construct-rename` sets the name of the agent's own room, through the bot,
 // and `construct-issue` the Linear issue its status names; `construct-plan` its plan.
-const HELPER_BINS = new Set(['wait-for', 'page-grep', 'page', 'linear-gql', 'construct-activity', 'construct-browse', 'construct-preview', 'construct-rename', 'construct-issue', 'construct-plan',
+// `construct-bench` times a local build signed in as the benchbot test account.
+// Agents used to hand its login file to a throwaway script, a card per rerun; the
+// tool keeps the token to itself and takes no path, host, account or room.
+const HELPER_BINS = new Set(['construct-bench', 'wait-for', 'page-grep', 'page', 'linear-gql', 'construct-activity', 'construct-browse', 'construct-preview', 'construct-rename', 'construct-issue', 'construct-plan',
   // vercel-wait polls a deploy; wa reads the WhatsApp cache (its dismiss/done
   // only hide items in that cache); approval-audit replays this file over the log.
   'vercel-wait', 'wa', 'approval-audit'])
@@ -569,6 +572,9 @@ const SECRET_PATTERNS = [
   /(^|\/)\.claude-bot-store(\/(?!bot\.log$|media(\/[^/]+)?$)|$)/,
   // ~/.vercel-bender-token and any sibling token file.
   new RegExp(`^${HOME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.vercel[^/]*(/|$)`),
+  // The self-hosted Matrix logins, Sinan's own among them, and the token that
+  // registers new accounts on the server.
+  /(^|\/)selfhost-matrix\/(accounts|reg_token)(\/|$)/,
   // Another process's environment — the bot's holds its tokens.
   /^\/proc\/[^/]+\/environ$/,
   /(^|\/)id_(rsa|dsa|ecdsa|ed25519)$/,

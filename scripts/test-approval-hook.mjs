@@ -272,6 +272,19 @@ const CASES = [
   ['vercel-wait abc123', 'allow'],
   ['wa status', 'allow'],
   ['approval-audit 7d --why', 'allow'],
+  // the speed test signs in by itself; a login file handed to a script still asks
+  ['construct-bench run --port 4179,4180 --runs 3 --stream', 'allow'],
+  ['construct-bench login && page shot http://localhost:4179/rooms', 'allow'],
+  ['/tmp/construct-bench run', 'deny'],
+  ['node bench.mjs /tmp/x/auth.json', 'deny'],
+  ['cat ~/.local/state/construct-bench/auth.json', 'deny'],
+  // the self-hosted Matrix logins and the registration token
+  ['jq . ~/projects/selfhost-matrix/accounts/sinan.json', 'deny'],
+  ['cd ~/projects/selfhost-matrix/accounts && jq -r .password benchbot.json', 'deny'],
+  ['cat ~/projects/selfhost-matrix/accounts/*.json', 'deny'],
+  ['grep -r token ~/projects/selfhost-matrix/accounts', 'deny'],
+  ['cat ~/projects/selfhost-matrix/reg_token', 'deny'],
+  ['grep -n port ~/projects/selfhost-matrix/tuwunel.toml', 'allow'],
   ['/tmp/vercel-wait', 'deny'],
   ['ffprobe -v error clip.mp4', 'allow'],
   ['ffmpeg -y -i in.mp4 -vf scale=640:-1 /tmp/out.mp4', 'allow'],
@@ -508,6 +521,7 @@ console.log(`${CASES.length - failed}/${CASES.length} rule assertions passed`)
 // the same auto-allow list.
 for (const [tool, input, expected, why] of [
   ['Read', { file_path: '/home/wunnle/.codex/auth.json' }, 'deny', 'codex tokens'],
+  ['Read', { file_path: '/home/wunnle/projects/selfhost-matrix/accounts/sinan.json' }, 'deny', 'matrix login'],
   ['Read', { file_path: '/home/wunnle/.claude/.credentials.json' }, 'deny', "Claude's own OAuth"],
   ['Read', { file_path: '/home/wunnle/matrix-pwa/scripts/.env' }, 'deny', 'bot password'],
   ['Read', { file_path: '/home/wunnle/.ssh/id_ed25519' }, 'deny', 'ssh key'],

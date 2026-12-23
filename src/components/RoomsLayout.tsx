@@ -24,7 +24,7 @@ import { clearRoomNotifications } from '../lib/clearRoomNotifications'
 import { apiUrl } from '../lib/apiUrl'
 import { JANE_ROOM_ID } from '../lib/voice/agents'
 import { useSwipe } from '../hooks/useSwipe'
-import { ROOM_LIST_FLOATS_QUERY } from '../lib/layoutWidths'
+import { ONE_SIDE_QUERY, ROOM_LIST_FLOATS_QUERY } from '../lib/layoutWidths'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
 import { mostUrgent, type NeedsYou } from '../lib/roomAgentState'
@@ -362,13 +362,30 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   // puts it away.
   const listFloats = useMediaQuery(ROOM_LIST_FLOATS_QUERY)
   const listShown = listOpen && listFloats && !!activeRoomId
+  // On an iPad mini's full width, the list and the open room's side panel take
+  // turns instead: opening either puts the other away, and closing the panel
+  // brings the list back unless it was swiped away itself.
+  const oneSide = useMediaQuery(ONE_SIDE_QUERY)
+  const [panelOpen, setPanelOpen] = useState(false)
+  const [listDismissed, setListDismissed] = useState(false)
+  const panelTakesTurns = oneSide && !split
+  const listAway = oneSide && !!activeRoomId && (listDismissed || (panelTakesTurns && panelOpen))
   const showRoomList = useCallback(() => {
     // The keyboard would otherwise stay up over the list.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     setListOpen(true)
+    setListDismissed(false)
+    setPanelOpen(false)
   }, [])
   const hideRoomList = useCallback(() => setListOpen(false), [])
   const listSwipe = useSwipe((direction) => { if (direction === 'left') hideRoomList() })
+  // Not when the finger was carrying a room, which is put down before this runs.
+  const touchCarried = useRef(false)
+  const dismissSwipe = useSwipe((direction) => { if (direction === 'left' && !touchCarried.current) setListDismissed(true) })
+  const listDismissSwipe = {
+    ...dismissSwipe,
+    onTouchStart: (e: React.TouchEvent) => { touchCarried.current = false; dismissSwipe.onTouchStart(e) },
+  }
   const [listRoom, setListRoom] = useState(activeRoomId)
   if (listRoom !== activeRoomId) {
     setListRoom(activeRoomId)
@@ -564,6 +581,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   const putDown = () => { setCarried(null); setDropTarget(null) }
   const dragOut: RoomDragOut = {
     move(room, x, y, onlyOverChat) {
+      touchCarried.current = true
       const over = isOverMain(x, y)
       carriedAt.current = `translate(${x}px, ${y}px)`
       if (carriedRef.current) carriedRef.current.style.transform = carriedAt.current
@@ -680,7 +698,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   }, [clientReady, goToRoom])
 
   return (
-    <div className={`layout ${activeRoomId ? 'room-open' : ''}${listShown ? ' room-list-open' : ''}`}>
+    <div className={`layout ${activeRoomId ? 'room-open' : ''}${listShown ? ' room-list-open' : ''}${listAway ? ' room-list-away' : ''}`}>
       <UpdateBanner />
       <ConnectionBanner />
       {activeRoomId && toasts.length > 0 && (
@@ -693,7 +711,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
         />
       )}
       <div className="layout-body">
-        <aside className="sidebar" {...(listShown ? listSwipe : undefined)}>
+        <aside className="sidebar" {...(listShown ? listSwipe : oneSide && activeRoomId ? listDismissSwipe : undefined)}>
           {/* The room list stays mounted behind the other tabs: it is what
               starts the client and holds the sync listeners. */}
           <div className="tab-pane" hidden={tab !== 'chats'}>
@@ -759,7 +777,9 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
                     roomName={getRoomName(id)}
                     userId={auth.userId}
                     onBack={handleBack}
-                    onShowRooms={listFloats ? showRoomList : undefined}
+                    onShowRooms={listFloats || oneSide ? showRoomList : undefined}
+                    panelOpen={panelTakesTurns ? panelOpen : undefined}
+                    onPanelOpen={setPanelOpen}
                     needsYouElsewhere={id === activeRoomId ? needsYouElsewhere : undefined}
                     dictationAutoSend={dictationAutoSend}
                   />
@@ -785,6 +805,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
                   roomName={getRoomName(id)}
                   userId={auth.userId}
                   onBack={handleBack}
+                  onShowRooms={oneSide ? showRoomList : undefined}
                   dictationAutoSend={dictationAutoSend}
                   paneIndex={pane < 0 ? undefined : pane}
                   panelFloats={panelsFloat}

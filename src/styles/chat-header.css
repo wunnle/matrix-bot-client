@@ -165,6 +165,12 @@
   .chat-header { padding-left: max(20px, var(--window-controls-left, 0px)); }
 }
 
+.room-list-away .back { display: block; }
+.room-list-away .chat-header { padding-left: max(20px, var(--window-controls-left, 0px)); }
+/* In a split the list is back beyond the first pane only. */
+.room-list-away .pane:not([data-pane="0"]) .back { display: none; }
+.room-list-away .pane:not([data-pane="0"]) .chat-header { padding-left: 20px; }
+
 .back:hover { color: var(--text); }
 /* Cut out of the arrow by a ring, like the badges on the room list. */
 .back .needs-you-dot {

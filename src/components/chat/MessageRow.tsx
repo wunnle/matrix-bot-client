@@ -7,6 +7,7 @@ import { parseToolProgressMessage } from '../../lib/toolProgress'
 import { formatDate, formatSentAt } from '../../lib/chatFormat'
 import { AlertBlock, ArtifactBlock, BrowserBlock, LocationLink, SubagentBlock, ThreadBlock } from './MessageCards'
 import { ChoiceList, FormCard } from './MessageChoices'
+import { RichHtml } from './RichHtml'
 
 export interface MessageRowProps {
   msg: Message
@@ -317,7 +318,7 @@ function MessageRowInner({
                                       : msg.fileMxc && !fileUrl
                                         ? <span className="msg-file msg-file-loading"><span className="material-icons msg-file-icon">insert_drive_file</span>{msg.fileName}</span>
                                         : cleanHtml
-                                          ? <div className="rich-html" dangerouslySetInnerHTML={{ __html: cleanHtml }} />
+                                          ? <RichHtml className="rich-html" html={cleanHtml} />
                                           : text}
                                   {msg.caption && !msg.cards && !msg.threads && (imageUrl || msg.fileMxc) && <div className="msg-caption">{msg.caption}</div>}
                                   {msg.places && (

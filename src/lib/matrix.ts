@@ -589,8 +589,27 @@ export function getCachedRooms(userId: string): RoomSummary[] | null {
     the list as it looked at the previous launch's PREPARED — which comes from
     the persisted store, so invites and rooms created on another device stayed
     invisible on first paint until a sync landed. */
+// The live list changes on every streamed edit (the row preview follows the
+// reply), and writing the whole list to localStorage is synchronous on the
+// main thread. Keep the latest and write it at most every 2 s, and straight
+// away when the app goes to the background, which is what the next launch reads.
+let pendingRooms: { userId: string; rooms: RoomSummary[] } | null = null
+let pendingRoomsTimer: ReturnType<typeof setTimeout> | undefined
+function flushCachedRooms() {
+  clearTimeout(pendingRoomsTimer)
+  pendingRoomsTimer = undefined
+  if (!pendingRooms) return
+  setCachedRooms(pendingRooms.userId, pendingRooms.rooms)
+  pendingRooms = null
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushCachedRooms() })
+  window.addEventListener('pagehide', flushCachedRooms)
+}
+
 export function cacheRooms(userId: string, rooms: RoomSummary[]) {
-  setCachedRooms(userId, rooms)
+  pendingRooms = { userId, rooms }
+  pendingRoomsTimer ??= setTimeout(flushCachedRooms, 2000)
 }
 
 function setCachedRooms(userId: string, rooms: RoomSummary[]) {

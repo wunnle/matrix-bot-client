@@ -1,9 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import * as sdk from 'matrix-js-sdk'
 import { DndContext, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type Modifier } from '@dnd-kit/core'
-import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
+import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import type { AuthState } from '../types'
+import { useMediaQuery } from '../hooks/useMediaQuery'
+import { useTuckedSearch } from '../hooks/useTuckedSearch'
+import { ONE_COLUMN_QUERY } from '../lib/layoutWidths'
 import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, lastActivityTs, byRecentActivity, cacheRooms, getClient, getRoomOrder, getRemoteRoomOrder, setRoomOrder, cacheRoomOrder, applyRoomOrder, ROOM_ORDER_EVENT, getRoomUnreadCount, isInvite, acceptInvite, toRoomSummary, toRoomSummaries, listedRoomsKey, sendErrorMessage, type RoomSummary } from '../lib/matrix'
 import { seedAgentPills, backfillAgentPills, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom } from '../lib/roomMeta'
 import { canSpawnFrom, ensureSpawnHostRoom, spawnAgentRoom } from '../lib/spawnAgent'
@@ -84,7 +87,7 @@ function PaneBadge({ n }: { n?: number }) {
   return <span className="room-pane-badge" title={`Open in pane ${n}`} aria-label={`Pane ${n}`}>{n}</span>
 }
 
-// Tiles are one row, so a dragged one only moves sideways.
+// Where the tiles are one row, a dragged one only moves sideways.
 const ALONG_THE_ROW: Modifier[] = [({ transform }) => ({ ...transform, y: 0 })]
 
 // Exported, like the rows below, for the design library (src/design).
@@ -373,6 +376,8 @@ export default function RoomList({
   // stops its own keydowns can't swallow it. Once open, the palette's own
   // capture listener (added after this one) sees the next ⌘K and closes it.
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const roomsInARow = useMediaQuery(ONE_COLUMN_QUERY)
+  const { scrollerRef, contentRef } = useTuckedSearch(roomsInARow, paletteOpen)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || !isPaletteShortcut(e)) return
@@ -875,7 +880,7 @@ export default function RoomList({
   return (
     <div className="room-list">
 
-      <div className="room-list-body">
+      <div className="room-list-body" ref={scrollerRef}>
         {/* The touch way in to ⌘K, for the phone. */}
         <button type="button" className="room-search" onClick={() => setPaletteOpen(true)}>
           <span className="material-symbols-outlined" aria-hidden>search</span>
@@ -883,25 +888,73 @@ export default function RoomList({
           <kbd className="room-search-keys" aria-hidden>{MOD_KEY === '⌘' ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
         {paletteOpen && <CommandPalette commands={paletteCommands()} searchMessages={searchMessages} onClose={() => setPaletteOpen(false)} />}
-        {loading && (
-          <div className="room-grid">
-            {[...Array(6)].map((_, i) => (
-              <div key={i} className="skeleton-card">
-                <div className="skeleton-avatar" />
-                <div className="skeleton-line narrow" />
-              </div>
-            ))}
-          </div>
-        )}
-        {error && <p className="error">{error}</p>}
-
-        {inviteError && <p className="error">{inviteError}</p>}
-
-        <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={ALONG_THE_ROW} onDragStart={hapticPress} onDragEnd={handleDragEnd}>
-          <SortableContext items={tileRooms.map(r => r.roomId)} strategy={horizontalListSortingStrategy}>
+        <div className="room-list-content" ref={contentRef}>
+          {loading && (
             <div className="room-grid">
-              {tileRooms.map((room) => (
-                <SortableRoomCard
+              {[...Array(6)].map((_, i) => (
+                <div key={i} className="skeleton-card">
+                  <div className="skeleton-avatar" />
+                  <div className="skeleton-line narrow" />
+                </div>
+              ))}
+            </div>
+          )}
+          {error && <p className="error">{error}</p>}
+
+          {inviteError && <p className="error">{inviteError}</p>}
+
+          <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={roomsInARow ? ALONG_THE_ROW : undefined} onDragStart={hapticPress} onDragEnd={handleDragEnd}>
+            <SortableContext items={tileRooms.map(r => r.roomId)} strategy={rectSortingStrategy}>
+              <div className="room-grid">
+                {tileRooms.map((room) => (
+                  <SortableRoomCard
+                    key={room.roomId}
+                    room={room}
+                    isActive={onScreen.includes(room.roomId)}
+                    avatar={roomAvatars[room.roomId]?.url}
+                    hasNotification={notifications.some(n => n.roomId === room.roomId)}
+                    agent={agentStates[room.roomId]}
+                    onSelect={onSelectRoom}
+                    paneNumber={paneNumberOf(room.roomId)}
+                    onOpenBeside={onOpenBeside}
+                  />
+                ))}
+                {/* Invites sit after the joined rooms: a room you have not opened
+                    yet should never displace one you use. */}
+                {invites.map((room) => (
+                  <InviteTile
+                    key={room.roomId}
+                    room={room}
+                    busy={invitesBusy[room.roomId] ?? false}
+                    onAccept={handleAcceptInvite}
+                  />
+                ))}
+              </div>
+            </SortableContext>
+          </DndContext>
+          {(agentRooms.length > 0 || canSpawn) && (
+            <section className="room-rows" aria-label="Agents">
+              <div className="room-rows-head">
+                <h2 className="room-rows-title">Agents</h2>
+                {scopeTabs.length > 1 && (
+                  <div className="agent-scope-tabs" role="tablist" aria-label="Agent scope">
+                    {scopeTabs.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={activeScope === id}
+                        className={`agent-scope-tab${activeScope === id ? ' is-active' : ''}`}
+                        onClick={() => pickAgentScope(id)}
+                      >
+                        {scopeLabel(id)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {agentRooms.map((room) => (
+                <AgentRoomRow
                   key={room.roomId}
                   room={room}
                   isActive={onScreen.includes(room.roomId)}
@@ -913,119 +966,73 @@ export default function RoomList({
                   onOpenBeside={onOpenBeside}
                 />
               ))}
-              {/* Invites sit after the joined rooms: a room you have not opened
-                  yet should never displace one you use. */}
-              {invites.map((room) => (
-                <InviteTile
-                  key={room.roomId}
-                  room={room}
-                  busy={invitesBusy[room.roomId] ?? false}
-                  onAccept={handleAcceptInvite}
-                />
-              ))}
-            </div>
-          </SortableContext>
-        </DndContext>
-        {(agentRooms.length > 0 || canSpawn) && (
-          <section className="room-rows" aria-label="Agents">
-            <div className="room-rows-head">
-              <h2 className="room-rows-title">Agents</h2>
-              {scopeTabs.length > 1 && (
-                <div className="agent-scope-tabs" role="tablist" aria-label="Agent scope">
-                  {scopeTabs.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      role="tab"
-                      aria-selected={activeScope === id}
-                      className={`agent-scope-tab${activeScope === id ? ' is-active' : ''}`}
-                      onClick={() => pickAgentScope(id)}
-                    >
-                      {scopeLabel(id)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            {agentRooms.map((room) => (
-              <AgentRoomRow
-                key={room.roomId}
-                room={room}
-                isActive={onScreen.includes(room.roomId)}
-                avatar={roomAvatars[room.roomId]?.url}
-                hasNotification={notifications.some(n => n.roomId === room.roomId)}
-                agent={agentStates[room.roomId]}
-                onSelect={onSelectRoom}
-                paneNumber={paneNumberOf(room.roomId)}
-                onOpenBeside={onOpenBeside}
-              />
-            ))}
-            {/* Last: they create rooms rather than opening one, so they should
-                never sit above rooms that exist. */}
-            {canSpawn && (
-              <>
-                <SpawnTile
-                  provider="claude"
-                  busy={spawning === 'claude'}
-                  disabled={spawning !== null}
-                  onSpawn={setAskingSpawn}
-                />
-                {/* Scopes are Claude-only: a Codex room would be personal. */}
-                {activeScope === 'personal' && (
+              {/* Last: they create rooms rather than opening one, so they should
+                  never sit above rooms that exist. */}
+              {canSpawn && (
+                <>
                   <SpawnTile
-                    provider="codex"
-                    busy={spawning === 'codex'}
+                    provider="claude"
+                    busy={spawning === 'claude'}
                     disabled={spawning !== null}
                     onSpawn={setAskingSpawn}
                   />
-                )}
-              </>
-            )}
-          </section>
-        )}
-        {archivedRooms.length > 0 && (
-          <section className="room-rows room-rows--archived" aria-label="Archived">
-            <button
-              type="button"
-              className="room-rows-title room-rows-toggle"
-              aria-expanded={showArchived}
-              onClick={() => setShowArchived((v) => !v)}
-            >
-              <span className="material-symbols-outlined" aria-hidden>{showArchived ? 'expand_more' : 'chevron_right'}</span>
-              Archived · {archivedRooms.length}
-            </button>
-            {showArchived && archivedRooms.map((room) => (
-              <AgentRoomRow
-                key={room.roomId}
-                room={room}
-                isActive={onScreen.includes(room.roomId)}
-                avatar={roomAvatars[room.roomId]?.url}
-                hasNotification={notifications.some(n => n.roomId === room.roomId)}
-                agent={agentStates[room.roomId]}
-                onSelect={onSelectRoom}
-                paneNumber={paneNumberOf(room.roomId)}
-                onOpenBeside={onOpenBeside}
-              />
-            ))}
-          </section>
-        )}
-        {askingSpawn && (
-          <SpawnSheet
-            provider={askingSpawn}
-            initialScope={activeScope}
-            onClose={() => setAskingSpawn(null)}
-            onStart={(prompt, scope) => {
-              const provider = askingSpawn
-              setAskingSpawn(null)
-              void handleSpawn(provider, prompt, scope)
-            }}
+                  {/* Scopes are Claude-only: a Codex room would be personal. */}
+                  {activeScope === 'personal' && (
+                    <SpawnTile
+                      provider="codex"
+                      busy={spawning === 'codex'}
+                      disabled={spawning !== null}
+                      onSpawn={setAskingSpawn}
+                    />
+                  )}
+                </>
+              )}
+            </section>
+          )}
+          {archivedRooms.length > 0 && (
+            <section className="room-rows room-rows--archived" aria-label="Archived">
+              <button
+                type="button"
+                className="room-rows-title room-rows-toggle"
+                aria-expanded={showArchived}
+                onClick={() => setShowArchived((v) => !v)}
+              >
+                <span className="material-symbols-outlined" aria-hidden>{showArchived ? 'expand_more' : 'chevron_right'}</span>
+                Archived · {archivedRooms.length}
+              </button>
+              {showArchived && archivedRooms.map((room) => (
+                <AgentRoomRow
+                  key={room.roomId}
+                  room={room}
+                  isActive={onScreen.includes(room.roomId)}
+                  avatar={roomAvatars[room.roomId]?.url}
+                  hasNotification={notifications.some(n => n.roomId === room.roomId)}
+                  agent={agentStates[room.roomId]}
+                  onSelect={onSelectRoom}
+                  paneNumber={paneNumberOf(room.roomId)}
+                  onOpenBeside={onOpenBeside}
+                />
+              ))}
+            </section>
+          )}
+          {askingSpawn && (
+            <SpawnSheet
+              provider={askingSpawn}
+              initialScope={activeScope}
+              onClose={() => setAskingSpawn(null)}
+              onStart={(prompt, scope) => {
+                const provider = askingSpawn
+                setAskingSpawn(null)
+                void handleSpawn(provider, prompt, scope)
+              }}
+            />
+          )}
+          <NotificationCenter
+            notifications={notifications}
+            onDismiss={onDismissNotification}
+            onNavigate={onSelectRoom}
           />
-        )}
-        <NotificationCenter
-          notifications={notifications}
-          onDismiss={onDismissNotification}
-          onNavigate={onSelectRoom}
-        />
+        </div>
       </div>
     </div>
   )

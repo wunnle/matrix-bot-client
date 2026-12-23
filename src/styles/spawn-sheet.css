@@ -61,9 +61,33 @@
 .spawn-sheet-composer-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
   padding: 0 8px 8px 16px;
 }
+/* The hint or dictation status takes the slack; mic and Start sit at the right. */
+.spawn-sheet-composer-bar > :first-child { flex: 1; min-width: 0; }
+.spawn-sheet-voice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.spawn-sheet-mic {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: var(--text-muted);
+  transition: background 0.15s, color 0.15s;
+}
+.spawn-sheet-mic .material-icons { font-size: 22px; }
+.spawn-sheet-mic:hover { background: var(--bg-hover); color: var(--text); }
+.spawn-sheet-mic.is-on,
+.spawn-sheet-mic.is-on:hover { background: var(--accent-dim); color: var(--accent); }
 .spawn-sheet-keys {
   display: flex;
   align-items: center;

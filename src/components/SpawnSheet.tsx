@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { SPAWN_SCOPES, type AgentProvider } from '../lib/spawnCommand'
 import { sheetHost } from '../lib/roomView'
+import { hapticTick } from '../lib/haptics'
+import { useSpeechDictation } from '../hooks/useSpeechDictation'
 
 const MOD_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
 const SCOPE_KEY = 'construct.spawnScope'
@@ -44,6 +46,24 @@ export default function SpawnSheet({ provider, initialScope, onStart, onClose }:
     try { localStorage.setItem(SCOPE_KEY, id) } catch { /* not remembered, still used */ }
   }
   const start = () => { if (trimmed) onStart(trimmed, scope) }
+
+  // Never auto-sends, whatever the composer's setting: a pause should not
+  // spawn a room. Closing or starting unmounts the sheet, which stops the mic.
+  const {
+    dictating,
+    userSpeaking,
+    start: startDictation,
+    stop: stopDictation,
+    error: dictationError,
+    clearError: clearDictationError,
+    supported: dictationSupported,
+  } = useSpeechDictation(setPrompt)
+  const toggleDictation = () => {
+    clearDictationError()
+    hapticTick()
+    if (dictating) stopDictation()
+    else startDictation(trimmed ? `${prompt.trimEnd()} ` : '')
+  }
 
   // Portalled so it sits over the tab bar too (into #root, not <body>: see sheetHost).
   return createPortal(
@@ -90,9 +110,29 @@ export default function SpawnSheet({ provider, initialScope, onStart, onClose }:
             placeholder={scope === 'colonist' ? 'Who is waiting on a review this week?' : 'Fix the calendar gap in the morning digest'}
             rows={3}
             autoFocus
+            // The next result would overwrite anything typed meanwhile.
+            readOnly={dictating}
           />
           <div className="spawn-sheet-composer-bar">
-            <span className="spawn-sheet-keys" aria-hidden="true"><kbd>{MOD_KEY}</kbd><kbd>↵</kbd></span>
+            {dictating || dictationError ? (
+              <span className="spawn-sheet-voice" role="status">
+                {dictating && <span className={`dictation-voice-dot${userSpeaking ? ' dictation-voice-dot--on' : ''}`} aria-hidden />}
+                {dictating ? (userSpeaking ? 'Hearing you' : 'Listening') : dictationError}
+              </span>
+            ) : (
+              <span className="spawn-sheet-keys" aria-hidden="true"><kbd>{MOD_KEY}</kbd><kbd>↵</kbd></span>
+            )}
+            {dictationSupported && (
+              <button
+                type="button"
+                className={`spawn-sheet-mic${dictating ? ' is-on' : ''}`}
+                aria-label={dictating ? 'Stop dictation' : 'Dictate'}
+                title={dictating ? 'Stop dictation' : 'Dictate'}
+                onClick={toggleDictation}
+              >
+                <span className="material-icons" aria-hidden>{dictating ? 'stop' : 'mic'}</span>
+              </button>
+            )}
             <button type="button" className="spawn-sheet-start" disabled={!trimmed} onClick={start}>
               Start
               <span className="material-symbols-outlined">arrow_forward</span>

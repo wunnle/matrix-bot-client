@@ -278,7 +278,7 @@
 
 .editor-pill-input button {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border-radius: 9px;
   padding: 0 16px;
   font-size: 14px;
@@ -343,7 +343,7 @@
 
 .editor-btn-save {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   padding: 9px 20px;
   border-radius: 10px;
   font-size: 14px;

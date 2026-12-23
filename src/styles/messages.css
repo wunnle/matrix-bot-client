@@ -123,7 +123,7 @@
 .bot-text.bot-text-rich { white-space: normal; }
 
 .message.other:not(.peer) .bot-text:not(.bot-text-machine) {
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--other-bubble);
   border-radius: 12px;
   padding: 10px 14px;
 }
@@ -132,7 +132,7 @@
    avatar's hue (--agent-tint is "H S%", set per row), so who's talking reads
    from the bubble too, not only the avatar on the first row of a run. */
 .message.other.message--tinted:not(.peer) .bot-text:not(.bot-text-machine, .bot-text-card) {
-  background: hsl(var(--agent-tint) 55% / 0.11);
+  background: hsl(var(--agent-tint) 55% / 0.17);
 }
 .message--tinted .agent-sender { color: hsl(var(--agent-tint) 72%); }
 

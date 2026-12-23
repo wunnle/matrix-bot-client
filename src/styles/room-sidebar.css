@@ -468,7 +468,7 @@ button.room-sidebar-link {
 }
 .room-details-model-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .room-details-model .material-icons { flex: none; font-size: 16px; opacity: 0.7; }
-.room-details-model--open { background: var(--accent); color: #fff; }
+.room-details-model--open { background: var(--accent); color: var(--on-accent); }
 .room-details .model-menu-anchor { max-width: 70%; }
 .room-overview-status {
   --status: var(--text-muted);

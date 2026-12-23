@@ -71,7 +71,7 @@
 
 .login-screen button[type="submit"] {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border-radius: 8px;
   padding: 11px;
   font-weight: 600;

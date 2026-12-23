@@ -2,24 +2,28 @@
   /* True black: an OLED screen turns those pixels off. Depth comes from the
      raised surfaces and hairlines above it, not from tinting the ground. */
   --bg: #000;
-  --bg-surface: #101015;
-  --bg-hover: #17171e;
-  --bg-active: #20202b;
-  --bg-input: #15151c;
-  --border: #23232e;
-  --text: #e2e2f0;
+  --bg-surface: #101013;
+  --bg-hover: #18181c;
+  --bg-active: #222228;
+  --bg-input: #151519;
+  --border: #26262c;
+  --text: #e6e6ec;
   /* One step above --text, for the few things that carry a reply's structure:
      headings and bold lead-ins. The gap is deliberately small — hierarchy in a
      chat column comes from size and space, and a second bright colour would
      just make body text look dimmed. */
-  --text-strong: #f4f4ff;
-  --text-muted: #7e7e99;
-  --text-faint: #47475c;
-  --accent: #7c6af7;
-  --accent-hover: #9585f9;
-  --accent-dim: rgba(124, 106, 247, 0.15);
-  --own-bubble: #2d2a5e;
-  --other-bubble: #15151c;
+  --text-strong: #f6f6fa;
+  --text-muted: #84848f;
+  --text-faint: #4c4c56;
+  /* No hue of its own: in a chat, colour belongs to an agent (--agent-tint) or
+     to a state (below). Text on it is --on-accent. */
+  --accent: #e6e6ee;
+  --accent-hover: #fff;
+  --accent-dim: rgba(255, 255, 255, 0.13);
+  --on-accent: #000;
+  --own-bubble: #34343f;
+  --own-bubble-text: #f4f4fa;
+  --other-bubble: #17171c;
   --danger: #e05c5c;
   /* Agent state on the room grid: iOS system hues, the orange and green taken
      darker so the white glyph on them still reads. */

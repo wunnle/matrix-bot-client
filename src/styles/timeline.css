@@ -319,7 +319,7 @@
 .message.own .bubble {
   background: var(--own-bubble);
   border-radius: 18px 18px 4px 18px;
-  color: #d4d0ff;
+  color: var(--own-bubble-text);
 }
 
 .message.other .bubble {

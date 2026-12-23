@@ -84,7 +84,7 @@
 
 .mic-demo-btn-primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border-color: transparent;
 }
 .mic-demo-btn-primary:hover:not(:disabled) {

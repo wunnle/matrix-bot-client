@@ -21,7 +21,8 @@
   }
 }
 .room-toast {
-  background: #f0f0f8;
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
   border-radius: 16px;
   padding: 10px 12px;
   display: flex;
@@ -31,7 +32,7 @@
   cursor: pointer;
   animation: roomToastIn 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.room-toast:hover { background: #e4e4f0; }
+.room-toast:hover { background: var(--bg-active); }
 @keyframes roomToastIn {
   from { opacity: 0; transform: translateY(-10px); }
   to   { opacity: 1; transform: translateY(0); }
@@ -40,7 +41,7 @@
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: rgba(124, 106, 247, 0.15);
+  background: var(--accent-dim);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -48,7 +49,7 @@
   overflow: hidden;
   font-size: 15px;
   font-weight: 700;
-  color: #5c4fd6;
+  color: var(--accent);
 }
 .room-toast-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .room-toast-avatar:has(img) { background: transparent; }
@@ -62,14 +63,14 @@
 .room-toast-room {
   font-size: 13px;
   font-weight: 700;
-  color: #1a1a2e;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .room-toast-sender {
   font-size: 12px;
-  color: #5c4fd6;
+  color: var(--accent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -77,14 +78,14 @@
 }
 .room-toast-body {
   font-size: 13px;
-  color: #444460;
+  color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .room-toast-body code {
-  background: rgba(92,79,214,0.12);
-  color: #5c4fd6;
+  background: var(--accent-dim);
+  color: var(--accent);
   border-radius: 3px;
   padding: 0 3px;
   font-size: 12px;
@@ -93,28 +94,28 @@
 .room-toast-close {
   background: none;
   border: none;
-  color: #9090a8;
+  color: var(--text-muted);
   font-size: 13px;
   padding: 4px;
   cursor: pointer;
   flex-shrink: 0;
   line-height: 1;
 }
-.room-toast-close:hover { color: #444460; }
+.room-toast-close:hover { color: var(--text); }
 /* Approval requests: stay until answered, and look like it. */
-/* Same surface as any toast; the accent ring is what says "waiting on you". */
+/* Same surface as any toast; the approval ring is what says "waiting on you". */
 .room-toast-approval {
-  box-shadow: 0 0 0 1.5px #5c4fd6, 0 4px 32px rgba(0,0,0,0.5);
+  box-shadow: 0 0 0 1.5px var(--agent-approval), 0 4px 32px rgba(0,0,0,0.5);
 }
 .room-toast-code {
   margin: 6px 0 0;
   padding: 6px 8px;
-  background: rgba(26,26,46,0.06);
+  background: var(--bg);
   border-radius: 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11.5px;
   line-height: 1.4;
-  color: #1a1a2e;
+  color: var(--text);
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -125,7 +126,7 @@
   border: none;
   padding: 4px 0 0;
   font-size: 12px;
-  color: #5c4fd6;
+  color: var(--accent);
   cursor: pointer;
 }
 .room-toast-more:hover { text-decoration: underline; }
@@ -141,19 +142,19 @@
   padding: 5px 10px;
   font-size: 12.5px;
   font-weight: 600;
-  background: #5c4fd6;
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-accent);
   cursor: pointer;
 }
-.room-toast-action:hover:not(:disabled) { background: #4a3ec0; }
+.room-toast-action:hover:not(:disabled) { background: var(--accent-hover); }
 /* Declines (Deny, No, Cancel…) are outlined so they can't be mistaken for
    Approve at a glance. */
 .room-toast-action-secondary {
   background: transparent;
-  color: #5c4fd6;
-  box-shadow: inset 0 0 0 1.5px #5c4fd6;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--text-muted);
 }
-.room-toast-action-secondary:hover:not(:disabled) { background: rgba(92,79,214,0.1); }
+.room-toast-action-secondary:hover:not(:disabled) { background: var(--accent-dim); }
 .room-toast-action:disabled { opacity: 0.55; cursor: default; }
 /* The answer that went through: solid green, fully opaque, while its
    siblings stay dimmed. */
@@ -167,5 +168,5 @@
 .room-toast-error {
   margin-top: 6px;
   font-size: 12px;
-  color: #c0392b;
+  color: var(--danger);
 }

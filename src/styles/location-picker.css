@@ -172,7 +172,7 @@
   align-items: center;
   justify-content: center;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   cursor: pointer;
 }
 .loc-picker-send:disabled { opacity: 0.4; cursor: default; }

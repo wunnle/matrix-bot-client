@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import * as sdk from 'matrix-js-sdk'
-import { DndContext, PointerSensor, TouchSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core'
-import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
+import { DndContext, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type Modifier } from '@dnd-kit/core'
+import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import type { AuthState } from '../types'
 import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, lastActivityTs, byRecentActivity, cacheRooms, getClient, getRoomOrder, getRemoteRoomOrder, setRoomOrder, cacheRoomOrder, applyRoomOrder, ROOM_ORDER_EVENT, getRoomUnreadCount, isInvite, acceptInvite, toRoomSummary, toRoomSummaries, listedRoomsKey, sendErrorMessage, type RoomSummary } from '../lib/matrix'
@@ -84,6 +84,9 @@ function PaneBadge({ n }: { n?: number }) {
   return <span className="room-pane-badge" title={`Open in pane ${n}`} aria-label={`Pane ${n}`}>{n}</span>
 }
 
+// Tiles are one row, so a dragged one only moves sideways.
+const ALONG_THE_ROW: Modifier[] = [({ transform }) => ({ ...transform, y: 0 })]
+
 // Exported, like the rows below, for the design library (src/design).
 export const SortableRoomCard = memo(function SortableRoomCard({ room, isActive, avatar, hasNotification, agent, onSelect, paneNumber, onOpenBeside }: {
   room: RoomSummary
@@ -113,9 +116,6 @@ export const SortableRoomCard = memo(function SortableRoomCard({ room, isActive,
         (agent && agentStatusLabel(agent)) ?? (room.unreadCount > 0 || hasNotification ? 'Unread' : undefined)
       }
     >
-      {/* touch-action:none only on the avatar so the drag sensor can
-          capture touch events there, while the card name area still
-          allows the list to scroll naturally */}
       <div className="room-card-avatar" {...listeners}>
         {avatar ? <img src={avatar} alt="" /> : <span>{roomInitial(room.name)}</span>}
         <RoomCardBadge agent={agent} unread={room.unreadCount > 0 || hasNotification} />
@@ -384,8 +384,10 @@ export default function RoomList({
   }, [])
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
+    // A mouse drags straight away; a finger has to hold first, so scrolling the
+    // row never moves a room. (PointerSensor would answer to touch as well.)
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 400, tolerance: 8 } }),
   )
 
   useEffect(() => {
@@ -895,8 +897,8 @@ export default function RoomList({
 
         {inviteError && <p className="error">{inviteError}</p>}
 
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={hapticPress} onDragEnd={handleDragEnd}>
-          <SortableContext items={tileRooms.map(r => r.roomId)} strategy={rectSortingStrategy}>
+        <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={ALONG_THE_ROW} onDragStart={hapticPress} onDragEnd={handleDragEnd}>
+          <SortableContext items={tileRooms.map(r => r.roomId)} strategy={horizontalListSortingStrategy}>
             <div className="room-grid">
               {tileRooms.map((room) => (
                 <SortableRoomCard

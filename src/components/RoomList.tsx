@@ -11,7 +11,7 @@ import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, lastActivityTs, b
 import { seedAgentPills, backfillAgentPills, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom } from '../lib/roomMeta'
 import { canSpawnFrom, ensureSpawnHostRoom, spawnAgentRoom } from '../lib/spawnAgent'
 import SpawnSheet from './SpawnSheet'
-import { agentTree } from '../lib/agentTree'
+import { agentTree, needsYouFirst } from '../lib/agentTree'
 import { createSpawnGate, scopeLabel, SPAWN_SCOPES, type AgentProvider } from '../lib/spawnCommand'
 import { resolveMediaUrl } from '../lib/mediaUrl'
 import { donateShareTargets, cacheRoomAvatars } from '../lib/liveActivity'
@@ -20,7 +20,7 @@ import NotificationCenter from './NotificationCenter'
 import { hapticPress } from '../lib/haptics'
 import { parseActions } from '../lib/actions'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
-import { agentStatusLabel, type RoomAgentState } from '../lib/roomAgentState'
+import { agentStatusLabel, mostUrgent, needsYou, type NeedsYou, type RoomAgentState } from '../lib/roomAgentState'
 import type { RoomNotification } from '../hooks/useRoomNotifications'
 import CommandPalette, { type Command } from './CommandPalette'
 import { MOD_KEY, isPaletteShortcut } from '../lib/paletteKeys'
@@ -48,6 +48,8 @@ interface Props {
   /** Open a room beside the current one. Only given where a split can show
       (a wide screen); it also makes rows draggable onto the chat area. */
   onOpenBeside?: (roomId: string, roomName: string) => void
+  /** Told which rooms' agents are paused on you, whenever that changes. */
+  onNeedsYouChange?: (rooms: Record<string, NeedsYou>) => void
 }
 
 // A room row's click: ⌘/Ctrl-click opens it beside the current room.
@@ -280,6 +282,7 @@ export default function RoomList({
   activeRoomIds,
   paneRooms,
   onOpenBeside,
+  onNeedsYouChange,
 }: Props) {
   const cached = getCachedRooms(auth.userId)
   const savedOrder = getRoomOrder(auth.userId)
@@ -307,7 +310,7 @@ export default function RoomList({
   const joinedRooms = useMemo(() => rooms.filter((r) => !isInvite(r)), [rooms])
   const joinedRoomIds = useMemo(() => joinedRooms.map((r) => r.roomId), [joinedRooms])
   // Hermes and other rooms are tiles in the order you arranged; agent rooms
-  // are chat rows below them, most recently active first.
+  // are chat rows below them: those that need you, then most recently active.
   const tileRooms = useMemo(() => joinedRooms.filter((r) => !r.agent), [joinedRooms])
   // Agent rooms are tabbed by scope (Personal, Colonist…, BEN-389). The tabs
   // show only once there is a second scope to switch to: every known scope,
@@ -326,10 +329,25 @@ export default function RoomList({
     try { localStorage.setItem(AGENT_SCOPE_KEY, id) } catch { /* kept for this session only */ }
   }
   const inScope = (r: RoomSummary) => (r.scope ?? 'personal') === activeScope
+  const agentStates = useRoomAgentStates(clientReady, joinedRoomIds, auth.userId)
+  // Which rooms are paused on you, as a string so it only changes when they do,
+  // not with every tool line. Archived rooms are done asking.
+  const needsYouKey = joinedRooms
+    .filter((r) => !r.archived && needsYou(agentStates[r.roomId]))
+    .map((r) => `${r.roomId} ${needsYou(agentStates[r.roomId])}`)
+    .sort().join('\n')
+  const needsYouRooms = useMemo(
+    () => Object.fromEntries(needsYouKey.split('\n').filter(Boolean).map((line) => line.split(' '))) as Record<string, NeedsYou>,
+    [needsYouKey],
+  )
+  useEffect(() => { onNeedsYouChange?.(needsYouRooms) }, [needsYouRooms, onNeedsYouChange])
   const agentRooms = useMemo(
-    () => agentTree(joinedRooms.filter((r) => r.agent && !r.archived && inScope(r)).sort(byRecentActivity)),
+    () => agentTree(needsYouFirst(
+      joinedRooms.filter((r) => r.agent && !r.archived && inScope(r)).sort(byRecentActivity),
+      (id) => id in needsYouRooms,
+    )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [joinedRooms, activeScope],
+    [joinedRooms, activeScope, needsYouRooms],
   )
   // Archived with !end: out of the way, below the agents, folded by default.
   // A message in one brings it back up; left alone the bot ends it.
@@ -343,7 +361,6 @@ export default function RoomList({
     const i = paneRooms?.indexOf(roomId) ?? -1
     return i >= 0 ? i + 1 : undefined
   }
-  const agentStates = useRoomAgentStates(clientReady, joinedRoomIds, auth.userId)
 
   // Only offered when there is somewhere to send `!spawn` — the command needs a
   // room the bot is already in, and a dead button is worse than no button.
@@ -939,18 +956,24 @@ export default function RoomList({
                 <h2 className="room-rows-title">Agents</h2>
                 {scopeTabs.length > 1 && (
                   <div className="agent-scope-tabs" role="tablist" aria-label="Agent scope">
-                    {scopeTabs.map((id) => (
-                      <button
+                    {scopeTabs.map((id) => {
+                      // The open tab's rows already say so themselves.
+                      const waiting = activeScope === id ? undefined : mostUrgent(joinedRooms
+                        .filter((r) => r.agent && (r.scope ?? 'personal') === id)
+                        .map((r) => needsYouRooms[r.roomId]))
+                      return <button
                         key={id}
                         type="button"
                         role="tab"
                         aria-selected={activeScope === id}
                         className={`agent-scope-tab${activeScope === id ? ' is-active' : ''}`}
+                        aria-description={waiting && 'An agent needs you'}
                         onClick={() => pickAgentScope(id)}
                       >
                         {scopeLabel(id)}
+                        {waiting && <span className={`needs-you-dot needs-you-dot--${waiting}`} aria-hidden />}
                       </button>
-                    ))}
+                    })}
                   </div>
                 )}
               </div>

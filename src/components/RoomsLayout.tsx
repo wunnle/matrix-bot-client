@@ -27,6 +27,7 @@ import { useSwipe } from '../hooks/useSwipe'
 import { ROOM_LIST_FLOATS_QUERY } from '../lib/layoutWidths'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
+import { mostUrgent, type NeedsYou } from '../lib/roomAgentState'
 import {
   BESIDE_PARAM, MIN_PANE_SHARE, ROOM_DRAG_TYPE, SPLIT_QUERY, THREE_PANES_QUERY,
   loadPaneSizes, normalizePanes, paneUrl, savePaneSizes, visitRooms, type MountedRooms,
@@ -129,6 +130,9 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   }, [activeRoomId])
 
   const { notifications, toasts, dismiss, hold, respond } = useRoomNotifications(panes, clientReady, auth.userId)
+  // Agents paused on you in rooms you don't have open, for the back arrow.
+  const [needsYouRooms, setNeedsYouRooms] = useState<Record<string, NeedsYou>>({})
+  const needsYouElsewhere = mostUrgent(Object.keys(needsYouRooms).filter((id) => !panes.includes(id)).map((id) => needsYouRooms[id]))
   const paneStates = useRoomAgentStates(clientReady && split, split ? panes : [], auth.userId)
 
   useEffect(() => {
@@ -674,6 +678,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
               activeRoomIds={panes}
               paneRooms={split ? panes : undefined}
               onOpenBeside={canDragOut ? openBeside : undefined}
+              onNeedsYouChange={setNeedsYouRooms}
             />
           </div>
           {tab === 'usage' && <Usage />}
@@ -711,6 +716,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
                     userId={auth.userId}
                     onBack={handleBack}
                     onShowRooms={listFloats ? showRoomList : undefined}
+                    needsYouElsewhere={id === activeRoomId ? needsYouElsewhere : undefined}
                     dictationAutoSend={dictationAutoSend}
                   />
                 </div>

@@ -148,6 +148,7 @@
 .chat-subtitle--thinking { color: var(--accent); }
 
 .back {
+  position: relative;
   color: var(--text-muted);
   font-size: 18px;
   padding: 4px 6px;
@@ -165,6 +166,13 @@
 }
 
 .back:hover { color: var(--text); }
+/* Cut out of the arrow by a ring, like the badges on the room list. */
+.back .needs-you-dot {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  box-shadow: 0 0 0 2px var(--bg);
+}
 
 .chat-title {
   font-weight: 600;

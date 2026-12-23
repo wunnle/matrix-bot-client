@@ -93,7 +93,7 @@ import { useRoomHeaderInfo } from '../hooks/useRoomHeaderInfo'
 import { usePinnedMessages } from '../hooks/usePinnedMessages'
 import { useMessageActions } from '../hooks/useMessageActions'
 import { fold } from '../lib/commandSearch'
-import { agentStatusLabel, type RoomAgentState } from '../lib/roomAgentState'
+import { agentStatusLabel, type NeedsYou, type RoomAgentState } from '../lib/roomAgentState'
 import { MOD_KEY } from '../lib/paletteKeys'
 import { createDraftStore } from '../lib/drafts'
 
@@ -111,6 +111,8 @@ interface Props {
   onBack: (roomId: string) => void
   /** Brings the room list over the room, where it floats; without it ← goes back. */
   onShowRooms?: () => void
+  /** An agent in another room is paused on you: a dot on ←. */
+  needsYouElsewhere?: NeedsYou
   /** In a split view: this pane's number from 0, its agent's state for the
       header, and the pane's own controls. Absent otherwise. */
   paneIndex?: number
@@ -202,7 +204,7 @@ function SortablePill({ pill, onActivate }: { pill: string; onActivate: () => vo
   )
 }
 
-function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config, userId, onBack: onBackProp, onShowRooms, dictationAutoSend, paneIndex, paneStatus, onPaneMaximize, onPaneClose }: Props) {
+function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config, userId, onBack: onBackProp, onShowRooms, needsYouElsewhere, dictationAutoSend, paneIndex, paneStatus, onPaneMaximize, onPaneClose }: Props) {
   const isFocused = isFocusedProp ?? isActive
   const onBack = () => onBackProp(roomId)
   const showRooms = onShowRooms ?? onBack
@@ -2226,7 +2228,10 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       )}
       <div className="chat-header">
         <div className="chat-header-inner">
-          <button className="back" onClick={showRooms}>←</button>
+          <button className="back" onClick={showRooms} aria-label="Rooms" aria-description={needsYouElsewhere && 'Another agent needs you'}>
+            ←
+            {needsYouElsewhere && <span className={`needs-you-dot needs-you-dot--${needsYouElsewhere}`} aria-hidden />}
+          </button>
           {paneIndex !== undefined && (
             <span className="pane-key" title={`${MOD_KEY}${paneIndex + 1} focuses this pane`}>{MOD_KEY === '⌘' ? '⌘' : 'Ctrl '}{paneIndex + 1}</span>
           )}

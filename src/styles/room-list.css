@@ -271,6 +271,19 @@
   color: var(--text-strong);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
 }
+/* An agent out of sight (the other tab, another room) is paused on you. */
+.needs-you-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--agent-approval);
+}
+.needs-you-dot--question { background: var(--agent-question); }
+.agent-scope-tab .needs-you-dot {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: 1px;
+}
 .room-rows-toggle {
   display: flex;
   align-items: center;

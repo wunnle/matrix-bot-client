@@ -1,3 +1,15 @@
+/** Agents that need you first, each with the parents it hangs under; the order
+ *  is otherwise kept, among those and among the rest. */
+export function needsYouFirst(rooms, needsYou) {
+  const byId = new Map(rooms.map(r => [r.roomId, r]))
+  const up = new Set()
+  for (const r of rooms) {
+    if (!needsYou(r.roomId)) continue
+    for (let at = r; at && !up.has(at.roomId); at = byId.get(at.parentAgentRoomId)) up.add(at.roomId)
+  }
+  return [...rooms.filter(r => up.has(r.roomId)), ...rooms.filter(r => !up.has(r.roomId))]
+}
+
 // Parent-first display only. Never derive authorization from client room state.
 // Each row also says how to draw the tree lines into it: whether it is the
 // last of its siblings (where its parent's line turns into it), whether it has

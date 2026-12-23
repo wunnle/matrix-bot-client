@@ -37,6 +37,15 @@ export function parseApprovalCard(body: string): ApprovalCard | null {
   return { tool: head[1], target: cardTarget(body), reason, agent: head[2] }
 }
 
+/**
+ * The agent's own line on what the call does, which the card quotes between its
+ * question and the code. Markdown, as sent. Only that spot counts: a quote
+ * further down is part of the command.
+ */
+export function approvalExplanation(body: string): string | undefined {
+  return /^\s*🔐\s*Approve\s+`[^\n]*\n\s*\n> ?([^\n]+)/.exec(body)?.[1].trim() || undefined
+}
+
 function cardTarget(body: string): string | undefined {
   const fence = /(`{3,})[a-z]*\n([\s\S]*?)\n\1/.exec(body)
   if (!fence) return undefined

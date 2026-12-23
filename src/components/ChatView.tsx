@@ -35,6 +35,7 @@ import { resolveMediaUrl, type EncryptedMedia } from '../lib/mediaUrl'
 import { encryptAttachment, type EncryptedFile } from '../lib/attachmentCrypto.js'
 import { Capacitor } from '@capacitor/core'
 import { isMobileSafari } from '../lib/isMobileSafari'
+import { isTouchFirst } from '../lib/isTouchFirst'
 import { actionLabel, choiceIndexFromKey, parseActions, stripActionMarkersInRichHtml } from '../lib/actions'
 import { formatModel } from '../lib/modelLabel'
 import { useSpeechDictation } from '../hooks/useSpeechDictation'
@@ -430,8 +431,21 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     // Something in this pane already has it (a click on a field or button):
     // leave it there.
     const el = document.activeElement
-    if (el && el !== document.body && textareaRef.current?.closest('.chat-shell')?.contains(el)) return
-    textareaRef.current?.focus()
+    const shell = textareaRef.current?.closest('.chat-shell')
+    if (el && el !== document.body && shell?.contains(el)) return
+    if (!isTouchFirst()) {
+      textareaRef.current?.focus()
+      return
+    }
+    // On touch, focus means the keyboard covers half the room, and the next
+    // step may be reading or a voice message: wait for a tap. A composer still
+    // focused in another pane has to let go, or typing would land in that room.
+    // Delayed, so a tap on this pane's own composer moves focus by itself.
+    const release = setTimeout(() => {
+      const active = document.activeElement
+      if (active instanceof HTMLTextAreaElement && active.closest('.input-row') && !shell?.contains(active)) active.blur()
+    }, 350)
+    return () => clearTimeout(release)
   }, [roomId, isFocused])
 
   // Model-picker traffic is the header menu's business, not the timeline's;

@@ -34,8 +34,7 @@
   padding: 12px;
 }
 
-/* Small screens (ONE_COLUMN_QUERY): the agents below should start near the
-   top. */
+/* Small screens (ONE_COLUMN_QUERY). */
 @media (max-width: 700px) {
   /* Search sits above the rooms until you pull down (useTuckedSearch). A short
      list still needs the room to scroll past it, and a half pull settles one
@@ -47,9 +46,12 @@
     scroll-snap-align: start;
   }
   .room-list-body > .room-search { scroll-snap-align: start; scroll-margin-top: 14px; }
+}
 
-  /* One row that scrolls sideways. The width leaves part of the next tile
-     showing on a phone. */
+/* Small or short screens (ROOMS_IN_A_ROW_QUERY), an iPad mini on its side
+   included: one row that scrolls sideways, so the agents below start near the
+   top. The width leaves part of the next tile showing on a phone. */
+@media (max-width: 700px), (max-height: 800px) {
   .room-grid {
     display: flex;
     gap: 2px;

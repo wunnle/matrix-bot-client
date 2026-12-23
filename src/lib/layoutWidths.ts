@@ -10,3 +10,8 @@ export const ROOM_LIST_FLOATS_QUERY = '(min-width: 561px) and (max-width: 700px)
 
 /** Room for the side panel beside the chat. Narrower, it floats over it. */
 export const PANEL_BESIDE_QUERY = '(min-width: 1100px)'
+
+/** The rooms are one scrolling row rather than a grid: one column, or a window
+ *  too short for the grid to leave the agents any space (an iPad mini on its
+ *  side is 744 tall). */
+export const ROOMS_IN_A_ROW_QUERY = '(max-width: 700px), (max-height: 800px)'

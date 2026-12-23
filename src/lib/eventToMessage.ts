@@ -103,6 +103,9 @@ export function eventToMessage(
   const mediaFile = !content?.url && typeof content?.file?.url === 'string' ? content.file as EncryptedFile : undefined
   const mediaMxc: string | undefined = content?.url || mediaFile?.url || undefined
   const imageMxc = content?.msgtype === 'm.image' ? mediaMxc : undefined
+  // Known before the picture loads, so its row can be the right height at once.
+  const imageWidth = imageMxc && content?.info?.w > 0 ? Number(content.info.w) : undefined
+  const imageHeight = imageMxc && content?.info?.h > 0 ? Number(content.info.h) : undefined
   const fileMxc = content?.msgtype === 'm.file' ? mediaMxc : undefined
   // With a caption, body is the caption and filename the original name;
   // without one, body is the name.
@@ -194,6 +197,8 @@ export function eventToMessage(
     formattedBody,
     imageUrl,
     imageMxc,
+    imageWidth,
+    imageHeight,
     fileMxc,
     mediaFile,
     fileName,

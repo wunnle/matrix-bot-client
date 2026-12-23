@@ -83,7 +83,7 @@ import { threadMd } from '../lib/threadMarkdown'
 import { isBotToolProgress, parseToolProgressMessage, summarizeToolLines } from '../lib/toolProgress'
 import { getRoomModel, setRoomModel, isModelPickerTraffic } from '../lib/roomModel'
 import { scrollbackWithRetry, roomIsEncrypted, sendReadReceiptThrottled } from '../lib/chatRoom'
-import { scrollToEnd, isOnScrollbar, loadScrollAnchor, saveScrollAnchor, readScrollAnchor, applyScrollAnchor, type ScrollAnchor } from '../lib/scroll'
+import { scrollToEnd, isOnScrollbar, loadScrollAnchor, saveScrollAnchor, readScrollAnchor, applyScrollAnchor, type ScrollAnchor, readKeptRows, keepRowsInPlace, type KeptRow } from '../lib/scroll'
 import { getMaxReadTs, eventToMessage, eventsToMessages } from '../lib/eventToMessage'
 import { ArtifactOpenContext, BrowserOpenContext } from './chat/openContexts'
 import { MessageRow } from './chat/MessageRow'
@@ -121,15 +121,20 @@ interface Props {
   dictationAutoSend: boolean
 }
 
-const PAGE_SIZE = 30
+const PAGE_SIZE = 50
+// Older messages are fetched while there is still this many screens of chat
+// above you, so scrolling back rarely catches up with the network.
+const SCREENS_LOADED_ABOVE = 4
+// On a touch screen, no scrolling for this long means a flick has run out.
+const GLIDE_OVER_MS = 120
 // Scrollback pages in a row that add nothing visible before the fill gives up.
 const MAX_EMPTY_FILLS = 60
 // Pages of history fetched looking for where you left a room before giving up.
 const MAX_RESTORE_PAGES = 10
 // Closer to the end than this counts as "at the end" when saving where you are.
 const AT_END_PX = 40
-const RENDER_LIMIT = 60 // kept for isActive reset logic only
-const MSG_CAP = 200 // max messages kept in state; old ones dropped from the front
+const RENDER_LIMIT = 60 // rows drawn when a room is shown again; scrolling up draws more
+const MSG_CAP = 200 // max messages kept in state while at the end; old ones dropped from the front
 // How long a room with nothing cached waits on the server before the spinner
 // gives way to a retry. /messages has no timeout of its own.
 const INITIAL_LOAD_TIMEOUT_MS = 8000
@@ -623,11 +628,6 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         .then(() => {
           if (disposed) return
           if (room.oldState.paginationToken === null) setHasMore(false)
-          const container = messagesRef.current
-          if (container && !stickToBottomRef.current) {
-             
-            scrollAnchorRef.current = container.scrollHeight - container.scrollTop
-          }
           setMessages(eventsToMessages(room.getLiveTimeline().getEvents(), userId, room))
         })
         .catch(() => {}) // the cached messages are up; scrolling up retries
@@ -705,7 +705,11 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         }
         if (prev.some((m) => m.eventId === id)) return prev
         const next = [...prev, msg]
-        return next.length > MSG_CAP ? next.slice(next.length - MSG_CAP) : next
+        // Reading back through the history keeps all of it: trimming then
+        // would take away the very messages on screen.
+        if (next.length <= MSG_CAP || !stickToBottomRef.current) return next
+        trimmedRef.current = true
+        return next.slice(next.length - MSG_CAP)
       })
     }
 
@@ -770,7 +774,10 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       })
     }
 
-    const onTimeline = (event: sdk.MatrixEvent, room_: sdk.Room | undefined) => {
+    const onTimeline = (event: sdk.MatrixEvent, room_: sdk.Room | undefined, toStartOfTimeline?: boolean) => {
+      // Older history paging in, not news: loadMore puts it above what is
+      // shown. Taken as new it would land at the end of the chat.
+      if (toStartOfTimeline) return
       if (event.getType() === 'm.reaction') {
         if (room_?.roomId !== roomId) return
         const rel = event.getContent()['m.relates_to']
@@ -972,11 +979,17 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const programmaticScrollUntilRef = useRef(0)
   const wasActiveRef = useRef(false)
   const loadingMoreRef = useRef(false)
-  // When loading older messages (scrollback or render-window slide), store
-  // the scrollHeight before the state update here. useLayoutEffect restores
-  // the anchor synchronously after the DOM update, before any paint.
-  const scrollAnchorRef = useRef<number | null>(null)
-  const suppressRenderStartRef = useRef(false)
+  // The rows you are reading, while scrolled up. Anything that changes above
+  // them (older messages, an image finishing its load) is scrolled away before
+  // it paints, so they stay put.
+  const keptRowsRef = useRef<KeptRow[]>([])
+  // A finger on the list, and when it last moved: see untilStill.
+  const touchingRef = useRef(false)
+  const lastScrollAtRef = useRef(0)
+  // MSG_CAP dropped messages the client still has; scrolling up brings them back.
+  const trimmedRef = useRef(false)
+  // The last fetch of older messages failed: wait for a scroll to try again.
+  const loadFailedRef = useRef(false)
   // Last scrollTop seen while the room was visible. A display:none list can
   // report (or clamp to) 0, so read the position from here when it is shown again.
   const lastScrollTopRef = useRef(0)
@@ -1005,12 +1018,16 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     const observer = new ResizeObserver(() => {
       const list = messagesRef.current
       if (!list || list.offsetHeight === 0) return
-      if (stickToBottomRef.current && !loadingMoreRef.current) scrollToEnd(list)
+      if (stickToBottomRef.current) scrollToEnd(list)
       // Images above a just-restored spot finish loading and push it down;
       // hold it in place until you scroll.
       else if (heldAnchorRef.current) {
         programmaticScrollUntilRef.current = performance.now() + 100
         applyScrollAnchor(list, heldAnchorRef.current)
+        keptRowsRef.current = readKeptRows(list)
+      } else if (!stickToBottomRef.current) {
+        keepRowsInPlace(list, keptRowsRef.current)
+        keptRowsRef.current = readKeptRows(list)
       }
     })
     observer.observe(inner)
@@ -1042,6 +1059,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         const anchor = currentAnchorRef.current
         if (anchor && applyScrollAnchor(container, anchor)) heldAnchorRef.current = anchor
         else container.scrollTop = lastScrollTopRef.current
+        keptRowsRef.current = readKeptRows(container)
       }
       setShowScrollDown(true)
       return
@@ -1087,7 +1105,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       pendingAnchorRef.current = null
       heldAnchorRef.current = saved
       currentAnchorRef.current = saved
-      scrollAnchorRef.current = null
+      keptRowsRef.current = readKeptRows(list)
       loadingMoreRef.current = false
       stickToBottomRef.current = false
       isFirstLoad.current = false
@@ -1098,29 +1116,18 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       return
     }
 
-    // Restore scroll anchor synchronously after prepending older messages.
-    // This runs before paint, avoiding the RAF race that caused position jumps.
-    const anchor = scrollAnchorRef.current
-    if (anchor !== null) {
-      scrollAnchorRef.current = null
-      const container = messagesRef.current
-      if (container) {
-        const target = container.scrollHeight - anchor
-        container.scrollTop = target
-        // Double-check after paint in case iOS deferred the layout flush
-        requestAnimationFrame(() => {
-          if (container.scrollTop !== target) container.scrollTop = target
-        })
-      }
-      loadingMoreRef.current = false
-      return
+    // Scrolled up: whatever was added above, you stay on the rows you were
+    // reading. Before paint, so there is no jump to see.
+    if (!stickToBottomRef.current && list && list.clientHeight > 0) {
+      keepRowsInPlace(list, keptRowsRef.current)
+      keptRowsRef.current = readKeptRows(list)
     }
 
     const tail = visibleMessages[visibleMessages.length - 1]
     const tailChanged = tail.eventId !== lastTailEventIdRef.current
     lastTailEventIdRef.current = tail.eventId
     const ownSend = tailChanged && tail.isOwnMessage && performance.now() >= quietSendUntilRef.current
-    const shouldScroll = (stickToBottomRef.current || ownSend) && !loadingMoreRef.current
+    const shouldScroll = stickToBottomRef.current || ownSend
     if (!shouldScroll) return
     const behavior: ScrollBehavior = (!isFirstLoad.current && tailChanged && tail.isOwnMessage) ? 'smooth' : 'instant'
     isFirstLoad.current = false
@@ -1136,13 +1143,28 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     scrollToEnd(messagesRef.current)
   }, [])
 
+  useEffect(() => {
+    const list = messagesRef.current
+    if (!list) return
+    const onTouch = (e: TouchEvent) => { touchingRef.current = e.touches.length > 0 }
+    const events = ['touchstart', 'touchend', 'touchcancel'] as const
+    for (const name of events) list.addEventListener(name, onTouch, { passive: true })
+    return () => { for (const name of events) list.removeEventListener(name, onTouch) }
+  }, [])
+
+  // iOS runs a flick on its own thread: moving the list under it shows the
+  // wrong place for a frame. So rows are added above only once it is still.
+  const untilStill = useCallback(async () => {
+    if (navigator.maxTouchPoints === 0) return
+    const isMoving = () => touchingRef.current || performance.now() - lastScrollAtRef.current < GLIDE_OVER_MS
+    while (isMoving()) await new Promise((resolve) => setTimeout(resolve, 40))
+  }, [])
+
   // Load older messages
   const loadMore = useCallback(async (fill = false) => {
-    if (loadingMore || !hasMore) return
+    if (loadingMoreRef.current) return
     const room = client.getRoom(roomId)
     if (!room) return
-
-    const container = messagesRef.current
 
     // User is scrolling up — unpin from bottom so the messages.length effect
     // doesn't advance renderStart to the tail after new messages are loaded.
@@ -1152,30 +1174,61 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       programmaticScrollUntilRef.current = 0
     }
 
+    // Put what the client's timeline has in front of what is shown. Messages
+    // already on screen keep their identity, so only the new rows render.
+    const addOlder = () => {
+      const events = room.getLiveTimeline().getEvents()
+      const all = eventsToMessages(events, userId, room)
+      const indexById = new Map(all.map((m, i) => [m.eventId, i]))
+      // An edit shown on its own folds into its target once that has loaded.
+      const foldedEdits = new Set(events
+        .filter((e) => e.getRelation()?.rel_type === 'm.replace' && !indexById.has(e.getId() ?? ''))
+        .map((e) => e.getId()))
+      setMessages((prev) => {
+        const shown = prev.filter((m) => !foldedEdits.has(m.eventId))
+        const at = shown.findIndex((m) => indexById.has(m.eventId))
+        if (at < 0) return all
+        const shownIds = new Set(shown.map((m) => m.eventId))
+        const older = all.slice(0, indexById.get(shown[at].eventId)).filter((m) => !shownIds.has(m.eventId))
+        if (older.length === 0 && shown.length === prev.length) return prev
+        return [...shown.slice(0, at), ...older, ...shown.slice(at)]
+      })
+    }
+
+    // Messages this device already has come first; the server is for the rest.
+    if (renderStart > 0 || trimmedRef.current) {
+      loadingMoreRef.current = true
+      await untilStill()
+      loadingMoreRef.current = false
+      if (renderStart > 0) {
+        setRenderStart((start) => Math.max(0, start - RENDER_LIMIT))
+      } else {
+        trimmedRef.current = false
+        addOlder()
+      }
+      return
+    }
+    if (!hasMore) return
+
     setLoadingMore(true)
     loadingMoreRef.current = true
     try {
       const result = await scrollbackWithRetry(client, room, PAGE_SIZE)
-      const allEvents = result.getLiveTimeline().getEvents()
-      const msgs = eventsToMessages(allEvents, userId, result)
-
-      // Capture scrollHeight immediately before the state update so
-      // useLayoutEffect can restore the anchor before the next paint.
-      suppressRenderStartRef.current = true
-      scrollAnchorRef.current = container ? container.scrollHeight - container.scrollTop : 0
-      setMessages(msgs)
-
+      loadFailedRef.current = false
+      await untilStill()
+      addOlder()
       if (result.oldState.paginationToken === null) {
         setHasMore(false)
       }
     } catch {
       // Not the end of history, just a failed fetch: leave hasMore set so the
-      // next scroll to the top tries again.
-      loadingMoreRef.current = false
+      // next scroll up tries again.
+      loadFailedRef.current = true
     } finally {
+      loadingMoreRef.current = false
       setLoadingMore(false)
     }
-  }, [client, roomId, userId, loadingMore, hasMore])
+  }, [client, roomId, userId, renderStart, hasMore, untilStill])
 
   // Scrollback is driven by scroll events, and a list too short to scroll never
   // fires one. Agent rooms get there easily: a whole tool run folds into one
@@ -1184,13 +1237,21 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // list overflows or the history runs out. Pages of hidden events (a stretch
   // of usage state, say) are walked past, but only so many in a row, so a room
   // of nothing else can't loop.
+  // The same goes for the screens kept ready above you: a page that folds into
+  // a chip or two doesn't reach them, so the next one follows without waiting
+  // for another scroll.
   const fillRowsRef = useRef(-1)
   const emptyFillsRef = useRef(0)
   useEffect(() => {
-    if (!isActive || initializing || loadingMore || !hasMore) return
+    if (!isActive || initializing || loadingMore) return
+    if (!hasMore && renderStart === 0 && !trimmedRef.current) return
     const container = messagesRef.current
     if (!container || container.clientHeight === 0) return
-    if (container.scrollHeight > container.clientHeight + 80) {
+    const overflows = container.scrollHeight > container.clientHeight + 80
+    // At the end, messages trimmed a moment ago stay trimmed until you scroll up.
+    const trimmedAtEnd = trimmedRef.current && stickToBottomRef.current
+    if (overflows && (loadFailedRef.current || trimmedAtEnd)) return
+    if (overflows && container.scrollTop > container.clientHeight * SCREENS_LOADED_ABOVE) {
       fillRowsRef.current = -1
       emptyFillsRef.current = 0
       return
@@ -1203,7 +1264,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     }
     fillRowsRef.current = visibleMessages.length
     void loadMore(true)
-  }, [isActive, initializing, loadingMore, hasMore, visibleMessages, loadMore])
+  }, [isActive, initializing, loadingMore, hasMore, renderStart, visibleMessages, loadMore])
 
   // The saved spot can be older than what the cache holds after a reload: page
   // back for it, but only so far. Past that, give up and stay at the end.
@@ -1283,12 +1344,21 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     // A hidden room measures 0 and reads as "at the bottom"; letting that
     // through would re-pin it and lose its place for when it is shown again.
     if (el.clientHeight === 0) return
+    // An image can finish loading in the same frame as a scroll. Settle that
+    // before reading the new position, or the jump becomes the place to keep.
+    if (!stickToBottomRef.current) keepRowsInPlace(el, keptRowsRef.current)
+    const movedUp = el.scrollTop < lastScrollTopRef.current
     lastScrollTopRef.current = el.scrollTop
+    lastScrollAtRef.current = performance.now()
     // A held scrollbar thumb outranks this: autoscrolling the timeline here
     // would rebuild the <pre> and kill the drag. See scrollbarDragRef.
     if (scrollbarDragRef.current) return
     const scrollTop = el.scrollTop
-    const isNearBottom = el.scrollHeight - scrollTop - el.clientHeight < 150
+    const fromEnd = el.scrollHeight - scrollTop - el.clientHeight
+    // At the end and further from it without having moved up: images grew the
+    // chat. That isn't you leaving, and the ResizeObserver catches up.
+    const grewAtEnd = stickToBottomRef.current && !movedUp
+    const isNearBottom = fromEnd < 150 || grewAtEnd
     // Ignore scroll events fired by our own programmatic scrollIntoView
     // so we don't see the mid-animation position as "user scrolled up".
     const byHand = performance.now() >= programmaticScrollUntilRef.current
@@ -1306,15 +1376,16 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     if (!pendingAnchorRef.current) {
       // Tighter than the 150px that keeps you following new messages: a
       // spot just above the end is still a spot, not "the end".
-      const atEnd = el.scrollHeight - scrollTop - el.clientHeight < AT_END_PX
+      const atEnd = fromEnd < AT_END_PX || grewAtEnd
       const anchor = atEnd ? null : readScrollAnchor(el)
       currentAnchorRef.current = anchor
+      keptRowsRef.current = readKeptRows(el, anchor)
       clearTimeout(saveAnchorTimerRef.current)
       saveAnchorTimerRef.current = setTimeout(() => saveScrollAnchor(roomId, anchor), 150)
     }
     setShowScrollDown(!isNearBottom)
-    if (scrollTop < 80 && !loadingMore && hasMore) {
-      loadMore()
+    if (!isNearBottom && scrollTop < el.clientHeight * SCREENS_LOADED_ABOVE) {
+      void loadMore(!byHand)
     }
   }
 

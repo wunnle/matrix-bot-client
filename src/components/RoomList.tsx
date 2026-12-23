@@ -6,7 +6,7 @@ import { CSS } from '@dnd-kit/utilities'
 import type { AuthState } from '../types'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useTuckedSearch } from '../hooks/useTuckedSearch'
-import { ONE_COLUMN_QUERY } from '../lib/layoutWidths'
+import { ONE_COLUMN_QUERY, ROOMS_IN_A_ROW_QUERY } from '../lib/layoutWidths'
 import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, lastActivityTs, byRecentActivity, cacheRooms, getClient, getRoomOrder, getRemoteRoomOrder, setRoomOrder, cacheRoomOrder, applyRoomOrder, ROOM_ORDER_EVENT, getRoomUnreadCount, isInvite, acceptInvite, toRoomSummary, toRoomSummaries, listedRoomsKey, sendErrorMessage, type RoomSummary } from '../lib/matrix'
 import { seedAgentPills, backfillAgentPills, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom } from '../lib/roomMeta'
 import { canSpawnFrom, ensureSpawnHostRoom, spawnAgentRoom } from '../lib/spawnAgent'
@@ -376,8 +376,9 @@ export default function RoomList({
   // stops its own keydowns can't swallow it. Once open, the palette's own
   // capture listener (added after this one) sees the next ⌘K and closes it.
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const roomsInARow = useMediaQuery(ONE_COLUMN_QUERY)
-  const { scrollerRef, contentRef } = useTuckedSearch(roomsInARow, paletteOpen)
+  const roomsInARow = useMediaQuery(ROOMS_IN_A_ROW_QUERY)
+  const searchTucks = useMediaQuery(ONE_COLUMN_QUERY)
+  const { scrollerRef, contentRef } = useTuckedSearch(searchTucks, paletteOpen)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || !isPaletteShortcut(e)) return

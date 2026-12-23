@@ -2,6 +2,8 @@ import React, { memo } from 'react'
 import type { Message, ConstructApproval, ConstructForm } from '../../types'
 import type { AgentRun } from '../../hooks/useAgentActivity'
 import { AgentActivityBar } from '../AgentActivityBar'
+import MessageImage from './MessageImage'
+import { imageBox } from '../../lib/imageBox'
 import { parseActions, stripActionMarkersInRichHtml } from '../../lib/actions'
 import { parseToolProgressMessage } from '../../lib/toolProgress'
 import { formatDate, formatSentAt } from '../../lib/chatFormat'
@@ -126,6 +128,7 @@ function MessageRowInner({
   replyText,
   onJumpTo,
 }: MessageRowProps) {
+  const showsImage = !!imageUrl || !!imageBox(msg)
   const quote = msg.replyTo && replyText !== undefined
     ? <ReplyQuote eventId={msg.replyTo.eventId} author={replyAuthor} text={replyText} onJumpTo={onJumpTo} />
     : null
@@ -160,12 +163,12 @@ function MessageRowInner({
                       <>
                         <div className="message-pin-surface message-pin-surface--own">
                           {quote}
-                          <div className={`bubble ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${imageUrl ? (msg.caption ? 'bubble-image-captioned' : 'bubble-image') : ''} ${msg.source === 'voice' ? 'bubble-voice' : ''}`}>
+                          <div className={`bubble ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${showsImage ? (msg.caption ? 'bubble-image-captioned' : 'bubble-image') : ''} ${msg.source === 'voice' ? 'bubble-voice' : ''}`}>
                             {msg.source === 'voice' && (
                               <span className="material-icons bubble-voice-icon" title="Voice input">mic</span>
                             )}
-                            {imageUrl
-                              ? <img src={imageUrl} alt={msg.body || 'image'} className="msg-image" onClick={e => { e.stopPropagation(); onOpenLightbox(imageUrl, msg.body || 'image') }} />
+                            {showsImage
+                              ? <MessageImage msg={msg} imageUrl={imageUrl} onOpenLightbox={onOpenLightbox} />
                               : msg.location
                               ? <LocationLink location={msg.location} />
                               : fileUrl
@@ -174,7 +177,7 @@ function MessageRowInner({
                                   ? <span className="msg-file msg-file-loading"><span className="material-icons msg-file-icon">insert_drive_file</span>{msg.fileName}</span>
                                   : msg.body}
                             {/* Until the image loads, the body fallback above is already the caption. */}
-                            {msg.caption && (imageUrl || msg.fileMxc) && <div className="msg-caption">{msg.caption}</div>}
+                            {msg.caption && (showsImage || msg.fileMxc) && <div className="msg-caption">{msg.caption}</div>}
                           </div>
                         </div>
                         <div className={`msg-status ${msg.isRead ? 'msg-status-read' : ''}`}>
@@ -309,8 +312,8 @@ function MessageRowInner({
                                             : <div key={ci} className="msg-card">{inner}</div>
                                         })}
                                       </div>
-                                    : imageUrl
-                                    ? <img src={imageUrl} alt={msg.body || 'image'} className="msg-image" onClick={e => { e.stopPropagation(); onOpenLightbox(imageUrl, msg.body || 'image') }} />
+                                    : showsImage
+                                    ? <MessageImage msg={msg} imageUrl={imageUrl} onOpenLightbox={onOpenLightbox} />
                                     : msg.location
                                     ? <LocationLink location={msg.location} />
                                     : fileUrl
@@ -320,7 +323,7 @@ function MessageRowInner({
                                         : cleanHtml
                                           ? <RichHtml className="rich-html" html={cleanHtml} />
                                           : text}
-                                  {msg.caption && !msg.cards && !msg.threads && (imageUrl || msg.fileMxc) && <div className="msg-caption">{msg.caption}</div>}
+                                  {msg.caption && !msg.cards && !msg.threads && (showsImage || msg.fileMxc) && <div className="msg-caption">{msg.caption}</div>}
                                   {msg.places && (
                                     <div className="msg-places">
                                       {msg.places.map((place, pi) => <LocationLink key={pi} location={place} />)}

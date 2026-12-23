@@ -75,3 +75,35 @@ export function applyScrollAnchor(list: HTMLElement, anchor: ScrollAnchor): bool
   list.scrollTop += delta
   return true
 }
+
+/**
+ * The rows at the top of the screen and how far down the list's content each
+ * one sits. Measured in the content, not on screen, so comparing two readings
+ * tells how much was added or removed above, whatever you scrolled meanwhile.
+ * A few rows, because the first can vanish: older tool messages fold it into
+ * their own group.
+ */
+export type KeptRow = { eventId: string; top: number }
+const KEPT_ROWS = 6
+
+export function readKeptRows(list: HTMLElement, first: ScrollAnchor | null = readScrollAnchor(list)): KeptRow[] {
+  if (!first) return []
+  const rows = [...list.querySelectorAll<HTMLElement>('[data-event-id]')]
+  const from = rows.findIndex((row) => row.dataset.eventId === first.eventId)
+  const shift = list.scrollTop - list.getBoundingClientRect().top
+  return rows.slice(from, from + KEPT_ROWS)
+    .map((row) => ({ eventId: row.dataset.eventId!, top: row.getBoundingClientRect().top + shift }))
+}
+
+/** Scroll by whatever was added or removed above the kept rows, so they stay
+ *  where they were on screen. */
+export function keepRowsInPlace(list: HTMLElement, kept: KeptRow[]) {
+  const shift = list.scrollTop - list.getBoundingClientRect().top
+  for (const { eventId, top } of kept) {
+    const row = list.querySelector<HTMLElement>(`[data-event-id="${window.CSS.escape(eventId)}"]`)
+    if (!row) continue
+    const added = row.getBoundingClientRect().top + shift - top
+    if (Math.abs(added) >= 1) list.scrollTop += added
+    return
+  }
+}

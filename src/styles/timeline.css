@@ -410,6 +410,11 @@
   object-fit: cover;
 }
 
+.msg-image-loading {
+  background: var(--bg-hover);
+  cursor: default;
+}
+
 .bubble-failed {
   color: var(--text-muted) !important;
   font-style: italic;
@@ -442,10 +447,13 @@
 }
 
 /* Load more */
+/* Takes no space (the margin cancels the list's gap), so the chat doesn't move
+   when it comes and goes. */
 .load-more {
   display: flex;
   justify-content: center;
-  padding: 8px 0 16px;
+  height: 0;
+  margin-bottom: -4px;
 }
 
 .load-more button {

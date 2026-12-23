@@ -100,6 +100,8 @@ export interface Message {
   formattedBody?: string
   imageUrl?: string
   imageMxc?: string
+  imageWidth?: number
+  imageHeight?: number
   fileMxc?: string
   // Set when the attachment is encrypted (content.file): imageMxc/fileMxc is
   // then its ciphertext, and this holds the key to decrypt it.

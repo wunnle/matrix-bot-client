@@ -85,7 +85,7 @@
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  background: var(--bg-surface);
+  background: var(--bg);
   overflow: hidden;
   /* The WebView draws under the status bar (contentInset: 'never') and this is
      the only chrome at the top of the home screen, so it owns the inset. Was

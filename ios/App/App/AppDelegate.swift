@@ -1157,6 +1157,35 @@ class MainViewController: CAPBridgeViewController {
             webView?.scrollView.isScrollEnabled = false
             webView?.scrollView.bounces = false
         }
+        // Styles set on the page die with it, so set them again after each load.
+        loadObservation = webView?.observe(\.isLoading) { [weak self] webView, _ in
+            if !webView.isLoading { self?.publishWindowControlInsets() }
+        }
+    }
+
+    private var loadObservation: NSKeyValueObservation?
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        publishWindowControlInsets()
+    }
+
+    /// In an iPadOS window the close/minimise/resize buttons float over the
+    /// top-left corner, on top of whatever the page draws there, and CSS
+    /// safe-area insets don't count them. Tell the page how far to stay clear:
+    /// from the left for a bar beside them, from the top for content below them.
+    /// Both are 0 when the buttons aren't showing.
+    private func publishWindowControlInsets() {
+        guard #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac else { return }
+        let plain = view.safeAreaInsets
+        let beside = view.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal)).left
+        let below = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
+        let left = beside > plain.left ? beside : 0
+        let top = below > plain.top ? below : 0
+        webView?.evaluateJavaScript("""
+        document.documentElement.style.setProperty('--window-controls-left', '\(left)px');
+        document.documentElement.style.setProperty('--window-controls-top', '\(top)px');
+        """)
     }
 }
 

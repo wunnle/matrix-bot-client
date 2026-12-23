@@ -7,7 +7,7 @@
   flex-direction: column;
   min-width: 0;
   background: var(--bg);
-  padding-top: env(safe-area-inset-top);
+  padding-top: max(env(safe-area-inset-top), var(--window-controls-top, 0px));
 }
 /* …a column beside the chat on wider screens, as wide as it was last dragged
    (--room-sidebar-width, set by RoomSidebar). */

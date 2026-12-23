@@ -93,7 +93,7 @@
      820pt — with its first row of tiles tucked under the status bar. The floor
      gives the same breathing room where there is no inset to speak of (Mac,
      web). */
-  padding-top: max(env(safe-area-inset-top), 10px);
+  padding-top: max(env(safe-area-inset-top), 10px, var(--window-controls-top, 0px));
 }
 
 /* A banner above takes over the inset, so the chrome below drops back to its

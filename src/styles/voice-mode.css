@@ -17,7 +17,7 @@
   flex-direction: column;
   background: var(--vm-bg);
   color: var(--vm-text);
-  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  padding: max(env(safe-area-inset-top), var(--window-controls-top, 0px)) 0 env(safe-area-inset-bottom);
   animation: voice-mode-in 0.22s ease-out;
   color-scheme: dark;
 }

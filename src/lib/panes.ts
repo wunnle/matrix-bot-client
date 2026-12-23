@@ -12,9 +12,23 @@ export const MAX_PANES = 3
 export const SPLIT_QUERY = '(min-width: 1100px)'
 /** Below this a split holds two panes; three chats need the room. */
 export const THREE_PANES_QUERY = '(min-width: 1600px)'
+/** A split on a tablet: its panes are too narrow for a side panel beside the
+ *  chat, so there the panel floats over it. */
+export const PANELS_FLOAT_IN_PANES_QUERY = '(pointer: coarse) and (max-width: 1799.98px)'
 export const BESIDE_PARAM = 'beside'
 /** dataTransfer type for a room dragged out of the room list. */
 export const ROOM_DRAG_TYPE = 'application/x-construct-room'
+
+/** A finger (or the reorder drag) carrying a room out of the list, where the
+ *  native drag above can't go. The layout draws it and says where it lands. */
+export interface RoomDragOut {
+  /** The room is at this point. Returns whether that is over the chat area;
+   *  `onlyOverChat` keeps it undrawn elsewhere, for a tile that shows itself. */
+  move(room: { roomId: string; name: string; avatar?: string }, x: number, y: number, onlyOverChat: boolean): boolean
+  /** Let go here: opens the room if this is over the chat area, and says so. */
+  drop(roomId: string, x: number, y: number): boolean
+  cancel(): void
+}
 
 /** /rooms/... for these panes, keeping any other query params given. */
 export function paneUrl(panes: string[], extra?: URLSearchParams): string {
@@ -87,3 +101,5 @@ export function visitRooms(prev: MountedRooms, want: string[], max: number): Mou
 
 /** Narrowest a pane may be dragged, as a share of the split area. */
 export const MIN_PANE_SHARE = 0.2
+/** …and in pixels, where that share would be too narrow to read (an iPad). */
+export const MIN_PANE_PX = 280

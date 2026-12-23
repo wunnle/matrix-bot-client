@@ -46,6 +46,21 @@
   }
   .room-sidebar-backdrop--out { opacity: 0; transition: opacity 200ms ease-in; pointer-events: none; }
 }
+/* In a narrow pane of a split, the same within the pane. */
+.chat-shell--panel-floats > .room-sidebar {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 150;
+  max-width: calc(100% - 56px);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.45);
+}
+.chat-shell--panel-floats > .room-sidebar-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 149;
+  background: rgba(0, 0, 0, 0.35);
+}
 @keyframes room-sidebar-backdrop-in { from { opacity: 0; } }
 /* Opening and closing slide it in from the right and back out, the way the
    phone's swipes move it. On a wide screen the chat takes its new width at

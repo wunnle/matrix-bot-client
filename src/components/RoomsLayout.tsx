@@ -29,8 +29,8 @@ import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
 import { mostUrgent, type NeedsYou } from '../lib/roomAgentState'
 import {
-  BESIDE_PARAM, MIN_PANE_SHARE, ROOM_DRAG_TYPE, SPLIT_QUERY, THREE_PANES_QUERY,
-  loadPaneSizes, normalizePanes, paneUrl, savePaneSizes, visitRooms, type MountedRooms,
+  BESIDE_PARAM, MIN_PANE_PX, MIN_PANE_SHARE, PANELS_FLOAT_IN_PANES_QUERY, ROOM_DRAG_TYPE, SPLIT_QUERY, THREE_PANES_QUERY,
+  loadPaneSizes, normalizePanes, paneUrl, savePaneSizes, visitRooms, type MountedRooms, type RoomDragOut,
 } from '../lib/panes'
 
 interface Props {
@@ -77,6 +77,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   const splitCapable = useMediaQuery(SPLIT_QUERY)
   const canDragOut = useMediaQuery('(pointer: fine)') && splitCapable
   const maxPanes = useMediaQuery(THREE_PANES_QUERY) ? 3 : 2
+  const panelsFloat = useMediaQuery(PANELS_FLOAT_IN_PANES_QUERY)
   const maxPanesRef = useRef(maxPanes)
   useEffect(() => { maxPanesRef.current = maxPanes }, [maxPanes])
   const tab: Tab = pathname.startsWith('/usage') ? 'usage' : pathname.startsWith('/settings') ? 'settings' : 'chats'
@@ -472,11 +473,12 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     const rect = main.getBoundingClientRect()
     const start = paneSizes.slice(0, index).reduce((a, b) => a + b, 0)
     const pair = paneSizes[index] + paneSizes[index + 1]
+    const narrowest = Math.min(Math.max(MIN_PANE_SHARE, MIN_PANE_PX / rect.width), pair / 2)
     let latest = paneSizes
     document.documentElement.classList.add('pane-resizing')
     const onMove = (ev: PointerEvent) => {
       const at = (ev.clientX - rect.left) / rect.width - start
-      const left = Math.min(Math.max(at, MIN_PANE_SHARE), pair - MIN_PANE_SHARE)
+      const left = Math.min(Math.max(at, narrowest), pair - narrowest)
       latest = paneSizes.map((s, i) => (i === index ? left : i === index + 1 ? pair - left : s))
       setPaneSizes(latest)
     }
@@ -506,7 +508,8 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     const main = mainRef.current
     if (!main) return 0
     const current = panesRef.current
-    if (current.length <= 1) {
+    if (current.length === 0) return 0
+    if (current.length === 1) {
       const rect = main.getBoundingClientRect()
       return clientX > rect.left + rect.width / 2 ? 1 : 0
     }
@@ -523,7 +526,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   // The overlay's zones, as [pane index, flex share]: the panes, the last
   // halved when a new pane can go beside it.
   const dropZones: [number, number][] = !split
-    ? [[0, 1], [1, 1]]
+    ? (activeRoomId ? [[0, 1], [1, 1]] : [[0, 1]])
     : panes.flatMap((_, i): [number, number][] => {
         const share = paneSizes[i] ?? 1
         return canAddPane && i === panes.length - 1 ? [[i, share / 2], [i + 1, share / 2]] : [[i, share]]
@@ -548,6 +551,34 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     const index = dropIndexAt(e.clientX)
     setDropTarget(null)
     if (id) placeInPane(index, id)
+  }
+  // The same, for a room carried out of the list by a finger. It is moved by
+  // hand: a render per touchmove would redraw every room on screen.
+  const [carried, setCarried] = useState<{ roomId: string; name: string; avatar?: string } | null>(null)
+  const carriedRef = useRef<HTMLDivElement | null>(null)
+  const carriedAt = useRef('')
+  const isOverMain = (x: number, y: number) => {
+    const r = mainRef.current?.getBoundingClientRect()
+    return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+  }
+  const putDown = () => { setCarried(null); setDropTarget(null) }
+  const dragOut: RoomDragOut = {
+    move(room, x, y, onlyOverChat) {
+      const over = isOverMain(x, y)
+      carriedAt.current = `translate(${x}px, ${y}px)`
+      if (carriedRef.current) carriedRef.current.style.transform = carriedAt.current
+      const shown = over || !onlyOverChat
+      setCarried((prev) => (shown ? (prev?.roomId === room.roomId ? prev : room) : null))
+      setDropTarget(over ? dropIndexAt(x) : null)
+      return over
+    },
+    drop(roomId, x, y) {
+      putDown()
+      if (!isOverMain(x, y)) return false
+      placeInPane(dropIndexAt(x), roomId)
+      return true
+    },
+    cancel: putDown,
   }
   // A drag that ends anywhere else (Escape, dropped outside) clears the overlay.
   useEffect(() => {
@@ -678,6 +709,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
               activeRoomIds={panes}
               paneRooms={split ? panes : undefined}
               onOpenBeside={canDragOut ? openBeside : undefined}
+              dragOut={splitCapable ? dragOut : undefined}
               onNeedsYouChange={setNeedsYouRooms}
             />
           </div>
@@ -693,6 +725,18 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
           )}
           <TabBar active={tab} onSelect={handleSelectTab} gauge={gauge} />
         </aside>
+        {carried && (
+          <div
+            className="room-carried"
+            ref={(el) => { carriedRef.current = el; if (el) el.style.transform = carriedAt.current }}
+            aria-hidden
+          >
+            <div className="room-carried-card">
+              {carried.avatar ? <img src={carried.avatar} alt="" /> : <span className="room-carried-letter">{carried.name.trim()[0]?.toUpperCase() ?? '#'}</span>}
+              <span className="room-carried-name">{carried.name}</span>
+            </div>
+          </div>
+        )}
         <div className="room-list-backdrop" onClick={hideRoomList} aria-hidden="true" />
 
         <main
@@ -743,6 +787,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
                   onBack={handleBack}
                   dictationAutoSend={dictationAutoSend}
                   paneIndex={pane < 0 ? undefined : pane}
+                  panelFloats={panelsFloat}
                   paneStatus={pane < 0 ? undefined : paneStates[id]}
                   onPaneMaximize={maximizePane}
                   onPaneClose={closePane}
@@ -764,7 +809,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
             />
           ))}
           {dropTarget !== null && (
-            <div className={`pane-drop${split ? ' pane-drop--split' : ''}`} aria-hidden>
+            <div className={`pane-drop${split ? ' pane-drop--split' : ''}${carried ? ' pane-drop--carried' : ''}`} aria-hidden>
               {dropZones.map(([i, share]) => {
                 const beside = i === panes.length || (!split && i === 1)
                 return (

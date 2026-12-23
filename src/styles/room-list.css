@@ -308,7 +308,12 @@
   border-radius: 16px;
   text-align: left;
   transition: background 0.1s;
+  /* Holding a row picks it up, so it must not select its text instead. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
+.room-row--lifted { opacity: 0.5; }
 /* Child agent tree lines. A row's avatar centre sits 28px in (8px padding +
    half the 40px avatar), so a parent's line runs down x = 28px of its row,
    which is one indent left of that inside its child's row. Every segment

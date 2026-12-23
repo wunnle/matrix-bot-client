@@ -116,6 +116,8 @@ interface Props {
   /** In a split view: this pane's number from 0, its agent's state for the
       header, and the pane's own controls. Absent otherwise. */
   paneIndex?: number
+  /** The pane is too narrow for the side panel to be a column in it. */
+  panelFloats?: boolean
   paneStatus?: RoomAgentState
   onPaneMaximize?: (roomId: string) => void
   onPaneClose?: (roomId: string) => void
@@ -204,7 +206,7 @@ function SortablePill({ pill, onActivate }: { pill: string; onActivate: () => vo
   )
 }
 
-function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config, userId, onBack: onBackProp, onShowRooms, needsYouElsewhere, dictationAutoSend, paneIndex, paneStatus, onPaneMaximize, onPaneClose }: Props) {
+function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config, userId, onBack: onBackProp, onShowRooms, needsYouElsewhere, dictationAutoSend, paneIndex, panelFloats = false, paneStatus, onPaneMaximize, onPaneClose }: Props) {
   const isFocused = isFocusedProp ?? isActive
   const onBack = () => onBackProp(roomId)
   const showRooms = onShowRooms ?? onBack
@@ -1980,7 +1982,9 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // The room's side panel. A column on wide screens, open unless you closed it
   // (remembered across rooms and launches); over the chat on narrower ones,
   // closed each time.
-  const panelBeside = useMediaQuery(PANEL_BESIDE_QUERY)
+  const panelBeside = useMediaQuery(PANEL_BESIDE_QUERY) && !panelFloats
+  const panelBesideRef = useRef(panelBeside)
+  useEffect(() => { panelBesideRef.current = panelBeside }, [panelBeside])
   const [showSidebar, setShowSidebar] = useState(() => panelBeside && storedSidebarOpen())
   // Shrinking the window (half an iPad's screen) would leave an open column
   // floating over the chat, so it goes; growing it back brings it back.
@@ -2012,7 +2016,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     // Browser tab, in a room with a home page.
     if (open) setSidebarTab(homePage ? 'browser' : 'room')
     setShowSidebar(open)
-    if (window.matchMedia(PANEL_BESIDE_QUERY).matches) {
+    if (panelBeside) {
       try { localStorage.setItem(SIDEBAR_KEY, open ? '1' : '0') } catch { /* not remembered */ }
     }
   }
@@ -2108,7 +2112,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       const page = parseBrowserPage(c?.['com.construct.browser'])
       if (!artifact && !page) return
       handled.add(id)
-      if (!window.matchMedia(PANEL_BESIDE_QUERY).matches) return
+      if (!panelBesideRef.current) return
       if (artifact) showArtifact(artifact.url)
       else if (page) showBrowser(page.url)
     }
@@ -2140,7 +2144,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   if (homeKey !== homeShown && (homeKey || artifactRoom !== roomId)) {
     setHomeShown(homeKey)
     if (homeKey) {
-      const entry = roomEntry(homePage, storedPage(roomId), window.matchMedia(PANEL_BESIDE_QUERY).matches)
+      const entry = roomEntry(homePage, storedPage(roomId), panelBeside)
       setSidebarTab(entry.tab)
       setBrowserPage(entry.page)
       if (entry.open !== undefined) setShowSidebar(entry.open)
@@ -2150,7 +2154,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     const row = messagesRef.current?.querySelector(`[data-event-id="${window.CSS.escape(eventId)}"]`)
     if (!row) { showToast('Not in the loaded part of the chat'); return }
     // Over the chat, the panel covers it; get out of the way first.
-    if (!window.matchMedia(PANEL_BESIDE_QUERY).matches) setShowSidebar(false)
+    if (!panelBeside) setShowSidebar(false)
     row.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
   const jumpToMessageRef = useRef(jumpToMessage)
@@ -2210,7 +2214,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   return (
     <ArtifactOpenContext.Provider value={showArtifact}>
     <BrowserOpenContext.Provider value={showBrowser}>
-    <div className="chat-shell">
+    <div className={`chat-shell${panelFloats ? ' chat-shell--panel-floats' : ''}`}>
     <div
       className={`chat-view${pageShown ? ' chat-view--page' : ''}${pageOwnInput ? ' chat-view--own-input' : ''}`}
       {...edgeSwipes}
@@ -2918,7 +2922,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder={pageShown ? ROOM_VIEW_COMPOSER_HINT[viewKind] : paneIndex !== undefined && !isFocused ? `Click or ${MOD_KEY === '⌘' ? '⌘' : 'Ctrl+'}${paneIndex + 1} to focus` : 'Message…'}
+            placeholder={pageShown ? ROOM_VIEW_COMPOSER_HINT[viewKind] : paneIndex !== undefined && !isFocused && !panelFloats ? `Click or ${MOD_KEY === '⌘' ? '⌘' : 'Ctrl+'}${paneIndex + 1} to focus` : 'Message…'}
             enterKeyHint="enter"
             readOnly={dictating}
             aria-readonly={dictating || undefined}

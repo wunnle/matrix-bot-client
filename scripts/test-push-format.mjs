@@ -28,7 +28,7 @@ globalThis.fetch = async (url, init = {}) => {
   throw new Error('offline in tests')
 }
 
-const { apnsPayloadFor, webPushPayloadFor, suppressReason, stripMarkdown, parseActions, deliver } =
+const { apnsPayloadFor, webPushPayloadFor, suppressReason, stripMarkdown, parseActions, deliver, noticeFor } =
   await import('../api/_push.js')
 const { mutedByRules } = await import('../api/_bot-push.js')
 const { default: gateway } = await import('../api/matrix-push.js')
@@ -62,6 +62,18 @@ assert.deepEqual(webPushPayloadFor(n, null), {
 })
 assert.equal(stripMarkdown('5 * 3 = 15 and 2 * 4'), '5 * 3 = 15 and 2 * 4')
 assert.deepEqual(parseActions('see [[label]]').actions, [])
+
+// ── The "What's new" widget's badge ───────────────────────────────────────
+assert.ok(!('notice' in p), 'agent rooms stay off the widget')
+assert.equal(human.notice, 'question')
+assert.equal(human.noticeOpen, undefined, 'quick answers clear once read')
+assert.deepEqual(noticeFor({ body: 'Backup failed', 'com.construct.notice': 'important' }), { notice: 'important' })
+assert.deepEqual(noticeFor({ body: 'Friday?', 'com.construct.notice': 'question' }), { notice: 'question', noticeOpen: true })
+assert.deepEqual(noticeFor({ body: 'Hi', 'com.construct.notice': 'urgent' }), { notice: 'unread' })
+assert.deepEqual(noticeFor({ body: 'Pick a model [[!model]]' }), { notice: 'unread' })
+assert.deepEqual(noticeFor({ body: 'See [[Colonist]] for more.' }), { notice: 'unread' })
+assert.deepEqual(noticeFor({ body: '```form\n{"question":"Which?","options":["A","B"]}\n```' }),
+  { notice: 'question', noticeOpen: true, noticeText: 'Which?' })
 
 // ── What never notifies ───────────────────────────────────────────────────
 assert.equal(suppressReason(content), null)

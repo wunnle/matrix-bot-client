@@ -124,10 +124,31 @@
 			);
 			target = C0000001300AA900005980AA /* ConstructNotificationService */;
 		};
+		F1000001300AA900005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				InboxStore.swift,
+			);
+			target = 504EC3031FED79650016851F /* App */;
+		};
+		F1000002300AA900005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				InboxStore.swift,
+			);
+			target = C0000001300AA900005980AA /* ConstructNotificationService */;
+		};
+		F1000003300AA900005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				InboxStore.swift,
+			);
+			target = A1000001300AA900005980AA /* ConstructNotificationContent */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		9E039D41300AA852005980AA /* ContructWidgets */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (9E039D52300AA854005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = ContructWidgets; sourceTree = "<group>"; };
+		9E039D41300AA852005980AA /* ContructWidgets */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (9E039D52300AA854005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */, F1000001300AA900005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */, F1000002300AA900005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */, F1000003300AA900005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = ContructWidgets; sourceTree = "<group>"; };
 		9E039E8630118779005980AA /* ContructShare */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (9E039E9230118779005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = ContructShare; sourceTree = "<group>"; };
 		A1000009300AA900005980AA /* ConstructNotificationContent */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A100000A300AA900005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = ConstructNotificationContent; sourceTree = "<group>"; };
 		C0000009300AA900005980AA /* ConstructNotificationService */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C000000A300AA900005980AA /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = ConstructNotificationService; sourceTree = "<group>"; };

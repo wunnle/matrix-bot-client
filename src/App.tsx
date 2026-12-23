@@ -9,7 +9,7 @@ import RoomsLayout from './components/RoomsLayout'
 import DebugOverlay from './components/DebugOverlay'
 import { Keyboard } from '@capacitor/keyboard'
 import { usePushNotifications } from './hooks/usePushNotifications'
-import { saveIntentConfig, isMacApp, macZoom } from './lib/liveActivity'
+import { saveIntentConfig, setInbox, isMacApp, macZoom } from './lib/liveActivity'
 import { refreshDeviceToken, clearDeviceToken } from './lib/deviceToken'
 import { setPlatform as setPerfPlatform } from './lib/perf'
 import './App.css'
@@ -76,6 +76,7 @@ export default function App() {
     destroyAndWipeStores(userId).catch(() => {})
     clearAuth()
     clearDeviceToken()
+    void setInbox(null)
     setAuth(null)
     navigate('/')
   }

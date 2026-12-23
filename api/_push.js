@@ -192,6 +192,35 @@ export function suppressReason(content) {
   return null;
 }
 
+// The run of [[quick answers]] a message ends with, and one of them.
+const TRAILING_ACTIONS = /(?:\s*\[\[[^\]\n]{1,80}\]\])+\s*$/;
+const ACTION = /\[\[([^\]\n]{1,80})\]\]/g;
+const FORM_BLOCK = /```form[ \t]*\r?\n([\s\S]*?)```/;
+
+/**
+ * What the phone's "What's new" widget badges this message as, by the same
+ * rules as the room tiles (src/lib/roomNotice.ts). `noticeOpen` marks a
+ * question asked outright, which outlives being read. A message nothing marks
+ * is a plain "unread": only the app can tell an update from a reply.
+ */
+export function noticeFor(content) {
+  const tag = content["com.construct.notice"];
+  let form = null;
+  const block = FORM_BLOCK.exec(content.body);
+  if (block) try { form = JSON.parse(block[1]); } catch { /* not a form */ }
+  const isForm = Array.isArray(form?.options);
+  const question = isForm && typeof form.question === "string" ? { noticeText: form.question.trim().slice(0, 200) } : {};
+  if (["important", "question", "update"].includes(tag)) {
+    return { notice: tag, ...(tag === "question" ? { noticeOpen: true } : {}), ...question };
+  }
+  if (isForm) return { notice: "question", noticeOpen: true, ...question };
+  const run = TRAILING_ACTIONS.exec(content.body)?.[0] ?? "";
+  const answers = [...run.matchAll(ACTION)].map((m) => m[1].trim());
+  // Bot commands (!model, /luna) are pills, not answers.
+  const choices = answers.length > 0 && !answers.some((a) => /^[!/]/.test(a));
+  return { notice: choices ? "question" : "unread" };
+}
+
 /** The APNs alert payload for a message. Pure, so it can be tested. */
 export function apnsPayloadFor({ room_id, room_name, content, sender, sender_display_name, counts }, avatarUrl) {
   const title = room_name || "Hermes";
@@ -247,6 +276,8 @@ export function apnsPayloadFor({ room_id, room_name, content, sender, sender_dis
     // Activity's; only present when bender suggested any.
     ...(actions.length ? { actions: actions.slice(0, 3) } : {}),
     sender: sender_display_name || null,
+    // Agent rooms have their own states, which a widget can't keep up with.
+    ...(AGENT_BOT_IDS.has(sender) ? {} : noticeFor(content)),
   };
 }
 

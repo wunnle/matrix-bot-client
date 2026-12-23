@@ -7,20 +7,22 @@ import type { AuthState } from '../types'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useTuckedSearch } from '../hooks/useTuckedSearch'
 import { ONE_COLUMN_QUERY, ROOMS_IN_A_ROW_QUERY } from '../lib/layoutWidths'
-import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, lastActivityTs, byRecentActivity, cacheRooms, getClient, getRoomOrder, getRemoteRoomOrder, setRoomOrder, cacheRoomOrder, applyRoomOrder, ROOM_ORDER_EVENT, roomUnread, isInvite, acceptInvite, toRoomSummary, toRoomSummaries, listedRoomsKey, sendErrorMessage, type RoomSummary } from '../lib/matrix'
+import { fetchJoinedRooms, getCachedRooms, lastPreviewMessage, lastActivityTs, byRecentActivity, cacheRooms, getClient, getRoomOrder, getRemoteRoomOrder, setRoomOrder, cacheRoomOrder, applyRoomOrder, ROOM_ORDER_EVENT, roomUnread, pressingMessage, isInvite, acceptInvite, toRoomSummary, toRoomSummaries, listedRoomsKey, sendErrorMessage, type RoomSummary } from '../lib/matrix'
 import { seedAgentPills, backfillAgentPills, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom } from '../lib/roomMeta'
 import { canSpawnFrom, ensureSpawnHostRoom, spawnAgentRoom } from '../lib/spawnAgent'
 import SpawnSheet from './SpawnSheet'
 import { agentTree, needsYouFirst } from '../lib/agentTree'
 import { createSpawnGate, scopeLabel, SPAWN_SCOPES, type AgentProvider } from '../lib/spawnCommand'
 import { resolveMediaUrl } from '../lib/mediaUrl'
-import { donateShareTargets, cacheRoomAvatars } from '../lib/liveActivity'
+import { donateShareTargets, cacheRoomAvatars, setInbox, type InboxItem } from '../lib/liveActivity'
 import { getDisabledShareRooms, isShareableRoom } from '../lib/shareRooms'
 import NotificationCenter from './NotificationCenter'
 import { hapticPress } from '../lib/haptics'
 import { parseActions } from '../lib/actions'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
 import { noticeLabel, type RoomNotice } from '../lib/roomNotice'
+import { extractFormBlock } from '../lib/form'
+import { Capacitor } from '@capacitor/core'
 import { agentStatusLabel, mostUrgent, needsYou, type NeedsYou, type RoomAgentState } from '../lib/roomAgentState'
 import type { RoomNotification } from '../hooks/useRoomNotifications'
 import CommandPalette, { type Command } from './CommandPalette'
@@ -206,6 +208,25 @@ function readNotice(roomId: string, userId: string): RoomNotice | undefined {
     const room = getClient().getRoom(roomId)
     return room ? roomUnread(room, userId, true).notice : undefined
   } catch { return undefined }
+}
+
+const INBOX_DELAY_MS = 1000
+
+function inboxItems(rooms: RoomSummary[], userId: string, onScreen: string[]): InboxItem[] {
+  return rooms.filter((r) => !r.agent && !r.archived && (r.notice || r.unreadCount > 0)).map((r) => {
+    const room = r.notice ? getClient().getRoom(r.roomId) : null
+    const message = room ? pressingMessage(room, userId, onScreen.includes(r.roomId)) : undefined
+    const body = message?.body ?? r.lastMessage ?? ''
+    const { form, body: prose } = extractFormBlock(body)
+    return {
+      roomId: r.roomId,
+      name: r.name,
+      kind: r.notice ?? 'unread',
+      text: (form?.question ?? previewLine(prose)).slice(0, 200),
+      ts: message?.ts ?? r.lastTs ?? 0,
+      open: message?.open ?? false,
+    }
+  })
 }
 
 // One iOS-style badge per tile, showing only what matters most: the agent is
@@ -588,6 +609,21 @@ export default function RoomList({
   const onScreenKey = onScreen.join('\n')
   const onScreenRef = useRef(onScreen)
   useEffect(() => { onScreenRef.current = onScreenKey ? onScreenKey.split('\n') : [] }, [onScreenKey])
+
+  // The "What's new" widget: every Hermes room wearing a badge, with the
+  // message behind it. Debounced, since a streamed reply edits by the second.
+  const inboxSigRef = useRef('')
+  useEffect(() => {
+    if (!clientReady || !Capacitor.isNativePlatform()) return
+    const timer = setTimeout(() => {
+      const items = inboxItems(joinedRooms, auth.userId, onScreenRef.current)
+      const sig = JSON.stringify(items)
+      if (sig === inboxSigRef.current) return
+      inboxSigRef.current = sig
+      void setInbox(items)
+    }, INBOX_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [joinedRooms, clientReady, auth.userId])
 
   // Update unread counts on new messages (no reorder)
   useEffect(() => {

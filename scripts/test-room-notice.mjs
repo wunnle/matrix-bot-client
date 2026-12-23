@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { parseNotice, roomNotice } from '../src/lib/roomNotice.ts'
+import { parseNotice, pressingNotice, roomNotice } from '../src/lib/roomNotice.ts'
 const MIN = 60_000
 const own = (ts) => ({ own: true, ts, unread: false })
 const msg = (ts, extra = {}) => ({ own: false, ts, unread: true, ...extra })
@@ -22,4 +22,8 @@ assert.equal(roomNotice([msg(1, { tag: 'question', unread: false }), own(2)]), u
 // Other people's messages stay a dot.
 assert.equal(roomNotice([msg(1, { peer: true })]), undefined)
 assert.equal(parseNotice('urgent'), undefined)
+// The widget shows the message behind the badge: the newest of the most pressing.
+assert.deepEqual(pressingNotice([msg(1, { tag: 'important' }), msg(2)]), { kind: 'important', index: 0, open: false })
+assert.deepEqual(pressingNotice([msg(1), msg(2)]), { kind: 'update', index: 1, open: false })
+assert.deepEqual(pressingNotice([msg(1, { tag: 'question', unread: false }), msg(2)]), { kind: 'question', index: 0, open: true })
 console.log('room notice: ranking, replies vs updates, and open questions OK')

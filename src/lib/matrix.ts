@@ -12,7 +12,7 @@ import { clearDrafts } from './drafts'
 import { isChoiceList, parseActions } from './actions'
 import { extractFormBlock } from './form'
 import { getRoomOwners } from './roomOwners'
-import { NOTICE_KEY, parseNotice, roomNotice, type NoticeMessage, type RoomNotice } from './roomNotice'
+import { NOTICE_KEY, parseNotice, pressingNotice, roomNotice, type NoticeMessage, type RoomNotice } from './roomNotice'
 
 // The Claude Code bot, whose agent-room invites are accepted without asking.
 // Pinned rather than inferred from rooms already joined: one manual Accept of a
@@ -234,9 +234,22 @@ export function roomUnread(room: sdk.Room, userId: string, onScreen = false): Pi
 }
 
 function getRoomNotice(room: sdk.Room, userId: string, onScreen: boolean): RoomNotice | undefined {
+  return roomNotice(noticeMessages(room, userId, onScreen))
+}
+
+/** The message behind a room's badge, for the home-screen widget. */
+export function pressingMessage(room: sdk.Room, userId: string, onScreen: boolean): { body: string; ts: number; open: boolean } | undefined {
+  const messages = noticeMessages(room, userId, onScreen)
+  const notice = pressingNotice(messages)
+  if (!notice) return undefined
+  const { body = '', ts } = messages[notice.index]
+  return { body, ts, open: notice.open }
+}
+
+function noticeMessages(room: sdk.Room, userId: string, onScreen: boolean): (NoticeMessage & { body?: string })[] {
   const unread = new Set(onScreen ? [] : unreadEvents(room, userId))
   const owners = getRoomOwners(room)
-  const messages: NoticeMessage[] = []
+  const messages: (NoticeMessage & { body?: string })[] = []
   for (const e of recentEvents(room)) {
     if (e.getType() !== 'm.room.message' || e.isRedacted()) continue
     const sender = e.getSender() ?? ''
@@ -251,6 +264,7 @@ function getRoomNotice(room: sdk.Room, userId: string, onScreen: boolean): RoomN
     messages.push({
       own: false,
       ts: e.getTs(),
+      body,
       unread: unread.has(e),
       tag: parseNotice(content[NOTICE_KEY]),
       form: !!extractFormBlock(body).form,
@@ -259,7 +273,7 @@ function getRoomNotice(room: sdk.Room, userId: string, onScreen: boolean): RoomN
       peer: owners.size > 0 && !owners.has(sender),
     })
   }
-  return roomNotice(messages)
+  return messages
 }
 
 function listedRooms(c: sdk.MatrixClient): sdk.Room[] {

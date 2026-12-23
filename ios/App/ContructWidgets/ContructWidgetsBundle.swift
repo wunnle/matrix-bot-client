@@ -11,6 +11,7 @@ import SwiftUI
 @main
 struct ContructWidgetsBundle: WidgetBundle {
     var body: some Widget {
+        InboxWidget()
         ContructWidgets()
         ContructWidgetsControl()
         ContructWidgetsLiveActivity()

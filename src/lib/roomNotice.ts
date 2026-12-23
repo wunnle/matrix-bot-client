@@ -48,25 +48,37 @@ const RANK: Record<RoomNotice, number> = { update: 1, question: 2, important: 3 
  * write in the room. Quick answers don't, since many are only offers.
  */
 export function roomNotice(messages: NoticeMessage[]): RoomNotice | undefined {
-  let best: RoomNotice | undefined
-  let openQuestion = false
+  return pressingNotice(messages)?.kind
+}
+
+export interface PressingNotice {
+  kind: RoomNotice
+  /** The message it came from, as an index into the list. */
+  index: number
+  /** A question asked outright, which stands until you write in the room. */
+  open: boolean
+}
+
+export function pressingNotice(messages: NoticeMessage[]): PressingNotice | undefined {
+  let best: PressingNotice | undefined
+  let openQuestion: PressingNotice | undefined
   let asked = false
   let repliedAt: number | undefined
-  for (const m of messages) {
+  for (const [index, m] of messages.entries()) {
     if (m.own) {
       asked = true
       repliedAt = undefined
-      openQuestion = false
+      openQuestion = undefined
       continue
     }
     if (m.peer) continue
     const prompted = asked && (repliedAt === undefined || m.ts - repliedAt < REPLY_WINDOW_MS)
     repliedAt ??= m.ts
-    if (m.tag === 'question' || (m.form && !m.tag)) openQuestion = true
+    if (m.tag === 'question' || (m.form && !m.tag)) openQuestion = { kind: 'question', index, open: true }
     if (!m.unread) continue
     const kind = m.tag ?? (m.form || m.choices ? 'question' : prompted ? undefined : 'update')
-    if (kind && (!best || RANK[kind] > RANK[best])) best = kind
+    if (kind && (!best || RANK[kind] >= RANK[best.kind])) best = { kind, index, open: false }
   }
-  if (openQuestion && best !== 'important') return 'question'
+  if (openQuestion && best?.kind !== 'important') return openQuestion
   return best
 }

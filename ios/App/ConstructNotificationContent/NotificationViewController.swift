@@ -148,7 +148,8 @@ class NotificationViewController: UIViewController, UNNotificationContentExtensi
         req.setValue(secret, forHTTPHeaderField: "x-intent-secret")
         req.httpBody = payload
         req.timeoutInterval = 12
-        URLSession.shared.dataTask(with: req) { [weak self] _, _, _ in
+        URLSession.shared.dataTask(with: req) { [weak self] _, response, _ in
+            if (response as? HTTPURLResponse)?.statusCode == 200 { InboxStore.remove(roomId: room, answered: true) }
             DispatchQueue.main.async {
                 self?.extensionContext?.dismissNotificationContentExtension()
             }

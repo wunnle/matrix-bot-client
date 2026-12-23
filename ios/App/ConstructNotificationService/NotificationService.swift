@@ -76,6 +76,7 @@ final class NotificationService: UNNotificationServiceExtension {
 
     let info = best.userInfo
     let roomId = info["roomId"] as? String ?? request.identifier
+    addToInbox(best)
     // The alert title is already the best display name (sender, falling back to
     // the room); reuse it as the communication sender's name.
     let senderName = best.title.isEmpty ? "Message" : best.title
@@ -97,6 +98,26 @@ final class NotificationService: UNNotificationServiceExtension {
       self.deliver(communicationFrom: best, roomId: roomId, senderName: senderName, avatar: image)
     }
     task?.resume()
+  }
+
+  /// Hand the message to the "What's new" widget. `notice` is the gateway's
+  /// (noticeFor in api/_push.js); agent rooms and older gateways send none.
+  private func addToInbox(_ content: UNNotificationContent) {
+    let info = content.userInfo
+    guard let roomId = info["roomId"] as? String,
+          let kind = (info["notice"] as? String).flatMap(InboxItem.Kind.init(rawValue:)) else { return }
+    let line = content.body.split(separator: "\n")
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .first { !$0.isEmpty && $0 != "[code]" }
+    InboxStore.add(InboxItem(
+      roomId: roomId,
+      // The room is the subtitle when the title is the sender's name.
+      name: content.subtitle.isEmpty ? content.title : content.subtitle,
+      kind: kind,
+      text: info["noticeText"] as? String ?? line ?? "",
+      ts: Date().timeIntervalSince1970,
+      open: info["noticeOpen"] as? Bool ?? false
+    ))
   }
 
   /// Build + donate the INSendMessageIntent and hand the updated content back.

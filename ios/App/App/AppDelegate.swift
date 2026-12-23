@@ -49,6 +49,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         if userInfo["construct"] as? String == "clear", let roomId = userInfo["roomId"] as? String {
+            InboxStore.remove(roomId: roomId, answered: false)
             let center = UNUserNotificationCenter.current()
             center.getDeliveredNotifications { delivered in
                 let ids = delivered
@@ -279,6 +280,7 @@ final class NotificationActionRouter: NSObject, UNUserNotificationCenterDelegate
         guard let secret = d.string(forKey: IntentConfig.secret), !secret.isEmpty else { return }
         let target = room ?? d.string(forKey: IntentConfig.room) ?? "!DpRWqhWOHJAxyvjOGI:matrix.org"
         await sendRoomText(room: target, text: trimmed, source: "notification", secret: secret)
+        InboxStore.remove(roomId: target, answered: true)
     }
 }
 
@@ -1440,6 +1442,7 @@ public class LiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "saveIntentConfig", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "donateShareTargets", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cacheRoomAvatars", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setInbox", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "isMacApp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "macZoom", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appIcon", returnType: CAPPluginReturnPromise),
@@ -1550,6 +1553,21 @@ public class LiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.global(qos: .utility).async {
             for (roomId, data) in items { AvatarCache.write(data, roomId: roomId) }
         }
+    }
+
+    /// The "What's new" widget's list, whole. No `items` forgets it (signed out).
+    @objc func setInbox(_ call: CAPPluginCall) {
+        let rows = call.getArray("items", JSObject.self)
+        InboxStore.replace(rows?.compactMap { row in
+            guard let roomId = row["roomId"] as? String, !roomId.isEmpty,
+                  let name = row["name"] as? String,
+                  let kind = (row["kind"] as? String).flatMap(InboxItem.Kind.init(rawValue:)) else { return nil }
+            return InboxItem(roomId: roomId, name: name, kind: kind,
+                             text: row["text"] as? String ?? "",
+                             ts: ((row["ts"] as? NSNumber)?.doubleValue ?? 0) / 1000,
+                             open: row["open"] as? Bool ?? false)
+        })
+        call.resolve()
     }
 
     /// Donate an INSendMessageIntent per room so iOS surfaces the rooms as

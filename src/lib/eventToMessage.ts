@@ -5,6 +5,7 @@ import type { EncryptedFile } from './attachmentCrypto.js'
 import { parseArtifact } from './artifact'
 import { parseBrowserPage } from './browser'
 import { parseAlerts } from './alerts'
+import { approvalExplanation } from './approval'
 import { extractFormBlock, formResponseFromContent } from './form'
 import { extractLocationBlocks, locationFromContent } from './location'
 import { sanitizeHtml } from './sanitizeHtml'
@@ -178,12 +179,14 @@ export function eventToMessage(
     : rawMachine === true ? {} : undefined
 
   const rawApproval = content?.['com.construct.approval']
+  // The dialog opens over the card, so it repeats the card's explanation above the code.
+  const explanation = rawApproval ? approvalExplanation(String(body)) : undefined
   const approval = rawApproval && typeof rawApproval === 'object'
     && typeof rawApproval.body === 'string' && typeof rawApproval.title === 'string'
     ? {
         title: String(rawApproval.title),
         lines: Number(rawApproval.lines) || String(rawApproval.body).split('\n').length,
-        body: String(rawApproval.body),
+        body: `${explanation ? `> ${explanation}\n\n` : ''}${rawApproval.body}`,
       }
     : undefined
 

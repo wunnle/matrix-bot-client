@@ -47,6 +47,7 @@ export default function ApprovalBar({ card, approve, deny, always, session, auto
           View
         </button>
       </div>
+      {card.explanation && <p className="approval-bar-explanation">{card.explanation}</p>}
       <div className={`approval-bar-actions${deny ? '' : ' approval-bar-actions--single'}`}>
         {deny && (
           <button

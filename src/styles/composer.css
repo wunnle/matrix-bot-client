@@ -190,6 +190,14 @@
   font-weight: 500;
   color: var(--accent-hover);
 }
+/* What the agent says the call does. Wraps: it is the line you decide on. */
+.approval-bar-explanation {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
 .approval-bar-actions {
   display: grid;
   grid-template-columns: 1fr 1.4fr;

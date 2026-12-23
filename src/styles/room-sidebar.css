@@ -414,6 +414,20 @@ button.room-sidebar-link {
 
 /* The Room tab: the agent's state up top, then what it is working on. */
 .room-overview { padding-top: 12px; }
+.room-details { display: flex; flex-direction: column; gap: 10px; padding: 0 8px; }
+.room-details-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 13px; }
+.room-details-label { flex: none; color: var(--text-muted); }
+.room-details-value { min-width: 0; overflow-wrap: anywhere; text-align: right; color: var(--text); }
+.room-details-model {
+  display: flex; align-items: center; gap: 2px;
+  max-width: 100%; min-height: 32px; padding: 0 6px 0 10px;
+  border-radius: 8px; background: var(--bg-active); color: var(--text);
+  font-size: 13px; font-weight: 500;
+}
+.room-details-model-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.room-details-model .material-icons { flex: none; font-size: 16px; opacity: 0.7; }
+.room-details-model--open { background: var(--accent); color: #fff; }
+.room-details .model-menu-anchor { max-width: 70%; }
 .room-overview-status {
   --status: var(--text-muted);
   display: flex;

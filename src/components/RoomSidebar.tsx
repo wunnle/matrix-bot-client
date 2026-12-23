@@ -136,7 +136,7 @@ function clampWidth(w: number): number {
   return Math.round(Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - CHAT_MIN)))
 }
 
-export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, onLoadMore, onJump, onOpenImage, onClose, motion, onMotionEnd, tab, onTab, openArtifact, onOpenArtifact, browserUrl, onBrowserUrl, roomId, linearSample, overview, active = true }: {
+export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, onLoadMore, onJump, onOpenImage, onClose, motion, onMotionEnd, tab, onTab, openArtifact, onOpenArtifact, browserUrl, onBrowserUrl, roomId, linearSample, overview, details, active = true }: {
   media: RoomMedia
   /** False while the room is open but not on screen (another room is). The
    * artifact's page isn't kept running there: each copy can be most of a
@@ -144,6 +144,8 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
   active?: boolean
   /** The Room tab's contents; without it there is no Room tab. */
   overview?: RoomOverview
+  /** Shown in the Room tab under its alert: the model picker and the topic. */
+  details?: ReactNode
   /** Resolved image/file URLs by event id. */
   mediaUrls: Record<string, string>
   hasMore: boolean
@@ -433,6 +435,8 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
       {current === 'room' && overview ? (
         <div className="room-sidebar-body room-overview">
           <OverviewStatus overview={overview} onJump={onJump} />
+
+          {details}
 
           {overview.pinned && <PinnedSection doc={overview.pinned} />}
 

@@ -68,22 +68,7 @@
   overflow: hidden;
 }
 
-.chat-header-model {
-  display: block;
-  max-width: 100%;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: var(--bg-active);
-}
-.chat-header-model--open { background: var(--accent); color: #fff; }
-
-/* The chip's model dropdown. */
+/* The model dropdown (RoomDetails). */
 .model-menu-anchor {
   position: relative;
   flex-shrink: 0;
@@ -94,7 +79,7 @@
   inset: 0;
   z-index: 40;
 }
-/* Liquid glass (.glass) over the timeline. It grows out of the chip with a
+/* Liquid glass (.glass) over the timeline. It grows out of the button with a
    little overshoot, and the items follow it in, one after another. */
 .model-menu {
   position: absolute;

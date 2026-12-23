@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import RoomSidebar, { type SidebarTab } from '../components/RoomSidebar'
+import ModelMenu from '../components/ModelMenu'
+import RoomDetails from '../components/RoomDetails'
+import RoomSidebar, { type RoomOverview, type SidebarTab } from '../components/RoomSidebar'
 import { collectRoomMedia } from '../lib/roomMedia'
 import type { Message } from '../types'
 
@@ -21,6 +23,18 @@ const MESSAGES = [
   message('$a2', 'Published', { artifact: { url: 'https://claude.ai/artifact/def', title: 'Icon candidates' } }),
   message('$l1', 'See https://developer.mozilla.org/en-US/docs/Web/CSS/overflow for clip'),
 ]
+const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-6', 'claude-haiku-5-5']
+const OVERVIEW: RoomOverview = {
+  approval: null,
+  blocked: null,
+  plan: [
+    { text: 'Slide the panel in', state: 'done' },
+    { text: 'Tidy the header', state: 'now' },
+    { text: 'Ship', state: 'todo' },
+  ],
+  issues: [],
+  issuesFrom: null,
+}
 const CHAT = [
   'The panel slides in from the right and back out, the way the swipes move it on the phone.',
   'On a wide screen the chat takes its new width at once, so this paragraph rewraps a single time instead of on every frame of the animation. That is the part that looked jerky when the width itself was animated, because every line of every message reflowed sixty times a second.',
@@ -29,7 +43,9 @@ const CHAT = [
 
 export default function SidebarHarness() {
   const media = collectRoomMedia(MESSAGES)
-  const [tab, setTab] = useState<SidebarTab>('artifacts')
+  const [tab, setTab] = useState<SidebarTab>('room')
+  const [model, setModel] = useState('claude-opus-5-5')
+  const [picking, setPicking] = useState(false)
   const [open, setOpen] = useState(!params.has('closed') || frozen === 'in')
   const [motion, setMotion] = useState<'in' | 'out' | null>(frozen)
   const toggle = () => {
@@ -54,7 +70,6 @@ export default function SidebarHarness() {
             <div className="chat-avatar chat-avatar-fallback">B</div>
             <div className="chat-header-info">
               <span className="chat-title">Sidebar polish</span>
-              <span className="chat-subtitle">agent/benderdev-209</span>
             </div>
             <button
               type="button"
@@ -97,6 +112,23 @@ export default function SidebarHarness() {
       </div>
       {(open || motion === 'out') && (
         <RoomSidebar
+          overview={OVERVIEW}
+          details={
+            <RoomDetails
+              model={model}
+              topic="agent/benderdev-209"
+              onModel={() => setPicking(!picking)}
+              menu={picking && (
+                <ModelMenu
+                  current={model}
+                  options={MODELS.map((id) => `!model ${id}`)}
+                  loading={false}
+                  onPick={(option) => { setModel(option.replace('!model ', '')); setPicking(false) }}
+                  onClose={() => setPicking(false)}
+                />
+              )}
+            />
+          }
           media={media}
           mediaUrls={{}}
           hasMore={false}

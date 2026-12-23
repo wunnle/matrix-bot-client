@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react'
 import { formatModel } from '../lib/modelLabel'
 
 interface Props {
-  /** The room's model as the header shows it. */
+  /** The room's model as the side panel shows it. */
   current: string | null
   /** Commands to offer, sent back verbatim: from the room's models state, or the bot's picker [[options]]. */
   options: string[]
@@ -21,13 +21,13 @@ function modelOptionLabel(option: string): string {
 }
 
 /**
- * Drops down from the header's model chip: the chip asks the room's bot for
+ * Drops down from the side panel's model button, which asks the room's bot for
  * its picker, and the bot's [[options]] land here as a menu.
  */
 export default function ModelMenu({ current, options, loading, onPick, onClose }: Props) {
   const currentLabel = current ? formatModel(current).toLowerCase() : null
   // Hermes lists every model, current one included; the agent bot leaves it
-  // out, but its list in room state does not. The chip already says which one
+  // out, but its list in room state does not. The button already says which one
   // you're on, so drop it. Agent options carry the exact id; Hermes' carry only
   // a family name ("/sol" for "Sol 5.6").
   const shown = options.filter((option) => {

@@ -37,7 +37,6 @@ import { Capacitor } from '@capacitor/core'
 import { isMobileSafari } from '../lib/isMobileSafari'
 import { isTouchFirst } from '../lib/isTouchFirst'
 import { actionLabel, choiceIndexFromKey, parseActions, stripActionMarkersInRichHtml } from '../lib/actions'
-import { formatModel } from '../lib/modelLabel'
 import { useSpeechDictation } from '../hooks/useSpeechDictation'
 import { useToast } from '../hooks/useToast'
 import { useVisualViewportResize } from '../hooks/useVisualViewport'
@@ -55,6 +54,7 @@ import VoiceMode from './VoiceMode'
 import { createVoiceAudioContext } from '../lib/voice/audio'
 import ApprovalBar from './ApprovalBar'
 import ModelMenu from './ModelMenu'
+import RoomDetails from './RoomDetails'
 import { artifactIdOf, parseArtifact } from '../lib/artifact'
 import { parseBrowserPage, roomEntry, storedPage, storePage } from '../lib/browser'
 import { useRoomHomePage } from '../hooks/useRoomHomePage'
@@ -307,7 +307,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const pinnedDoc = usePinnedDoc(client, roomId)
   const roomPlan = useRoomPlan(client, roomId, roomStatus.status?.planEventId ?? null)
   const { lastActionMessage, pendingApproval, modelPicker, choiceLists, choiceReplies, openChoices, pillActions } = useMessageActions(messages, roomStatus.status)
-  // The header chip's dropdown, holding the command it sent. It opens at once
+  // The side panel's model dropdown, holding the command it sent. It opens at once
   // and loads for as long as that command is still the last word.
   const [modelMenuRequest, setModelMenuRequest] = useState<string | null>(null)
   const modelMenuLoading = !!modelMenuRequest && !lastActionMessage &&
@@ -1948,6 +1948,14 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       try { localStorage.setItem(SIDEBAR_KEY, open ? '1' : '0') } catch { /* not remembered */ }
     }
   }
+  // The model picker lives in the panel, so one asked for from the composer or
+  // a pill brings the panel up with it.
+  useEffect(() => {
+    if (!showModelMenu || !isActive) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the menu can be opened by a message arriving
+    setSidebarTab('room')
+    setShowSidebar(true)
+  }, [showModelMenu, isActive])
   const loadedMedia = useMemo(() => (sidebarMounted ? collectRoomMedia(messages) : null), [sidebarMounted, messages])
   // Artifacts whose cards are further back than the loaded messages, found
   // through the bot's index in room state; listed after the loaded ones, as
@@ -2088,6 +2096,47 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     clearDictationError()
   }
 
+  // Tapping the model in the side panel asks the room's bot for its picker,
+  // which drops down from it. Agent rooms answer !model; Hermes rooms use
+  // !switch, since v0.21 rewrites !model there into upstream's reaction picker.
+  const toggleModelMenu = () => {
+    if (showModelMenu) { closeModelMenu(); return }
+    const agent = isAgentRoom(client, roomId)
+    const listed = agent ? agentRoomModels(client, roomId) : []
+    if (listed.length) { setModelMenuOptions(listed.map((id) => `!model ${id}`)); return }
+    // No list in state (Hermes, or a room the bot has not backfilled yet):
+    // ask the bot for its picker.
+    const command = agent ? '!model' : '!switch'
+    setModelMenuRequest(command)
+    void sendMessage(command, { follow: false })
+  }
+  const roomDetails = (
+    <RoomDetails
+      model={shownModel}
+      topic={roomTopic}
+      onModel={toggleModelMenu}
+      menu={showModelMenu && (
+        <ModelMenu
+          current={shownModel}
+          options={modelMenuOptions ?? modelPicker?.options ?? []}
+          loading={!modelMenuOptions && modelMenuLoading}
+          onPick={(option) => {
+            closeModelMenu()
+            // The agent bot switches as soon as it reads the command, so the
+            // panel need not wait for its confirmation.
+            const picked = /^!model\s+(\S+)$/.exec(option)?.[1]
+            if (picked && modelMenuOptions) {
+              setCurrentModel(picked)
+              setRoomModel(roomId, picked)
+            }
+            void sendMessage(option, { follow: false })
+          }}
+          onClose={closeModelMenu}
+        />
+      )}
+    />
+  )
+
   // The chat and its side panel share a row, so the chat column narrows
   // rather than being covered. (The chat-view below keeps its old indent.)
   return (
@@ -2133,59 +2182,12 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
             )}
             {/* The activity row above the composer says this better when it's
                 up; don't repeat it in the header. */}
-            <span className={`chat-subtitle${typingUsers.length > 0 && !agentActivity ? ' chat-subtitle--thinking' : ''}`}>
-              {typingUsers.length > 0 && !agentActivity
-                ? `${roomAgents.multi ? typingUsers.join(' & ') : (bot?.name ?? 'Bot')} is thinking…`
-                : (roomTopic || (bot?.name ?? null))}
-            </span>
+            {typingUsers.length > 0 && !agentActivity && (
+              <span className="chat-subtitle chat-subtitle--thinking">
+                {`${roomAgents.multi ? typingUsers.join(' & ') : (bot?.name ?? 'Bot')} is thinking…`}
+              </span>
+            )}
           </div>
-          {/* Tapping the chip asks the room's bot for its model picker, which
-              drops down from the chip. Agent rooms answer !model; Hermes rooms
-              use !switch, since v0.21 rewrites !model there into upstream's
-              reaction picker. */}
-          {shownModel && (
-            <div className="model-menu-anchor">
-              <button
-                type="button"
-                className={`chat-header-model${showModelMenu ? ' chat-header-model--open' : ''}`}
-                title={`Model: ${shownModel} — tap to switch`}
-                aria-haspopup="menu"
-                aria-expanded={showModelMenu}
-                onClick={() => {
-                  if (showModelMenu) { closeModelMenu(); return }
-                  const agent = isAgentRoom(client, roomId)
-                  const listed = agent ? agentRoomModels(client, roomId) : []
-                  if (listed.length) { setModelMenuOptions(listed.map((id) => `!model ${id}`)); return }
-                  // No list in state (Hermes, or a room the bot has not
-                  // backfilled yet): ask the bot for its picker.
-                  const command = agent ? '!model' : '!switch'
-                  setModelMenuRequest(command)
-                  void sendMessage(command, { follow: false })
-                }}
-              >
-                {formatModel(shownModel)}
-              </button>
-              {showModelMenu && (
-                <ModelMenu
-                  current={shownModel}
-                  options={modelMenuOptions ?? modelPicker?.options ?? []}
-                  loading={!modelMenuOptions && modelMenuLoading}
-                  onPick={(option) => {
-                    closeModelMenu()
-                    // The agent bot switches as soon as it reads the command,
-                    // so the chip need not wait for its confirmation.
-                    const picked = /^!model\s+(\S+)$/.exec(option)?.[1]
-                    if (picked && modelMenuOptions) {
-                      setCurrentModel(picked)
-                      setRoomModel(roomId, picked)
-                    }
-                    void sendMessage(option, { follow: false })
-                  }}
-                  onClose={closeModelMenu}
-                />
-              )}
-            </div>
-          )}
           {pinnedEventIds.length > 0 && (
             <button
               type="button"
@@ -2203,20 +2205,6 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
               </span>
             </button>
           )}
-          <button
-            type="button"
-            className="header-sidebar header-voice"
-            aria-label="Talk to this room"
-            title="Voice mode"
-            onClick={() => {
-              hapticTick()
-              stopDictation()
-              // Made here, inside the tap, or iOS leaves it suspended.
-              setVoiceCtx(createVoiceAudioContext())
-            }}
-          >
-            <span className="material-symbols-outlined" aria-hidden>graphic_eq</span>
-          </button>
           <button
             type="button"
             className={`header-sidebar${showSidebar ? ' header-sidebar--open' : ''}${unseenArtifacts ? ' header-sidebar--unseen' : ''}`}
@@ -2466,7 +2454,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
             // The rest of the group is folded into that summary. Render no row
             // at all: an empty row still draws its meta bar (fixed height, and a
             // ⋯ on touch), so a bot that posts one event per tool call — the
-            // agent rooms do — left a stack of blank messages under the chip.
+            // agent rooms do — left a stack of blank messages under the picker.
             if (isTool && !isGroupStart) return null
             const toolSummary = isGroupStart
               ? summarizeToolLines(
@@ -2939,6 +2927,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         onBrowserUrl={changeBrowserPage}
         roomId={roomId}
         overview={roomOverview}
+        details={roomDetails}
         active={isActive}
       />
     )}

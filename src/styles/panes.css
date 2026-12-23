@@ -38,16 +38,16 @@
   border-color: color-mix(in srgb, var(--border) 60%, transparent);
   background: color-mix(in srgb, var(--bg) 92%, #000);
 }
-.pane :is(.messages, .chat-footer, .chat-avatar, .chat-title, .chat-subtitle, .chat-header-model) {
+.pane :is(.messages, .chat-footer, .chat-avatar, .chat-title, .chat-subtitle) {
   transition: opacity 0.2s ease;
 }
 .pane:not(.pane--focused) :is(.messages, .chat-footer) { opacity: 0.45; }
-.pane:not(.pane--focused) :is(.chat-avatar, .chat-title, .chat-subtitle, .chat-header-model) { opacity: 0.6; }
-.pane:not(.pane--focused):hover :is(.messages, .chat-footer, .chat-avatar, .chat-title, .chat-subtitle, .chat-header-model) {
+.pane:not(.pane--focused) :is(.chat-avatar, .chat-title, .chat-subtitle) { opacity: 0.6; }
+.pane:not(.pane--focused):hover :is(.messages, .chat-footer, .chat-avatar, .chat-title, .chat-subtitle) {
   opacity: 0.85;
 }
 @media (prefers-reduced-motion: reduce) {
-  .pane :is(.messages, .chat-footer, .chat-avatar, .chat-title, .chat-subtitle, .chat-header-model) { transition: none; }
+  .pane :is(.messages, .chat-footer, .chat-avatar, .chat-title, .chat-subtitle) { transition: none; }
 }
 
 /* The banner/status-bar inset belongs to the top edge of the window, not to

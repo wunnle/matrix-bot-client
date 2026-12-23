@@ -9,6 +9,7 @@ import type { LinearInfo } from '../lib/linearInfo'
 import { MessageRow, type MessageRowProps } from '../components/chat/MessageRow'
 import ApprovalBar from '../components/ApprovalBar'
 import { AgentActivityBar } from '../components/AgentActivityBar'
+import RoomDetails from '../components/RoomDetails'
 import RoomSidebar, { type RoomOverview } from '../components/RoomSidebar'
 import { AgentRoomRow, InviteTile, SortableRoomCard, SpawnTile } from '../components/RoomList'
 import { agentTree } from '../lib/agentTree'
@@ -425,7 +426,7 @@ export default function DesignLibrary() {
         </Frame>
       </Section>
 
-      <Section title="Room panel" note="The side panel's first tab: an alert when the agent needs you (an approval, a usage-limit pause), its plan (construct-plan), the issue it is working on, and the newest things it made. An approval mid-plan, a longer plan with the issue read from the room name, a pause, and an empty room.">
+      <Section title="Room panel" note="The side panel's first tab: an alert when the agent needs you (an approval, a usage-limit pause), the model and the topic, its plan (construct-plan), the issue it is working on, and the newest things it made. An approval mid-plan, a longer plan with the issue read from the room name, a pause, and an empty room.">
         {OVERVIEW_SAMPLES.map((overview, i) => (
           <Frame key={i} className="dl-shared">
             <RoomSidebar
@@ -445,6 +446,7 @@ export default function DesignLibrary() {
               onBrowserUrl={noop}
               linearSample={LINEAR_SAMPLE}
               overview={overview}
+              details={i < 2 && <RoomDetails model="claude-opus-5-5" topic="agent/room-status" onModel={noop} />}
             />
           </Frame>
         ))}

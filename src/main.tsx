@@ -8,8 +8,10 @@ import App from './App.tsx'
 import { installFrameHandoff } from './lib/frameHandoff'
 import { loadAuth } from './lib/auth'
 import { startPerf } from './lib/perf'
+import { applyTheme, getTheme } from './lib/theme'
 
 startPerf()
+applyTheme(getTheme())
 
 // Signed in: start fetching and compiling the crypto WASM (5 MB) now, so it
 // runs alongside React's first render and the sync store opening instead of

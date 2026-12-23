@@ -10,6 +10,7 @@ import { toggleDebug } from '../lib/debug'
 import { apiUrl } from '../lib/apiUrl'
 import { getConnectionLog } from '../lib/connectionLog'
 import { getHangReport } from '../lib/hangRecorder'
+import { THEMES, getTheme, setTheme, type Theme } from '../lib/theme'
 import { copyTextToClipboard } from '../lib/clipboard'
 
 interface Props {
@@ -121,6 +122,7 @@ export default function Settings({ auth, clientReady, dictationAutoSend, onDicta
     () => (getCachedRooms(auth.userId) ?? []).filter((r) => !isInvite(r) && isShareableRoom(r.roomId)),
     [auth.userId],
   )
+  const [theme, setThemeState] = useState(getTheme)
   const [disabled, setDisabled] = useState<Set<string>>(() => getDisabledShareRooms(auth.userId))
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean | null>(null)
@@ -207,6 +209,11 @@ export default function Settings({ auth, clientReady, dictationAutoSend, onDicta
 
   const shortId = auth.userId.replace(/^@/, '').split(':')[0]
 
+  function chooseTheme(next: Theme) {
+    setTheme(next)
+    setThemeState(next)
+  }
+
   return (
     <div className="settings-screen">
       <h1 className="settings-title">Settings</h1>
@@ -241,6 +248,24 @@ export default function Settings({ auth, clientReady, dictationAutoSend, onDicta
             onChange={toggleNotifications}
           />
         </label>
+      </section>
+
+      <section className="settings-section">
+        <h2 className="settings-section-title">Theme</h2>
+        <div className="app-icon-picker">
+          {THEMES.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              className={`theme-option${theme === id ? ' theme-option--selected' : ''}`}
+              onClick={() => chooseTheme(id)}
+              aria-pressed={theme === id}
+            >
+              <span className={`theme-swatch theme-swatch--${id}`} aria-hidden><i /><i /></span>
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
       </section>
 
       {appIcon && (

@@ -42,7 +42,7 @@
 .settings-section > .settings-row:last-child,
 .settings-section > .settings-action:last-child { padding-bottom: 0; }
 
-.app-icon-picker { display: flex; gap: 16px; }
+.app-icon-picker { display: flex; gap: 20px; padding-top: 8px; }
 .app-icon-option {
   display: flex;
   flex-direction: column;
@@ -61,6 +61,31 @@
 }
 .app-icon-option--selected { color: var(--text); }
 .app-icon-option--selected img { outline-color: var(--accent); }
+
+/* Each swatch is a scrap of chat in its own theme's colours, whichever is on. */
+.theme-option { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
+.theme-option--selected { color: var(--text); }
+.theme-swatch {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  width: 84px;
+  height: 60px;
+  padding: 0 9px;
+  border-radius: 14px;
+  outline: 2px solid var(--border);
+  outline-offset: 3px;
+}
+.theme-option--selected .theme-swatch { outline-color: var(--accent); }
+.theme-swatch i { width: 60%; height: 14px; border-radius: 6px; }
+.theme-swatch i:last-child { width: 48%; align-self: flex-end; }
+.theme-swatch--default { background: #0f0f12; }
+.theme-swatch--default i { background: #22222a; }
+.theme-swatch--default i:last-child { background: #3a3a46; }
+.theme-swatch--black { background: #000; }
+.theme-swatch--black i { background: #17171b; }
+.theme-swatch--black i:last-child { background: #2e2e36; }
 
 .settings-account { display: flex; align-items: center; gap: 14px; }
 .settings-account-avatar {

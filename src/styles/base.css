@@ -1,29 +1,29 @@
 :root {
-  /* True black: an OLED screen turns those pixels off. Depth comes from the
-     raised surfaces and hairlines above it, not from tinting the ground. */
-  --bg: #000;
-  --bg-surface: #101013;
-  --bg-hover: #18181c;
-  --bg-active: #222228;
-  --bg-input: #151519;
-  --border: #26262c;
-  --text: #e6e6ec;
+  --bg: #0f0f12;
+  --bg-sidebar: #15151a;
+  --bg-surface: #16161b;
+  --bg-hover: #1e1e24;
+  --bg-active: #27272f;
+  --bg-input: #1d1d23;
+  --border: #2a2a32;
+  --text: #d6d6de;
   /* One step above --text, for the few things that carry a reply's structure:
      headings and bold lead-ins. The gap is deliberately small — hierarchy in a
      chat column comes from size and space, and a second bright colour would
      just make body text look dimmed. */
-  --text-strong: #f6f6fa;
-  --text-muted: #84848f;
-  --text-faint: #4c4c56;
+  --text-strong: #ebebf1;
+  --text-muted: #7f7f8c;
+  --text-faint: #494954;
   /* No hue of its own: in a chat, colour belongs to an agent (--agent-tint) or
      to a state (below). Text on it is --on-accent. */
-  --accent: #e6e6ee;
-  --accent-hover: #fff;
-  --accent-dim: rgba(255, 255, 255, 0.13);
-  --on-accent: #000;
-  --own-bubble: #34343f;
-  --own-bubble-text: #f4f4fa;
-  --other-bubble: #17171c;
+  --accent: #cdcdd7;
+  --accent-hover: #e4e4ec;
+  --accent-dim: rgba(255, 255, 255, 0.11);
+  --on-accent: #0f0f12;
+  --own-bubble: #30303a;
+  --own-bubble-text: #e2e2ea;
+  --other-bubble: #19191f;
+  --agent-tint-alpha: 0.13;
   --danger: #e05c5c;
   /* Agent state on the room grid: iOS system hues, the orange and green taken
      darker so the white glyph on them still reads. */
@@ -42,6 +42,30 @@
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+}
+/* True black (Settings → Theme, src/lib/theme.ts): an OLED screen turns those
+   pixels off. Depth comes from hairlines and barely raised surfaces, and text
+   sits lower than on the default ground, which black would make glare. */
+:root[data-theme="black"] {
+  --bg: #000;
+  --bg-sidebar: #000;
+  --bg-surface: #0e0e11;
+  --bg-hover: #151519;
+  --bg-active: #1e1e23;
+  --bg-input: #121215;
+  --border: #212126;
+  --text: #cbcbd3;
+  --text-strong: #e2e2e8;
+  --text-muted: #777782;
+  --text-faint: #45454e;
+  --accent: #c6c6d0;
+  --accent-hover: #dedee6;
+  --accent-dim: rgba(255, 255, 255, 0.1);
+  --on-accent: #000;
+  --own-bubble: #26262d;
+  --own-bubble-text: #d8d8e0;
+  --other-bubble: #101013;
+  --agent-tint-alpha: 0.11;
 }
 /* More room for the agent rows' previews once the window can spare it. */
 @media (min-width: 1100px) { :root { --sidebar-width: 320px; --chat-desktop-width: 720px; } }

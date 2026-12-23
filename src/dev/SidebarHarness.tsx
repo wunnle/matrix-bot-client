@@ -3,6 +3,7 @@ import ModelMenu from '../components/ModelMenu'
 import RoomDetails from '../components/RoomDetails'
 import RoomSidebar, { type RoomOverview, type SidebarTab } from '../components/RoomSidebar'
 import { collectRoomMedia } from '../lib/roomMedia'
+import { useEdgeSwipes, useSwipe } from '../hooks/useSwipe'
 import type { Message } from '../types'
 
 // Dev only (main.tsx mounts it for ?sidebar under `vite`): the side panel
@@ -57,16 +58,19 @@ export default function SidebarHarness() {
     const timer = setTimeout(() => setMotion(null), 500)
     return () => clearTimeout(timer)
   }, [motion])
+  const [listOpen, setListOpen] = useState(false)
+  const listSwipe = useSwipe((direction) => { if (direction === 'left') setListOpen(false) })
+  const edgeSwipes = useEdgeSwipes({ onLeftEdge: () => setListOpen(true), onRightEdge: () => { if (!open) toggle() } })
   const unseen = !open && params.has('unseen')
   const shell = (
     <div className="chat-shell" style={layout ? undefined : { height: '100vh' }}>
       {frozen && (
         <style>{`.room-sidebar--${frozen} { animation-play-state: paused; animation-delay: -${Number(params.get('t') ?? 0)}ms; }`}</style>
       )}
-      <div className="chat-view">
+      <div className="chat-view" {...edgeSwipes}>
         <div className="chat-header">
           <div className="chat-header-inner">
-            <button className="back">←</button>
+            <button className="back" onClick={() => setListOpen(true)}>←</button>
             <div className="chat-avatar chat-avatar-fallback">B</div>
             <div className="chat-header-info">
               <span className="chat-title">Sidebar polish</span>
@@ -153,11 +157,12 @@ export default function SidebarHarness() {
   if (!layout) return shell
   // The app's frame around it, as RoomsLayout draws it: the room list, then the room.
   return (
-    <div className="layout room-open">
+    <div className={`layout room-open${listOpen ? ' room-list-open' : ''}`}>
       <div className="layout-body">
-        <aside className="sidebar">
+        <aside className="sidebar" {...listSwipe}>
           <div style={{ padding: 16, color: 'var(--text-muted)' }}>Room list</div>
         </aside>
+        <div className="room-list-backdrop" onClick={() => setListOpen(false)} aria-hidden="true" />
         <main className="main">{shell}</main>
       </div>
     </div>

@@ -23,6 +23,8 @@ import { startPresenceHeartbeat, setActiveRoom } from '../lib/presence'
 import { clearRoomNotifications } from '../lib/clearRoomNotifications'
 import { apiUrl } from '../lib/apiUrl'
 import { JANE_ROOM_ID } from '../lib/voice/agents'
+import { useSwipe } from '../hooks/useSwipe'
+import { ROOM_LIST_FLOATS_QUERY } from '../lib/layoutWidths'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
 import {
@@ -209,10 +211,13 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     }
   }
 
+  // Whether the floating room list is out (see listFloats).
+  const [listOpen, setListOpen] = useState(false)
   // `eventId`: scroll to and flash that message once the room is open (⌘K hits).
   // In a split, a room you pick goes into the focused pane (or, if it is
   // already in one, focuses that pane); the other pane stays.
   const handleSelectRoom = useCallback((id: string, name: string, eventId?: string) => {
+    setListOpen(false)
     setRoomNames((prev) => (prev[id] === name ? prev : { ...prev, [id]: name }))
     lastBack = null
     const current = panesRef.current
@@ -346,6 +351,24 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     navigate('/rooms', { replace: true })
   }, [navigate, closePane])
   const closeFocusedRoom = useCallback(() => handleBack(), [handleBack])
+
+  // On half an iPad the room list floats over the open room: ← or a swipe from
+  // the left edge brings it in; picking a room, a tap beside it or a swipe back
+  // puts it away.
+  const listFloats = useMediaQuery(ROOM_LIST_FLOATS_QUERY)
+  const listShown = listOpen && listFloats && !!activeRoomId
+  const showRoomList = useCallback(() => {
+    // The keyboard would otherwise stay up over the list.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    setListOpen(true)
+  }, [])
+  const hideRoomList = useCallback(() => setListOpen(false), [])
+  const listSwipe = useSwipe((direction) => { if (direction === 'left') hideRoomList() })
+  const [listRoom, setListRoom] = useState(activeRoomId)
+  if (listRoom !== activeRoomId) {
+    setListRoom(activeRoomId)
+    setListOpen(false)
+  }
 
   const fetchIntent = useCallback(() => {
     const secret = intentCredential()
@@ -622,7 +645,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   }, [clientReady, goToRoom])
 
   return (
-    <div className={`layout ${activeRoomId ? 'room-open' : ''}`}>
+    <div className={`layout ${activeRoomId ? 'room-open' : ''}${listShown ? ' room-list-open' : ''}`}>
       <UpdateBanner />
       <ConnectionBanner />
       {activeRoomId && toasts.length > 0 && (
@@ -635,7 +658,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
         />
       )}
       <div className="layout-body">
-        <aside className="sidebar">
+        <aside className="sidebar" {...(listShown ? listSwipe : undefined)}>
           {/* The room list stays mounted behind the other tabs: it is what
               starts the client and holds the sync listeners. */}
           <div className="tab-pane" hidden={tab !== 'chats'}>
@@ -665,6 +688,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
           )}
           <TabBar active={tab} onSelect={handleSelectTab} gauge={gauge} />
         </aside>
+        <div className="room-list-backdrop" onClick={hideRoomList} aria-hidden="true" />
 
         <main
           ref={mainRef}
@@ -686,6 +710,7 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
                     roomName={getRoomName(id)}
                     userId={auth.userId}
                     onBack={handleBack}
+                    onShowRooms={listFloats ? showRoomList : undefined}
                     dictationAutoSend={dictationAutoSend}
                   />
                 </div>

@@ -9,6 +9,7 @@ import { threadMd } from '../lib/threadMarkdown'
 import { sanitizeHtml } from '../lib/sanitizeHtml'
 import ArtifactPreview from './ArtifactPreview'
 import BrowserPanel from './BrowserPanel'
+import { useSwipe } from '../hooks/useSwipe'
 import { PANEL_BESIDE_QUERY } from '../lib/layoutWidths'
 
 // Brand marks (Simple Icons), drawn in the text colour.
@@ -223,21 +224,9 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
     if (e.key === 'ArrowRight') { e.preventDefault(); setWidth(clampWidth(current - step), true) }
   }
 
-  // Over the chat (a sheet on the phone, floating on half an iPad), a swipe to
-  // the right puts it away.
-  // Not from inside a page, which keeps its own touches.
-  const swipeRef = useRef<{ x: number; y: number } | null>(null)
-  const onSwipeStart = (e: React.TouchEvent) => {
-    swipeRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
-  }
-  const onSwipeEnd = (e: React.TouchEvent) => {
-    const start = swipeRef.current
-    swipeRef.current = null
-    if (!start || window.matchMedia(PANEL_BESIDE_QUERY).matches) return
-    const dx = e.changedTouches[0].clientX - start.x
-    const dy = Math.abs(e.changedTouches[0].clientY - start.y)
-    if (dx > 80 && dy < 60) onClose()
-  }
+  // A swipe to the right puts it away. Not from inside a page, which keeps its
+  // own touches.
+  const swipeAway = useSwipe((direction) => { if (direction === 'right') onClose() })
   // Links by site, sites in order of their newest link.
   const linkGroups = useMemo(() => {
     const groups = new Map<string, RoomLink[]>()
@@ -382,8 +371,7 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
       style={widths[mode] ? ({ '--room-sidebar-width': `${widths[mode]}px` } as React.CSSProperties) : undefined}
       aria-label="Shared in this room"
       aria-hidden={motion === 'out' || undefined}
-      onTouchStart={onSwipeStart}
-      onTouchEnd={onSwipeEnd}
+      {...swipeAway}
       // Its own slide only, not one bubbling up from inside.
       onAnimationEnd={(e) => { if (e.target === e.currentTarget) onMotionEnd?.() }}
     >

@@ -57,6 +57,7 @@ import ModelMenu from './ModelMenu'
 import RoomDetails from './RoomDetails'
 import { ONE_COLUMN_QUERY, PANEL_BESIDE_QUERY } from '../lib/layoutWidths'
 import { useMediaQuery } from '../hooks/useMediaQuery'
+import { useEdgeSwipes } from '../hooks/useSwipe'
 import { artifactIdOf, parseArtifact } from '../lib/artifact'
 import { parseBrowserPage, roomEntry, storedPage, storePage } from '../lib/browser'
 import { useRoomHomePage } from '../hooks/useRoomHomePage'
@@ -108,6 +109,8 @@ interface Props {
   config?: RoomConfig
   userId: string
   onBack: (roomId: string) => void
+  /** Brings the room list over the room, where it floats; without it ← goes back. */
+  onShowRooms?: () => void
   /** In a split view: this pane's number from 0, its agent's state for the
       header, and the pane's own controls. Absent otherwise. */
   paneIndex?: number
@@ -194,9 +197,10 @@ function SortablePill({ pill, onActivate }: { pill: string; onActivate: () => vo
   )
 }
 
-function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config, userId, onBack: onBackProp, dictationAutoSend, paneIndex, paneStatus, onPaneMaximize, onPaneClose }: Props) {
+function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config, userId, onBack: onBackProp, onShowRooms, dictationAutoSend, paneIndex, paneStatus, onPaneMaximize, onPaneClose }: Props) {
   const isFocused = isFocusedProp ?? isActive
   const onBack = () => onBackProp(roomId)
+  const showRooms = onShowRooms ?? onBack
   const client = getClient()
   // Read inside the timeline listener, which must not re-subscribe whenever
   // the active room changes.
@@ -422,8 +426,6 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const [attachMenuRoom, setAttachMenuRoom] = useState<string | null>(null)
   const attachMenuOpen = attachMenuRoom === roomId
   const autoSendToMessage = useRef<((t: string) => void) | null>(null)
-  const touchStartX = useRef<number | null>(null)
-  const touchStartY = useRef<number | null>(null)
 
   useEffect(() => {
     setPinnedExpanded(true)
@@ -1718,29 +1720,12 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     }
   }
 
-  function handleTouchStart(e: React.TouchEvent) {
-    touchStartX.current = e.touches[0].clientX
-    touchStartY.current = e.touches[0].clientY
-  }
-
-  function handleTouchEnd(e: React.TouchEvent) {
-    if (touchStartX.current === null || touchStartY.current === null) return
-    const dx = e.changedTouches[0].clientX - touchStartX.current
-    const dy = Math.abs(e.changedTouches[0].clientY - touchStartY.current)
-    // Right swipe from left edge: dx > 60px, not too vertical, started within 40px of left edge
-    if (enableSwipeBack && dx > 60 && dy < 80 && touchStartX.current < 40) {
-      onBack()
-    }
-    // Left swipe from the right edge opens the side panel (on Artifacts when
-    // the room has any), except where it is a column beside the chat. No
-    // browser owns this edge the way it owns the left one, beyond Safari's
-    // rarely-used "forward", so it is on in the browser too.
-    if (dx < -60 && dy < 80 && touchStartX.current > window.innerWidth - 32 && !window.matchMedia(PANEL_BESIDE_QUERY).matches) {
-      toggleSidebar(true)
-    }
-    touchStartX.current = null
-    touchStartY.current = null
-  }
+  const edgeSwipes = useEdgeSwipes({
+    onLeftEdge: enableSwipeBack ? showRooms : undefined,
+    // No browser owns the right edge the way it owns the left one, beyond
+    // Safari's rarely-used "forward", so this one is on in the browser too.
+    onRightEdge: () => { if (!showSidebar) toggleSidebar(true) },
+  })
 
   const copyMessage = useCallback((body: string) => {
     void copyTextToClipboard(body).then(() => showToast('Copied'))
@@ -2155,8 +2140,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     <div className="chat-shell">
     <div
       className={`chat-view${pageShown ? ' chat-view--page' : ''}${pageOwnInput ? ' chat-view--own-input' : ''}`}
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
+      {...edgeSwipes}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
@@ -2171,7 +2155,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       )}
       <div className="chat-header">
         <div className="chat-header-inner">
-          <button className="back" onClick={onBack}>←</button>
+          <button className="back" onClick={showRooms}>←</button>
           {paneIndex !== undefined && (
             <span className="pane-key" title={`${MOD_KEY}${paneIndex + 1} focuses this pane`}>{MOD_KEY === '⌘' ? '⌘' : 'Ctrl '}{paneIndex + 1}</span>
           )}

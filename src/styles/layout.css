@@ -132,3 +132,35 @@
     inset: 0;
   }
 }
+
+/* Half an iPad: still one column, but the room list floats over the open room
+   instead of replacing it (RoomsLayout). Its width and layer change only while
+   it is out of sight, so closing waits for the slide to finish. */
+.room-list-backdrop { display: none; }
+@media (min-width: 561px) and (max-width: 700px) {
+  .layout.room-open .sidebar {
+    transition: transform 0.25s ease, width 0s 0.25s, z-index 0s 0.25s;
+  }
+  .layout.room-open.room-list-open .sidebar {
+    width: 320px;
+    right: auto;
+    z-index: 150;
+    transform: none;
+    box-shadow: 12px 0 40px rgba(0, 0, 0, 0.45);
+    transition: transform 0.25s ease;
+  }
+  .room-list-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 149;
+    background: rgba(0, 0, 0, 0.35);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+  }
+  .room-list-open .room-list-backdrop { opacity: 1; pointer-events: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .layout.room-open .sidebar, .room-list-backdrop { transition: none; }
+}

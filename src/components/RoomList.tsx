@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import * as sdk from 'matrix-js-sdk'
-import { DndContext, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type Modifier } from '@dnd-kit/core'
+import { DndContext, MouseSensor, TouchSensor, closestCenter, useDraggable, useSensor, useSensors, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import type { AuthState } from '../types'
@@ -26,7 +26,7 @@ import type { RoomNotification } from '../hooks/useRoomNotifications'
 import CommandPalette, { type Command } from './CommandPalette'
 import { MOD_KEY, isPaletteShortcut } from '../lib/paletteKeys'
 import { LINEAR_INDEX_EVENT, parseLinearIndex } from '../hooks/useLinearIndex'
-import { ROOM_DRAG_TYPE } from '../lib/panes'
+import { ROOM_DRAG_TYPE, type RoomDragOut } from '../lib/panes'
 import type { Tab } from './TabBar'
 import { searchLoadedMessages, shortWhen } from '../lib/messageSearch'
 
@@ -49,6 +49,8 @@ interface Props {
   /** Open a room beside the current one. Only given where a split can show
       (a wide screen); it also makes rows draggable onto the chat area. */
   onOpenBeside?: (roomId: string, roomName: string) => void
+  /** Carries a room out to the chat area by touch, where a split can show. */
+  dragOut?: RoomDragOut
   /** Told which rooms' agents are paused on you, whenever that changes. */
   onNeedsYouChange?: (rooms: Record<string, NeedsYou>) => void
 }
@@ -148,9 +150,13 @@ export const AgentRoomRow = memo(function AgentRoomRow({ room, isActive, avatar,
   const unread = room.unreadCount > 0 || hasNotification
   const status = agent && agentStatusLabel(agent)
   const depth = room.agentTreeDepth ?? 0
+  // Only starts inside a DndContext with sensors, i.e. where a split can show.
+  const { listeners, setNodeRef, isDragging } = useDraggable({ id: room.roomId })
   return (
     <button
-      className={`room-row${isActive ? ' active' : ''}${unread ? ' room-row--unread' : ''}`}
+      ref={setNodeRef}
+      {...listeners}
+      className={`room-row${isDragging ? ' room-row--lifted' : ''}${isActive ? ' active' : ''}${unread ? ' room-row--unread' : ''}`}
       style={depth ? { '--tree-depth': depth } as CSSProperties : undefined}
       onClick={selectHandler(room, onSelect, onOpenBeside)}
       {...dragOutProps(room, !!onOpenBeside)}
@@ -301,6 +307,7 @@ export default function RoomList({
   activeRoomIds,
   paneRooms,
   onOpenBeside,
+  dragOut,
   onNeedsYouChange,
 }: Props) {
   const cached = getCachedRooms(auth.userId)
@@ -431,6 +438,49 @@ export default function RoomList({
     useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 400, tolerance: 8 } }),
   )
+
+  // Agent rows aren't reordered, only carried out to the chat area. A mouse has
+  // its native drag for that (dragOutProps) wherever onOpenBeside is given.
+  const rowTouch = useSensor(TouchSensor, { activationConstraint: { delay: 400, tolerance: 8 } })
+  const rowMouse = useSensor(MouseSensor, { activationConstraint: { distance: 8 } })
+  const rowSensors = useSensors(dragOut ? rowTouch : null, dragOut && !onOpenBeside ? rowMouse : null)
+
+  // dnd-kit's own coordinates are held to the row and follow its scrolling, so
+  // where the finger really is comes from the events themselves.
+  const dragPoint = useRef({ x: 0, y: 0 })
+  const stopFollowing = useRef<(() => void) | null>(null)
+  const [draggedOut, setDraggedOut] = useState(false)
+  useEffect(() => () => stopFollowing.current?.(), [])
+  function followDrag({ active, activatorEvent }: DragStartEvent, isTile: boolean) {
+    hapticPress()
+    const room = joinedRooms.find((r) => r.roomId === active.id)
+    if (!dragOut || !room) return
+    const carried = { roomId: room.roomId, name: room.name, avatar: roomAvatars[room.roomId]?.url }
+    const follow = (e: Event) => {
+      const at = 'touches' in e ? (e as TouchEvent).touches[0] : (e as MouseEvent)
+      if (!at) return
+      dragPoint.current = { x: at.clientX, y: at.clientY }
+      setDraggedOut(dragOut.move(carried, at.clientX, at.clientY, isTile))
+    }
+    follow(activatorEvent)
+    window.addEventListener('touchmove', follow, { capture: true, passive: true })
+    window.addEventListener('mousemove', follow, true)
+    stopFollowing.current = () => {
+      window.removeEventListener('touchmove', follow, true)
+      window.removeEventListener('mousemove', follow, true)
+      stopFollowing.current = null
+      setDraggedOut(false)
+    }
+  }
+  function cancelDrag() {
+    stopFollowing.current?.()
+    dragOut?.cancel()
+  }
+  /** Whether the room was let go over the chat area, which opened it there. */
+  function dropOut(roomId: string | number): boolean {
+    stopFollowing.current?.()
+    return dragOut?.drop(String(roomId), dragPoint.current.x, dragPoint.current.y) ?? false
+  }
 
   useEffect(() => {
     fetchJoinedRooms(auth)
@@ -814,6 +864,7 @@ export default function RoomList({
 
   function handleDragEnd(event: { active: { id: string | number }, over: { id: string | number } | null }) {
     const { active, over } = event
+    if (dropOut(active.id)) return
     if (!over || active.id === over.id) return
     setRooms((prev) => {
       const oldIndex = prev.findIndex(r => r.roomId === active.id)
@@ -943,7 +994,7 @@ export default function RoomList({
 
           {inviteError && <p className="error">{inviteError}</p>}
 
-          <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={roomsInARow ? ALONG_THE_ROW : undefined} onDragStart={hapticPress} onDragEnd={handleDragEnd}>
+          <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={roomsInARow ? ALONG_THE_ROW : undefined} autoScroll={!draggedOut} onDragStart={(e) => followDrag(e, true)} onDragCancel={cancelDrag} onDragEnd={handleDragEnd}>
             <SortableContext items={tileRooms.map(r => r.roomId)} strategy={rectSortingStrategy}>
               <div className="room-grid">
                 {tileRooms.map((room) => (
@@ -972,6 +1023,7 @@ export default function RoomList({
               </div>
             </SortableContext>
           </DndContext>
+          <DndContext sensors={rowSensors} autoScroll={false} onDragStart={(e) => followDrag(e, false)} onDragCancel={cancelDrag} onDragEnd={(e) => dropOut(e.active.id)}>
           {(agentRooms.length > 0 || canSpawn) && (
             <section className="room-rows" aria-label="Agents">
               <div className="room-rows-head">
@@ -1061,6 +1113,7 @@ export default function RoomList({
               ))}
             </section>
           )}
+          </DndContext>
           {askingSpawn && (
             <SpawnSheet
               provider={askingSpawn}

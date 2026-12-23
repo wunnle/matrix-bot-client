@@ -72,6 +72,16 @@
   transform: translate(-50%, -50%);
   transition: background 0.15s, height 0.15s;
 }
+/* 8px is a mouse's width. A finger gets 36 to grab, and more to see. */
+@media (pointer: coarse) {
+  .pane-divider { z-index: 2; }
+  .pane-divider::before {
+    content: '';
+    position: absolute;
+    inset: 0 -14px;
+  }
+  .pane-divider::after { width: 5px; height: 48px; border-radius: 3px; background: var(--text-faint); }
+}
 .pane-divider:hover::after,
 .pane-resizing .pane-divider::after {
   background: var(--accent);
@@ -83,12 +93,58 @@
   user-select: none !important;
 }
 
+/* A room lifted out of the list by touch, riding just above the finger. */
+.room-carried {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 200;
+  pointer-events: none;
+}
+.room-carried-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 240px;
+  padding: 8px 14px 8px 8px;
+  border-radius: 16px;
+  background: var(--bg-active);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, calc(-100% - 12px));
+}
+.room-carried-card img,
+.room-carried-letter {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  object-fit: cover;
+}
+.room-carried-letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-hover);
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.room-carried-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Pane header additions */
 .pane-key {
   flex-shrink: 0;
   font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--text-muted);
 }
+/* No keys to press there, and the room's name needs the width. */
+@media (pointer: coarse) { .pane-key { display: none; } }
 .pane--focused .pane-key { color: var(--accent); }
 
 .chat-title-row {
@@ -196,4 +252,6 @@
   font-weight: 600;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
 }
+/* Above where the finger and the card it carries usually are. */
+.pane-drop--carried .pane-drop-zone { align-items: flex-start; padding-top: 72px; }
 .pane-drop-label .material-symbols-outlined { font-size: 20px; }

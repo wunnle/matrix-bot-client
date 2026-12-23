@@ -28,13 +28,17 @@ export interface ApprovalCard {
   reason?: string
   /** The subagent type that made the call ("… from the Explore subagent?"), when not the main agent. */
   agent?: string
+  /** The agent's own line on what the call does, as plain text. */
+  explanation?: string
 }
 
 export function parseApprovalCard(body: string): ApprovalCard | null {
   const head = /^\s*🔐\s*Approve\s+`([^`]+)`(?: from the (\S+) subagent)?/.exec(body)
   if (!head) return null
   const reason = /(?:auto mode won't answer this one|flagged)\s*[—-]\s*([^)]+)\)/.exec(body)?.[1]?.trim()
-  return { tool: head[1], target: cardTarget(body), reason, agent: head[2] }
+  // Drops the escapes the bot puts before markdown characters (cardDescription).
+  const explanation = approvalExplanation(body)?.replace(/\\([`*_~<>\\[\]])/g, '$1')
+  return { tool: head[1], target: cardTarget(body), reason, agent: head[2], explanation }
 }
 
 /**

@@ -403,7 +403,7 @@ export default function DesignLibrary() {
       <Section title="Approval bar" note="Stands in for the pills while an agent waits on a tool approval.">
         <Frame className="dl-footer">
           <ApprovalBar
-            card={{ tool: 'Bash', target: 'git push origin main', reason: 'Pushes to the shared main branch' }}
+            card={{ tool: 'Bash', target: 'git push origin main', reason: 'Pushes to the shared main branch', explanation: 'Push the merged fix to main and wait for the deploy' }}
             approve="Approve"
             deny="Deny"
             always="Always allow"

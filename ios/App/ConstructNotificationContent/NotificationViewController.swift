@@ -19,6 +19,8 @@ class NotificationViewController: UIViewController, UNNotificationContentExtensi
     private let actionsStack = UIStackView()
     private let container = UIStackView()
     private var roomId: String?
+    // The thread the message was in, so a tapped answer goes there too.
+    private var threadId: String?
 
     // Shared with the app via the App Group so this extension can read the
     // intent secret and send a quick reply without opening the app.
@@ -94,6 +96,7 @@ class NotificationViewController: UIViewController, UNNotificationContentExtensi
 
         // Quick-reply chips: bender's [[CTA]] labels, sent as one-tap buttons.
         roomId = info["roomId"] as? String
+        threadId = info["threadId"] as? String
         actionsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let actions = (info["actions"] as? [String])?.prefix(3) ?? []
         for action in actions {
@@ -134,9 +137,11 @@ class NotificationViewController: UIViewController, UNNotificationContentExtensi
         let apiBase = suite?.string(forKey: Shared.apiBase) ?? Shared.defaultApiBase
         let room = (roomId?.isEmpty == false ? roomId : nil)
             ?? suite?.string(forKey: Shared.room) ?? Shared.defaultRoom
+        var fields = ["room": room, "text": text, "source": "notification"]
+        // A thread only exists in its own room, never in the default one.
+        if room == roomId, let threadId, !threadId.isEmpty { fields["threadId"] = threadId }
         guard let url = URL(string: "\(apiBase)/api/send-message"),
-              let payload = try? JSONSerialization.data(withJSONObject:
-                ["room": room, "text": text, "source": "notification"]) else { return }
+              let payload = try? JSONSerialization.data(withJSONObject: fields) else { return }
 
         // Disable the row so a double-tap can't double-send.
         actionsStack.arrangedSubviews.forEach { ($0 as? UIButton)?.isEnabled = false }

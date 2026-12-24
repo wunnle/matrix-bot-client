@@ -216,7 +216,10 @@ final class NotificationActionRouter: NSObject, UNUserNotificationCenterDelegate
             return
         }
 
-        let room = response.notification.request.content.userInfo["roomId"] as? String
+        let info = response.notification.request.content.userInfo
+        let room = info["roomId"] as? String
+        // Set when the message was in a thread (threadIdOf in api/_push.js).
+        let threadId = info["threadId"] as? String
         let text = textResponse.userText
 
         // The action handler gets a limited window; keep the app alive across
@@ -228,7 +231,7 @@ final class NotificationActionRouter: NSObject, UNUserNotificationCenterDelegate
         }
 
         Task {
-            await Self.sendReply(text: text, room: room)
+            await Self.sendReply(text: text, room: room, threadId: threadId)
             if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
             await MainActor.run {
                 self.forward(center, didReceive: response, completionHandler: completionHandler)
@@ -272,14 +275,16 @@ final class NotificationActionRouter: NSObject, UNUserNotificationCenterDelegate
 
     /// Same route the Shortcut path uses — `IntentConfig` values the app
     /// persisted to UserDefaults, posted with the intent secret.
-    private static func sendReply(text: String, room: String?) async {
+    private static func sendReply(text: String, room: String?, threadId: String?) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let d = IntentConfig.defaults
         // Only set once the app has run; a reply before first launch is dropped.
         guard let secret = d.string(forKey: IntentConfig.secret), !secret.isEmpty else { return }
         let target = room ?? d.string(forKey: IntentConfig.room) ?? "!DpRWqhWOHJAxyvjOGI:matrix.org"
-        await sendRoomText(room: target, text: trimmed, source: "notification", secret: secret)
+        // A thread only exists in its own room, never in the default one.
+        await sendRoomText(room: target, text: trimmed, source: "notification",
+                           threadId: room == nil ? nil : threadId, secret: secret)
         InboxStore.remove(roomId: target, answered: true)
     }
 }
@@ -835,7 +840,7 @@ private func matrixServerName(_ id: String) -> String? {
 /// Lobby voice overlay waits for replies after it), nil otherwise.
 @discardableResult
 func sendRoomText(room rawRoom: String, text: String, source: String,
-                  activityId: String? = nil, secret: String) async -> String? {
+                  activityId: String? = nil, threadId: String? = nil, secret: String) async -> String? {
     let d = IntentConfig.defaults
     let room = rawRoom.removingPercentEncoding ?? rawRoom
     let activity = activityId.flatMap { !$0.isEmpty && $0.count <= 64 ? $0 : nil }
@@ -857,6 +862,15 @@ func sendRoomText(room rawRoom: String, text: String, source: String,
             "com.construct.source": source,
         ]
         if let activity { event["com.construct.activity_id"] = activity }
+        if let threadId, !threadId.isEmpty {
+            let relation: [String: Any] = [
+                "rel_type": "m.thread",
+                "event_id": threadId,
+                "is_falling_back": true,
+                "m.in_reply_to": ["event_id": threadId],
+            ]
+            event["m.relates_to"] = relation
+        }
         let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         let base = homeserver.hasSuffix("/") ? String(homeserver.dropLast()) : homeserver
         guard let encRoom = room.addingPercentEncoding(withAllowedCharacters: unreserved),
@@ -877,6 +891,7 @@ func sendRoomText(room rawRoom: String, text: String, source: String,
     let apiBase = d.string(forKey: IntentConfig.apiBase) ?? "https://construct.kafagoz.com"
     var body: [String: Any] = ["room": room, "text": text, "source": source]
     if let activity { body["activityId"] = activity }
+    if let threadId, !threadId.isEmpty { body["threadId"] = threadId }
     _ = await intentPost("\(apiBase)/api/send-message", secret: secret, body: body)
     return nil
 }

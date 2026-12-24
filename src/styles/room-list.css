@@ -69,6 +69,37 @@
   .room-grid .room-card-name { font-size: 11.5px; }
 }
 
+/* Around the tiles, for the arrows pointing at badges scrolled out of sight
+   (RoomStrip). Centred on the avatars: 8px row + 6px tile padding + half of 54. */
+.room-strip { position: relative; flex-shrink: 0; min-width: 0; }
+.room-strip-arrow {
+  position: absolute;
+  top: 24px;
+  z-index: 2;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  /* A step above the letter tiles it floats over. */
+  background: color-mix(in srgb, var(--bg-active) 86%, #fff);
+  box-shadow: 0 0 0 1px var(--border), 0 2px 10px rgba(0, 0, 0, 0.55);
+  color: var(--text-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+/* A finger's worth of target around the small disc. */
+.room-strip-arrow::after { content: ''; position: absolute; inset: -5px; }
+.room-strip-arrow:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.room-strip-arrow--left { left: 6px; }
+.room-strip-arrow--right { right: 6px; }
+.room-strip-arrow .room-card-badge { top: -9px; }
+.room-strip-arrow .room-card-badge--unread { top: -2px; right: -2px; }
+.room-strip-arrow--left .room-card-badge { right: auto; left: -5px; }
+.room-strip-arrow--left .room-card-badge--unread { left: -2px; }
+
 /* An invite is the room tile it will become, faded until accepted. */
 .room-card--invite { opacity: 0.45; }
 .room-card--invite:disabled { cursor: progress; }

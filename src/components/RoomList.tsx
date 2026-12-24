@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import * as sdk from 'matrix-js-sdk'
 import { DndContext, MouseSensor, TouchSensor, closestCenter, useDraggable, useSensor, useSensors, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
@@ -114,21 +114,23 @@ export const SortableRoomCard = memo(function SortableRoomCard({ room, isActive,
     transition,
     opacity: isDragging ? 0.5 : undefined,
   }
+  const unread = room.unreadCount > 0 || hasNotification
   return (
     <button
       ref={setNodeRef}
       style={style}
       {...attributes}
+      data-badge={badgeKind(agent, room.notice, unread)}
       className={`room-card${isActive ? ' active' : ''}`}
       onClick={selectHandler(room, onSelect, onOpenBeside)}
       {...dragOutProps(room, !!onOpenBeside)}
       aria-description={
-        (agent && agentStatusLabel(agent)) ?? (room.notice ? noticeLabel(room.notice) : room.unreadCount > 0 || hasNotification ? 'Unread' : undefined)
+        (agent && agentStatusLabel(agent)) ?? (room.notice ? noticeLabel(room.notice) : unread ? 'Unread' : undefined)
       }
     >
       <div className="room-card-avatar" {...listeners}>
         {avatar ? <img src={avatar} alt="" /> : <span>{roomInitial(room.name)}</span>}
-        <RoomCardBadge agent={agent} notice={room.notice} unread={room.unreadCount > 0 || hasNotification} />
+        <RoomCardBadge agent={agent} notice={room.notice} unread={unread} />
       </div>
       <div className="room-card-name">{room.name}</div>
       <PaneBadge n={paneNumber} />
@@ -254,16 +256,99 @@ function RoomCardBadge({ agent, notice, unread }: { agent?: RoomAgentState; noti
       </span>
     )
   }
-  const kind = agent && agent.kind !== 'idle' ? agent.kind : notice
-  if (kind) {
-    return (
-      <span className={`room-card-badge room-card-badge--${kind}`} aria-hidden>
-        <svg viewBox="0 0 24 24">{BADGE_ICON[kind]}</svg>
-      </span>
-    )
+  const kind = badgeKind(agent, notice, unread)
+  return kind ? <BadgeMark kind={kind} /> : null
+}
+
+type StripBadge = BadgeKind | 'unread'
+
+/** What a tile's badge asks you to look at. Undefined while the agent works:
+ *  that badge is only a progress ring. */
+function badgeKind(agent: RoomAgentState | undefined, notice: RoomNotice | undefined, unread: boolean): StripBadge | undefined {
+  if (agent?.kind === 'working') return undefined
+  return (agent && agent.kind !== 'idle' ? agent.kind : notice) ?? (unread ? 'unread' : undefined)
+}
+
+function BadgeMark({ kind }: { kind: StripBadge }) {
+  return (
+    <span className={`room-card-badge room-card-badge--${kind}`} aria-hidden>
+      {kind !== 'unread' && <svg viewBox="0 0 24 24">{BADGE_ICON[kind]}</svg>}
+    </span>
+  )
+}
+
+// Most urgent first: the one badge an arrow has room for.
+const STRIP_URGENCY: StripBadge[] = ['approval', 'important', 'question', 'blocked', 'update', 'unread']
+type StripSide = 'left' | 'right'
+
+/** Badged tiles scrolled out past each edge, nearest first. */
+function hiddenTiles(strip: HTMLElement): Record<StripSide, HTMLElement[]> {
+  const hidden: Record<StripSide, HTMLElement[]> = { left: [], right: [] }
+  const box = strip.getBoundingClientRect()
+  if (box.width === 0) return hidden // behind another tab
+  for (const tile of strip.querySelectorAll<HTMLElement>('[data-badge]')) {
+    const badge = tile.querySelector('.room-card-badge')?.getBoundingClientRect()
+    if (!badge) continue
+    const middle = badge.left + badge.width / 2
+    if (middle > box.right) hidden.right.push(tile)
+    else if (middle < box.left) hidden.left.unshift(tile)
   }
-  if (unread) return <span className="room-card-badge room-card-badge--unread" aria-hidden />
-  return null
+  return hidden
+}
+
+function topBadge(tiles: HTMLElement[]): StripBadge | undefined {
+  return STRIP_URGENCY.find((kind) => tiles.some((t) => t.dataset.badge === kind))
+}
+
+/** The room tiles. Where they are one row that scrolls sideways, an arrow at
+ *  either edge says a badge is out of sight there; tapping goes to the nearest. */
+export function RoomStrip({ children }: { children: ReactNode }) {
+  const stripRef = useRef<HTMLDivElement>(null)
+  const [left, setLeft] = useState<StripBadge>()
+  const [right, setRight] = useState<StripBadge>()
+
+  const measure = useCallback(() => {
+    if (!stripRef.current) return
+    const hidden = hiddenTiles(stripRef.current)
+    setLeft(topBadge(hidden.left))
+    setRight(topBadge(hidden.right))
+  }, [])
+
+  // Every render: the tiles, their order and their badges come in as children.
+  useLayoutEffect(measure)
+  useEffect(() => {
+    const strip = stripRef.current
+    if (!strip) return
+    const observer = new ResizeObserver(measure)
+    observer.observe(strip)
+    strip.addEventListener('scroll', measure, { passive: true })
+    return () => { observer.disconnect(); strip.removeEventListener('scroll', measure) }
+  }, [measure])
+
+  const reveal = (side: StripSide) => {
+    const strip = stripRef.current
+    const tile = strip && hiddenTiles(strip)[side][0]
+    if (!tile) return
+    const box = strip.getBoundingClientRect()
+    const at = tile.getBoundingClientRect()
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    strip.scrollBy({ left: at.left + at.width / 2 - (box.left + box.width / 2), behavior: smooth ? 'smooth' : 'auto' })
+  }
+
+  const arrow = (side: StripSide, kind: StripBadge | undefined) => kind && (
+    <button type="button" className={`room-strip-arrow room-strip-arrow--${side}`} aria-label={`Show rooms with something new to the ${side}`} onClick={() => reveal(side)}>
+      <span className="material-symbols-outlined" aria-hidden>{side === 'left' ? 'chevron_left' : 'chevron_right'}</span>
+      <BadgeMark kind={kind} />
+    </button>
+  )
+
+  return (
+    <div className="room-strip">
+      <div className="room-grid" ref={stripRef}>{children}</div>
+      {arrow('left', left)}
+      {arrow('right', right)}
+    </div>
+  )
 }
 
 // An invite renders as a faded version of the room tile it will become.
@@ -1032,7 +1117,7 @@ export default function RoomList({
 
           <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={roomsInARow ? ALONG_THE_ROW : undefined} autoScroll={!draggedOut} onDragStart={(e) => followDrag(e, true)} onDragCancel={cancelDrag} onDragEnd={handleDragEnd}>
             <SortableContext items={tileRooms.map(r => r.roomId)} strategy={rectSortingStrategy}>
-              <div className="room-grid">
+              <RoomStrip>
                 {tileRooms.map((room) => (
                   <SortableRoomCard
                     key={room.roomId}
@@ -1056,7 +1141,7 @@ export default function RoomList({
                     onAccept={handleAcceptInvite}
                   />
                 ))}
-              </div>
+              </RoomStrip>
             </SortableContext>
           </DndContext>
           <DndContext sensors={rowSensors} autoScroll={false} onDragStart={(e) => followDrag(e, false)} onDragCancel={cancelDrag} onDragEnd={(e) => dropOut(e.active.id)}>

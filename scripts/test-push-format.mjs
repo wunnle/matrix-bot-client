@@ -184,4 +184,34 @@ assert.equal((await bot('$enc')).body.reason, 'no devices')
   globalThis.fetch = realFetch
 }
 
+// An answer tapped in a notification goes to the thread the message was in.
+{
+  const { default: sendMessage } = await import('../api/send-message.js')
+  const realFetch = globalThis.fetch
+  let sent
+  globalThis.fetch = async (_url, init) => {
+    sent = JSON.parse(init.body)
+    return { ok: true, status: 200, json: async () => ({}) }
+  }
+  const send = (extra) => new Promise((resolve) => {
+    const res = {
+      setHeader() {},
+      status(c) { this.statusCode = c; return this },
+      json() { resolve(this.statusCode) },
+      end() { resolve(this.statusCode) },
+    }
+    sendMessage({ method: 'POST', headers: { 'x-intent-secret': 'test-secret' }, body: { room, text: 'Ship it', source: 'notification', ...extra } }, res)
+  })
+  assert.equal(await send({ threadId: '$card' }), 200)
+  assert.deepEqual(sent['m.relates_to'], {
+    rel_type: 'm.thread', event_id: '$card', is_falling_back: true, 'm.in_reply_to': { event_id: '$card' },
+  })
+  assert.equal(sent.body, 'Ship it')
+  for (const extra of [{}, { threadId: '' }, { threadId: 'junk' }, { threadId: { a: 1 } }]) {
+    assert.equal(await send(extra), 200)
+    assert.ok(!('m.relates_to' in sent), 'no usable thread → main chat')
+  }
+  globalThis.fetch = realFetch
+}
+
 console.log('push format: ok')

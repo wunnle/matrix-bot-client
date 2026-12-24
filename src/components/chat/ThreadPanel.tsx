@@ -102,6 +102,8 @@ export default function ThreadPanel({
 
   const { pendingApproval, choiceLists, choiceReplies, pillActions } = useMessageActions(replies, null)
   const shown = useMemo(() => replies.filter((m) => !choiceReplies.has(m.eventId)), [replies, choiceReplies])
+  // The same number as the row under the message, picks of quick answers included.
+  const count = threads.summary(rootId)?.count ?? shown.length
   const byId = useMemo(() => new Map([...root, ...replies].map((m) => [m.eventId, m])), [root, replies])
   const formAnswers = useMemo(() => {
     const out: Record<string, string> = {}
@@ -249,9 +251,9 @@ export default function ThreadPanel({
             <div className="messages-inner" ref={innerRef}>
               <MessageRows {...rows} messages={root} agentRun={null} choiceLists={NO_CHOICES} choiceReplies={NO_REPLIES} />
               {shown.length > 0 && (
-                <div className="thread-divider">{shown.length === 1 ? '1 reply' : `${shown.length} replies`}</div>
+                <div className="thread-divider">{count === 1 ? '1 reply' : `${count} replies`}</div>
               )}
-              <MessageRows {...rows} messages={shown} agentRun={agentRun} choiceLists={choiceLists} choiceReplies={choiceReplies} />
+              <MessageRows {...rows} messages={shown} after={root[0]?.timestamp} agentRun={agentRun} choiceLists={choiceLists} choiceReplies={choiceReplies} />
               {failed
                 ? <div className="thread-panel-note">Couldn’t load the whole thread.<button type="button" onClick={() => { setLoading(true); void load() }}>Retry</button></div>
                 : loading && !replies.length && threads.summary(rootId)

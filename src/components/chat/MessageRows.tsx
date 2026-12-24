@@ -15,6 +15,8 @@ type RowCallbacks = Pick<MessageRowProps, 'onLiveChange' | 'onOpenLightbox' | 'o
 interface Props extends RowCallbacks {
   /** The rows to draw, in order. */
   messages: Message[]
+  /** When the message drawn above these was sent, so its day isn't named twice. */
+  after?: number
   /** Everything loaded, for the quotes of replies to messages not drawn. */
   messagesById: Map<string, Message>
   userId: string
@@ -36,7 +38,7 @@ interface Props extends RowCallbacks {
 
 /** The rows of a chat: the room's own, or one thread's. */
 export function MessageRows({
-  messages, messagesById, userId, roomAgents, imageUrls, pinnedIds, pinInFlight, selectingId, agentRun, botTyping,
+  messages, after, messagesById, userId, roomAgents, imageUrls, pinnedIds, pinInFlight, selectingId, agentRun, botTyping,
   choiceLists, choiceReplies, formAnswers, onOpenTools, threadSummary, onLiveChange, onOpenLightbox, onOpenApproval,
   onSubmitForm, onPickChoice, onRichClick, onRichPointerDown, onReact, onCopy, onTogglePin, onInspect, onReply, onJumpTo, onOpenThread,
 }: Props) {
@@ -100,7 +102,9 @@ export function MessageRows({
         : msg.replyTo.sender ? (msg.replyTo.sender === userId ? 'You' : shortUserId(msg.replyTo.sender)) : undefined
       replyText = target ? quoteText(target) : (msg.replyTo.text || 'Message not loaded')
     }
-    const showDateDivider = i === 0 || !sameDay(messages[i - 1].timestamp, msg.timestamp)
+    const showDateDivider = i === 0
+      ? after === undefined || !sameDay(after, msg.timestamp)
+      : !sameDay(messages[i - 1].timestamp, msg.timestamp)
     const imageUrl = msg.imageUrl ?? (msg.imageMxc ? imageUrls[msg.eventId] : undefined)
     const fileUrl = msg.fileMxc ? imageUrls[msg.eventId] : undefined
     const isTool = isBotToolProgress(msg)

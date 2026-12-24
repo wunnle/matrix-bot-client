@@ -1234,7 +1234,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       loadingMoreRef.current = false
       setLoadingMore(false)
     }
-  }, [client, roomId, userId, renderStart, hasMore, untilStill])
+  }, [client, roomId, userId, threads, renderStart, hasMore, untilStill])
 
   // Scrollback is driven by scroll events, and a list too short to scroll never
   // fires one. Agent rooms get there easily: a whole tool run folds into one
@@ -1457,16 +1457,19 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const eventParam = isFocused ? searchParams.get('event') : null
   useEffect(() => {
     if (!eventParam) return
-    const inThread = threads.index.rootFor(eventParam)
-    if (inThread) {
+    const openItsThread = () => {
+      const inThread = threads.index.rootFor(eventParam)
+      if (!inThread) return false
       setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete('event'); return next }, { replace: true })
       openThread(inThread)
-      return
+      return true
     }
+    if (openItsThread()) return
     // A message you asked for outranks where you left off.
     pendingAnchorRef.current = null
     let tries = 0
     const timer = setInterval(() => {
+      if (openItsThread()) { clearInterval(timer); return }
       const row = messagesRef.current?.querySelector<HTMLElement>(`[data-event-id="${window.CSS.escape(eventParam)}"]`)
       if (!row && ++tries < 16) return
       clearInterval(timer)
@@ -1478,7 +1481,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       row.classList.add('message--found')
     }, 250)
     return () => clearInterval(timer)
-  }, [eventParam, setSearchParams, showToast])
+  }, [eventParam, threads, openThread, setSearchParams, showToast])
 
   // ?listen=true (or 1) — start dictation after navigation; strip the param (active room only)
   useEffect(() => {

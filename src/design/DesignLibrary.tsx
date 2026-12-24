@@ -127,6 +127,18 @@ const MESSAGES = {
     authorName: 'Colonist',
     alerts: { items: [{ level: 'urgent', source: 'Linear', context: 'Urgent', title: 'COL-512 Checkout fails on iOS 18', meta: 'In Progress · Dang', url: 'https://linear.app/' }] },
   }),
+  alertReview: bot('👀 **PR waiting on you** · katan#8123 Fix trade panel overlap', {
+    authorName: 'Colonist',
+    alerts: { items: [{ level: 'info', source: 'GitHub', context: 'katan#8123', title: 'Fix trade panel overlap on small screens', text: 'Waiting on your review', meta: 'dang · asked 5m ago · +120/-34 in 6 files', url: 'https://github.com/' }] },
+  }),
+  alertIncident: bot('🚨 New Relic', {
+    authorName: 'Colonist',
+    alerts: { items: [
+      { level: 'urgent', source: 'New Relic', context: 'production', title: 'Active games dropped', text: 'on matchmaker', meta: 'critical', url: 'https://one.newrelic.com/' },
+      { level: 'urgent', source: 'Sentry', context: 'web', title: 'TypeError: cannot read properties of undefined', text: 'New loud production error', meta: 'WEB-91 · 212 events · 80 users', url: 'https://sentry.io/issues/2/' },
+      { level: 'urgent', source: 'Discord', context: '#oh-shit-urgent', title: 'Ben in #oh-shit-urgent', text: 'Ben: login is down', url: 'https://discord.com/channels/1/2/3' },
+    ] },
+  }),
   alertResolved: bot('✅ cleared', {
     authorName: 'Colonist',
     alerts: { items: [{ level: 'resolved', source: 'New Relic', context: 'production', title: 'Active games dropped', text: 'on matchmaker', meta: 'cleared after 12m' }] },
@@ -374,9 +386,11 @@ export default function DesignLibrary() {
         <Frame className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.cards} /></div></Frame>
       </Section>
 
-      <Section title="Alerts" note="com.construct.alerts: a pipeline's digest or a single alert as rows; the icon colour is the level. [[…]] buttons in the body still show.">
+      <Section title="Alerts" note="com.construct.alerts: a pipeline's digest or a single alert as rows; the icon's shape is the kind (from the source), its colour the level. [[…]] buttons in the body still show.">
         <Frame label="Digest" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertsDigest} /></div></Frame>
         <Frame label="Instant" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertUrgent} choiceOpen /></div></Frame>
+        <Frame label="Review request" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertReview} /></div></Frame>
+        <Frame label="Urgent, by kind" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertIncident} /></div></Frame>
         <Frame label="Resolved" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertResolved} /></div></Frame>
       </Section>
 

@@ -259,12 +259,32 @@ a.alert-row:hover { background: var(--bg-hover); }
 .bot-text a.alert-row,
 .bot-text a.alert-row:hover,
 .bot-text a.alert-row * { color: inherit; text-decoration: none; }
-.alert-row-icon { flex: none; font-size: 20px; line-height: 1.2; color: var(--text-muted); }
-/* .alert-row twice: beats the `a.alert-row *` inherit rule above. */
-.alert-row .alert-row-icon.alert-row-icon--urgent { color: var(--danger); }
-.alert-row .alert-row-icon.alert-row-icon--warning { color: #e0a526; }
-.alert-row .alert-row-icon.alert-row-icon--info { color: var(--accent); }
-.alert-row .alert-row-icon.alert-row-icon--resolved { color: #3fa66b; }
+/* A tile per alert: the kind sets its colour, a pressing or finished level
+   overrides it. */
+.alert-row-icon {
+  --alert-tone: var(--accent);
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-top: 1px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--alert-tone) 20%, transparent);
+}
+.alert-row-icon--review { --alert-tone: #b18cff; }
+.alert-row-icon--incident { --alert-tone: #45c4c0; }
+.alert-row-icon--error { --alert-tone: #f286b4; }
+.alert-row-icon--message { --alert-tone: #6ea8ff; }
+.alert-row-icon--warning { --alert-tone: #e0a526; }
+.alert-row-icon--resolved { --alert-tone: #4dbb7c; }
+/* .alert-row in front: beats the `a.alert-row *` inherit rule above. */
+.bot-text .alert-row .alert-row-icon, .alert-row .alert-row-icon,
+.bot-text .alert-row .alert-row-icon *, .alert-row .alert-row-icon * { color: var(--alert-tone); }
+.alert-row .alert-row-icon .material-symbols-outlined { font-size: 21px; line-height: 1; font-variation-settings: 'FILL' 1; }
+.alert-row .alert-row-icon.alert-row-icon--urgent { background: #d64545; }
+.bot-text .alert-row .alert-row-icon.alert-row-icon--urgent, .alert-row .alert-row-icon.alert-row-icon--urgent,
+.bot-text .alert-row .alert-row-icon.alert-row-icon--urgent *, .alert-row .alert-row-icon.alert-row-icon--urgent * { color: #fff; }
 .alert-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .bot-text .alert-row-source, .alert-row-source {
   font-size: 12px;

@@ -22,6 +22,21 @@ export interface AlertItem {
   url?: string
 }
 
+/** What sort of thing a row is, which picks its icon; the level only colours it. */
+export type AlertKind = 'review' | 'incident' | 'error' | 'message' | 'issue' | 'other'
+
+const KIND_BY_SOURCE: Record<string, AlertKind> = {
+  github: 'review',
+  'new relic': 'incident',
+  sentry: 'error',
+  discord: 'message',
+  linear: 'issue',
+}
+
+/** Read from the source, so rows already in the room get their icon too. */
+export const alertKind = (item: Pick<AlertItem, 'source'>): AlertKind =>
+  KIND_BY_SOURCE[item.source.toLowerCase()] ?? 'other'
+
 export interface ConstructAlerts {
   title?: string
   items: AlertItem[]

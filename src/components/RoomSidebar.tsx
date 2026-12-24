@@ -118,8 +118,9 @@ export interface RoomOverview {
   pinned?: PinnedDoc | null
 }
 
-// The panel's width on wide screens, dragged by its left edge and remembered.
-// A page and a list want different widths, so each keeps its own; unset, the
+// The panel's width on wide screens, dragged by its left edge and remembered
+// per room. A page and a list want different widths, so each keeps its own. A
+// room not resized yet takes the width last dragged in any room; unset, the
 // stylesheet's default applies.
 type WidthMode = 'list' | 'page'
 const WIDTH_KEY: Record<WidthMode, string> = { list: 'room-sidebar-width', page: 'room-sidebar-page-width' }
@@ -129,11 +130,25 @@ const CHAT_MIN = 360
 // Floating over the chat, it leaves a strip of it to tap (as in the stylesheet).
 const FLOATING_MARGIN = 56
 
-function storedWidth(mode: WidthMode): number | undefined {
+function roomWidthKey(mode: WidthMode, roomId: string): string {
+  return `${WIDTH_KEY[mode]}:${roomId}`
+}
+
+function readWidth(key: string): number | undefined {
   try {
-    const n = Number(localStorage.getItem(WIDTH_KEY[mode]))
+    const n = Number(localStorage.getItem(key))
     return Number.isFinite(n) && n >= MIN_WIDTH ? n : undefined
   } catch { return undefined }
+}
+
+function storedWidth(mode: WidthMode, roomId: string | undefined): number | undefined {
+  const roomWidth = roomId ? readWidth(roomWidthKey(mode, roomId)) : undefined
+  return roomWidth ?? readWidth(WIDTH_KEY[mode])
+}
+
+function storeWidth(key: string, w: number | undefined) {
+  if (w === undefined) localStorage.removeItem(key)
+  else localStorage.setItem(key, String(w))
 }
 
 function clampWidth(w: number): number {
@@ -172,7 +187,7 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
   onBrowserUrl: (url: string | null) => void
   /** Linear details to show instead of fetching them (the design page). */
   linearSample?: LinearInfo
-  /** Keeps the Browser tab's history for this room on this device. */
+  /** Keeps the Browser tab's history and the panel's width for this room on this device. */
   roomId?: string
 }) {
   // No artifacts, no Artifacts tab.
@@ -186,7 +201,7 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
     : null
 
   const mode: WidthMode = shown || current === 'browser' ? 'page' : 'list'
-  const [widths, setWidths] = useState<Partial<Record<WidthMode, number>>>(() => ({ list: storedWidth('list'), page: storedWidth('page') }))
+  const [widths, setWidths] = useState<Partial<Record<WidthMode, number>>>(() => ({ list: storedWidth('list', roomId), page: storedWidth('page', roomId) }))
   const [resizing, setResizing] = useState(false)
   const asideRef = useRef<HTMLElement>(null)
   const dragRef = useRef<{ x: number; width: number } | null>(null)
@@ -194,8 +209,8 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
     setWidths((prev) => ({ ...prev, [mode]: w }))
     if (!persist) return
     try {
-      if (w === undefined) localStorage.removeItem(WIDTH_KEY[mode])
-      else localStorage.setItem(WIDTH_KEY[mode], String(w))
+      storeWidth(WIDTH_KEY[mode], w)
+      if (roomId) storeWidth(roomWidthKey(mode, roomId), w)
     } catch { /* private mode: the width just isn't remembered */ }
   }
   const onResizeDown = (e: React.PointerEvent<HTMLDivElement>) => {

@@ -1431,7 +1431,17 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     clearError: clearDictationError,
     supported: dictationSupported,
   } = useSpeechDictation(onDictationText, { onAutoSend })
-  const showDictation = useMemo(() => isMobileSafari() || Capacitor.isNativePlatform(), [])
+  // On a phone an empty composer shows only the mic; elsewhere Send is always there.
+  const hidesEmptySend = useMemo(() => isMobileSafari() || Capacitor.isNativePlatform(), [])
+  // Same as the new agent room sheet (SpawnSheet): the mic stays put while there
+  // is text, so it can stop mid-sentence or add to a draft.
+  const toggleDictation = () => {
+    clearDictationError()
+    hapticTick()
+    if (dictating) { stopDictation(); return }
+    const text = draft.get().trimEnd()
+    startDictation(text ? `${text} ` : '', dictationAutoSend ? { autoSend: true } : undefined)
+  }
 
   useEffect(() => {
     stopDictation()
@@ -2794,7 +2804,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           </div>
         )}
 
-        {showDictation && dictating && (
+        {dictating && (
           <div className="dictation-voice-row" role="status" aria-live="polite">
             <span
               className={
@@ -2802,9 +2812,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
               }
               aria-hidden
             />
-            {dictationAutoSend
-              ? (userSpeaking ? 'Hearing' : 'Silence — auto-send on pause')
-              : (userSpeaking ? 'Hearing' : 'Silence')}
+            {userSpeaking ? 'Hearing you' : dictationAutoSend ? 'Listening, sends when you pause' : 'Listening'}
           </div>
         )}
 
@@ -2936,7 +2944,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
             readOnly={dictating}
             aria-readonly={dictating || undefined}
           />
-          {showDictation && !hasText && (
+          {dictationSupported && (
             <button
               type="button"
               className={
@@ -2944,20 +2952,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
                   ? `dictation-btn dictation-btn--on${userSpeaking ? ' dictation-btn--hearing' : ''}`
                   : 'dictation-btn'
               }
-              onClick={() => {
-                clearDictationError()
-                hapticTick()
-                if (dictating) {
-                  stopDictation()
-                } else {
-                  if (!dictationSupported) {
-                    setSendError('Dictation is not available in this browser.')
-                    setTimeout(() => setSendError(''), 4000)
-                    return
-                  }
-                  startDictation(draft.get(), dictationAutoSend ? { autoSend: true } : undefined)
-                }
-              }}
+              onClick={toggleDictation}
               disabled={sending}
               title={
                 dictating
@@ -2979,7 +2974,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
               </span>
             </button>
           )}
-          {(hasText || pending || !showDictation) && (
+          {(hasText || pending || !hidesEmptySend) && (
             <button className="send-btn" onClick={() => sendComposer(draft.get())} disabled={sending || (!hasText && !pending)}>
               {sending ? '…' : <><span className="send-btn-label">Send</span><span className="send-btn-icon">↑</span></>}
             </button>

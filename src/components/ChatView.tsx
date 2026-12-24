@@ -125,8 +125,6 @@ interface Props {
   paneStatus?: RoomAgentState
   onPaneMaximize?: (roomId: string) => void
   onPaneClose?: (roomId: string) => void
-  /** Global: when true, mic dictation auto-sends after long silence (see user menu). */
-  dictationAutoSend: boolean
 }
 
 const PAGE_SIZE = 50
@@ -210,7 +208,7 @@ function SortablePill({ pill, onActivate }: { pill: string; onActivate: () => vo
   )
 }
 
-function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config, userId, onBack: onBackProp, onShowRooms, panelOpen, onPanelOpen, needsYouElsewhere, dictationAutoSend, paneIndex, panelFloats = false, paneStatus, onPaneMaximize, onPaneClose }: Props) {
+function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config, userId, onBack: onBackProp, onShowRooms, panelOpen, onPanelOpen, needsYouElsewhere, paneIndex, panelFloats = false, paneStatus, onPaneMaximize, onPaneClose }: Props) {
   const isFocused = isFocusedProp ?? isActive
   const onBack = () => onBackProp(roomId)
   const showRooms = onShowRooms ?? onBack
@@ -438,7 +436,6 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // Which room the paperclip menu was opened in, so switching rooms closes it.
   const [attachMenuRoom, setAttachMenuRoom] = useState<string | null>(null)
   const attachMenuOpen = attachMenuRoom === roomId
-  const autoSendToMessage = useRef<((t: string) => void) | null>(null)
 
   useEffect(() => {
     setPinnedExpanded(true)
@@ -1414,10 +1411,6 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     return draft.subscribe(update)
   }, [draft, pills, config])
 
-  const onAutoSend = useCallback((text: string) => {
-    void autoSendToMessage.current?.(text)
-  }, [])
-
   const onDictationText = useCallback((full: string) => {
     setInput(full)
   }, [setInput])
@@ -1430,7 +1423,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     error: dictationError,
     clearError: clearDictationError,
     supported: dictationSupported,
-  } = useSpeechDictation(onDictationText, { onAutoSend })
+  } = useSpeechDictation(onDictationText)
   // On a phone an empty composer shows only the mic; elsewhere Send is always there.
   const hidesEmptySend = useMemo(() => isMobileSafari() || Capacitor.isNativePlatform(), [])
   // Same as the new agent room sheet (SpawnSheet): the mic stays put while there
@@ -1440,7 +1433,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     hapticTick()
     if (dictating) { stopDictation(); return }
     const text = draft.get().trimEnd()
-    startDictation(text ? `${text} ` : '', dictationAutoSend ? { autoSend: true } : undefined)
+    startDictation(text ? `${text} ` : '')
   }
 
   useEffect(() => {
@@ -1496,7 +1489,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     )
     if (!dictationSupported) return
     setTimeout(() => {
-      startDictation(draft.get(), dictationAutoSend ? { autoSend: true } : undefined)
+      startDictation(draft.get())
     }, 300)
   }, [
     isFocused,
@@ -1505,7 +1498,6 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     sending,
     dictationSupported,
     startDictation,
-    dictationAutoSend,
     draft,
     setSearchParams,
   ])
@@ -1748,7 +1740,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     return () => window.removeEventListener('keydown', onKey)
   }, [openChoices, pickChoice, isFocused])
 
-  // What Send, Enter and dictation auto-send do: the composer's text, plus the
+  // What Send and Enter do: the composer's text, plus the
   // pending attachment if there is one.
   // A reply in progress goes with it, and is dropped once it has been sent.
   const sendComposer = useCallback((text: string) => {
@@ -1792,10 +1784,6 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     e.preventDefault()
     attachFile(file)
   }, [attachFile])
-
-  useLayoutEffect(() => {
-    autoSendToMessage.current = sendComposer
-  }, [sendComposer])
 
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.key === 'Escape' && replyMsg) {
@@ -2812,7 +2800,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
               }
               aria-hidden
             />
-            {userSpeaking ? 'Hearing you' : dictationAutoSend ? 'Listening, sends when you pause' : 'Listening'}
+            {userSpeaking ? 'Hearing you' : 'Listening'}
           </div>
         )}
 
@@ -2954,20 +2942,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
               }
               onClick={toggleDictation}
               disabled={sending}
-              title={
-                dictating
-                  ? 'Stop dictation'
-                  : dictationAutoSend
-                    ? 'Dictate — auto-send after you pause (toggle in Settings)'
-                    : 'Dictate — send with Send button (enable auto-send in Settings)'
-              }
-              aria-label={
-                dictating
-                  ? 'Stop dictation'
-                  : dictationAutoSend
-                    ? 'Start dictation with auto-send when done talking'
-                    : 'Start dictation; send manually with Send'
-              }
+              title={dictating ? 'Stop dictation' : 'Dictate'}
+              aria-label={dictating ? 'Stop dictation' : 'Dictate'}
             >
               <span className="material-icons" aria-hidden>
                 {dictating ? 'stop' : 'mic'}

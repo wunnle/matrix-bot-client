@@ -16,7 +16,6 @@ import { STALE_MS, currentPercent, usageLevel, useMinuteClock, usePlanUsage } fr
 import { useRoomNotifications } from '../hooks/useRoomNotifications'
 import { useVisualViewportVars } from '../hooks/useVisualViewport'
 import { getClient, getCachedRooms, resyncNow, intentCredential } from '../lib/matrix'
-import { getDictationAutoSend, setDictationAutoSend } from '../lib/clientSettings'
 import { resolveRoomIdFromParam } from '../lib/roomAliases'
 import { isAgentRoom } from '../lib/roomMeta'
 import { startPresenceHeartbeat, setActiveRoom } from '../lib/presence'
@@ -88,9 +87,6 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   const visitedRooms = mounted.order
   const visitedRoomsRef = useRef(mounted.mru)
   useEffect(() => { visitedRoomsRef.current = mounted.mru }, [mounted.mru])
-  const [dictationAutoSend, setDictationAutoSendState] = useState(() =>
-    getDictationAutoSend(auth.userId),
-  )
   const roomsReady = getCachedRooms(auth.userId) !== null
 
   // The rooms on screen, left to right: the route's room, then each `beside`.
@@ -135,10 +131,6 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   const [needsYouRooms, setNeedsYouRooms] = useState<Record<string, NeedsYou>>({})
   const needsYouElsewhere = mostUrgent(Object.keys(needsYouRooms).filter((id) => !panes.includes(id)).map((id) => needsYouRooms[id]))
   const paneStates = useRoomAgentStates(clientReady && split, split ? panes : [], auth.userId)
-
-  useEffect(() => {
-    setDictationAutoSendState(getDictationAutoSend(auth.userId))
-  }, [auth.userId])
 
   // getRoomName reads the live room object, but nothing re-renders this
   // component when a name changes — so a rename only appeared after navigating
@@ -195,11 +187,6 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
     client.on(sdk.RoomMemberEvent.Membership, onMembership)
     return () => { client.off(sdk.RoomMemberEvent.Membership, onMembership) }
   }, [clientReady, auth.userId, navigate])
-
-  const onDictationAutoSendChange = useCallback((value: boolean) => {
-    setDictationAutoSendState(value)
-    setDictationAutoSend(auth.userId, value)
-  }, [auth.userId])
 
   // Every pane is mounted; most recently used last, the focused one last of all.
   useEffect(() => {
@@ -736,8 +723,6 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
             <Settings
               auth={auth}
               clientReady={clientReady}
-              dictationAutoSend={dictationAutoSend}
-              onDictationAutoSendChange={onDictationAutoSendChange}
               onSignOut={onSignOut}
             />
           )}
@@ -781,7 +766,6 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
                     panelOpen={panelTakesTurns ? panelOpen : undefined}
                     onPanelOpen={setPanelOpen}
                     needsYouElsewhere={id === activeRoomId ? needsYouElsewhere : undefined}
-                    dictationAutoSend={dictationAutoSend}
                   />
                 </div>
               )
@@ -806,7 +790,6 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
                   userId={auth.userId}
                   onBack={handleBack}
                   onShowRooms={oneSide ? showRoomList : undefined}
-                  dictationAutoSend={dictationAutoSend}
                   paneIndex={pane < 0 ? undefined : pane}
                   panelFloats={panelsFloat}
                   paneStatus={pane < 0 ? undefined : paneStates[id]}

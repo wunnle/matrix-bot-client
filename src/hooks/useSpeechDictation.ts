@@ -37,13 +37,6 @@ type WebSpeechRecognition = {
 }
 type SpeechRecCtor = new () => WebSpeechRecognition
 
-export type DictationMode = 'off' | 'manual' | 'auto'
-
-type HookOptions = {
-  /** Fired in auto mode after long silence when there is text to send. */
-  onAutoSend?: (text: string) => void
-}
-
 function getSpeechRecognitionCtor(): SpeechRecCtor | null {
   if (typeof window === 'undefined') return null
   const w = window as unknown as {
@@ -60,35 +53,23 @@ function getSpeechRecognitionCtor(): SpeechRecCtor | null {
 const HEARING_QUIET_MS = 1200
 
 /**
- * After this much quiet (since last onresult/onspeechstart), auto mode
- * will send the message and stop, if the field is non-empty and STT added content.
- */
-const AUTO_SEND_SILENCE_MS = 2500
-
-/**
  * One-shot or continuous Web Speech → text, merged with a static prefix
- * (e.g. existing compose text when dictation started).
+ * (e.g. existing compose text when dictation started). Never sends: text only
+ * goes out when the user taps Send.
  */
 export function useSpeechDictation(
   onText: (full: string) => void,
-  options?: HookOptions,
 ) {
-  const [dictationMode, setDictationMode] = useState<DictationMode>('off')
+  const [dictating, setDictating] = useState(false)
   const [userSpeaking, setUserSpeaking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const recRef = useRef<WebSpeechRecognition | null>(null)
   const prefixRef = useRef('')
   const finalsRef = useRef('')
-  /** Last onresult/onspeechstart; not cleared on "Silence" so long-silence auto-send can use it. */
+  /** Last onresult/onspeechstart. */
   const lastActivityAtRef = useRef(0)
   const hearingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const lastHearingUIReturnedRef = useRef(false)
-  const onAutoSendRef = useRef<((text: string) => void) | undefined>(undefined)
-  const stopRef = useRef<() => void>(() => {})
-  const autoModeRef = useRef(false)
-  const hadSttThisSessionRef = useRef(false)
-  const lastEmittedTextRef = useRef('')
-  onAutoSendRef.current = options?.onAutoSend
 
   const clearError = useCallback(() => {
     setError(null)
@@ -123,20 +104,6 @@ export function useSpeechDictation(
           lastHearingUIReturnedRef.current = shouldHear
           setUserSpeaking(shouldHear)
         }
-        const isAuto = autoModeRef.current
-        if (isAuto && now - t >= AUTO_SEND_SILENCE_MS) {
-          if (hadSttThisSessionRef.current) {
-            const text = lastEmittedTextRef.current
-            const onAuto = onAutoSendRef.current
-            if (text.trim() && onAuto) {
-              onAuto(text)
-            } else {
-              stopRef.current()
-            }
-          } else {
-            stopRef.current()
-          }
-        }
       }
     }, 100)
   }, [])
@@ -144,9 +111,7 @@ export function useSpeechDictation(
   const nativeActiveRef = useRef(false)
 
   const stop = useCallback(() => {
-    setDictationMode('off')
-    autoModeRef.current = false
-    hadSttThisSessionRef.current = false
+    setDictating(false)
     if (nativeSpeech && nativeActiveRef.current) {
       nativeActiveRef.current = false
       nativeSpeech.stop().catch(() => {})
@@ -180,39 +145,28 @@ export function useSpeechDictation(
     endHearingWatch()
   }, [endHearingWatch])
 
-  stopRef.current = stop
-
-  type StartOptions = { autoSend?: boolean }
   const start = useCallback(
-    (prefix: string, startOptions?: StartOptions) => {
+    (prefix: string) => {
       // Native path: SFSpeechRecognizer via the SpeechRecognition plugin.
       if (nativeSpeech) {
         setError(null)
         stop()
-        const isAuto = !!startOptions?.autoSend
-        autoModeRef.current = isAuto
-        setDictationMode(isAuto ? 'auto' : 'manual')
-        hadSttThisSessionRef.current = false
-        lastEmittedTextRef.current = prefix
+        setDictating(true)
         prefixRef.current = prefix
         nativeActiveRef.current = true
 
         nativeSpeech.addListener('result', ({ transcript }) => {
           if (!nativeActiveRef.current) return
-          hadSttThisSessionRef.current = true
           bumpSpeechActivity()
           const p = prefixRef.current
           const full = p + (p && !p.endsWith(' ') ? ' ' : '') + transcript
-          lastEmittedTextRef.current = full
           onText(full)
         })
         nativeSpeech.addListener('end', () => {
           if (!nativeActiveRef.current) return
           nativeActiveRef.current = false
           nativeSpeech.removeAllListeners().catch(() => {})
-          setDictationMode('off')
-          autoModeRef.current = false
-          hadSttThisSessionRef.current = false
+          setDictating(false)
           endHearingWatch()
         })
         nativeSpeech.start({ lang: typeof navigator !== 'undefined' ? navigator.language : undefined })
@@ -225,8 +179,7 @@ export function useSpeechDictation(
             nativeActiveRef.current = false
             nativeSpeech.removeAllListeners().catch(() => {})
             setError(e instanceof Error ? e.message : String(e))
-            setDictationMode('off')
-            autoModeRef.current = false
+            setDictating(false)
             endHearingWatch()
           })
         return
@@ -243,11 +196,7 @@ export function useSpeechDictation(
       }
       setError(null)
       stop()
-      const isAuto = !!startOptions?.autoSend
-      autoModeRef.current = isAuto
-      setDictationMode(isAuto ? 'auto' : 'manual')
-      hadSttThisSessionRef.current = false
-      lastEmittedTextRef.current = prefix
+      setDictating(true)
       prefixRef.current = prefix
       finalsRef.current = ''
 
@@ -257,7 +206,6 @@ export function useSpeechDictation(
       rec.continuous = true
       rec.interimResults = true
       rec.onresult = (event: WebSttEvent) => {
-        hadSttThisSessionRef.current = true
         bumpSpeechActivity()
         let interim = ''
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -269,7 +217,6 @@ export function useSpeechDictation(
           }
         }
         const full = prefixRef.current + finalsRef.current + interim
-        lastEmittedTextRef.current = full
         onText(full)
       }
       rec.onerror = (e: WebSttError) => {
@@ -281,9 +228,7 @@ export function useSpeechDictation(
       }
       rec.onend = () => {
         if (recRef.current === rec) {
-          setDictationMode('off')
-          autoModeRef.current = false
-          hadSttThisSessionRef.current = false
+          setDictating(false)
           recRef.current = null
           endHearingWatch()
         }
@@ -296,9 +241,7 @@ export function useSpeechDictation(
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
         recRef.current = null
-        setDictationMode('off')
-        autoModeRef.current = false
-        hadSttThisSessionRef.current = false
+        setDictating(false)
         endHearingWatch()
       }
     },
@@ -307,11 +250,8 @@ export function useSpeechDictation(
 
   useEffect(() => () => stop(), [stop])
 
-  const dictating = dictationMode !== 'off'
-
   return {
     dictating,
-    dictationMode,
     userSpeaking,
     start,
     stop,

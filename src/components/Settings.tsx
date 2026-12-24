@@ -16,8 +16,6 @@ import { copyTextToClipboard } from '../lib/clipboard'
 interface Props {
   auth: AuthState
   clientReady: boolean
-  dictationAutoSend: boolean
-  onDictationAutoSendChange: (value: boolean) => void
   onSignOut: () => void
 }
 
@@ -114,7 +112,7 @@ const APP_ICONS: { name: string | null; label: string; preview: string }[] = [
   { name: 'AppIcon-Bender', label: 'Bender', preview: '/app-icons/bender.png' },
 ]
 
-export default function Settings({ auth, clientReady, dictationAutoSend, onDictationAutoSendChange, onSignOut }: Props) {
+export default function Settings({ auth, clientReady, onSignOut }: Props) {
   // Pending invites can't be share targets — you haven't joined them yet.
   // Agent rooms are left out entirely rather than listed and switched off:
   // showing a toggle would promise a choice that isShareableRoom overrides.
@@ -229,15 +227,6 @@ export default function Settings({ auth, clientReady, dictationAutoSend, onDicta
       </section>
 
       <section className="settings-section">
-        <label className="settings-row">
-          <span className="settings-row-label">Auto-send when done talking</span>
-          <input
-            type="checkbox"
-            className="settings-row-toggle"
-            checked={dictationAutoSend}
-            onChange={(e) => onDictationAutoSendChange(e.target.checked)}
-          />
-        </label>
         <label className="settings-row">
           <span className="settings-row-label">Notifications</span>
           <input

@@ -47,8 +47,7 @@ export default function SpawnSheet({ provider, initialScope, onStart, onClose }:
   }
   const start = () => { if (trimmed) onStart(trimmed, scope) }
 
-  // Never auto-sends, whatever the composer's setting: a pause should not
-  // spawn a room. Closing or starting unmounts the sheet, which stops the mic.
+  // Closing or starting unmounts the sheet, which stops the mic.
   const {
     dictating,
     userSpeaking,

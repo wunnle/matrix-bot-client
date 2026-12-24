@@ -21,6 +21,9 @@ interface Props {
   onTogglePin: (eventId: string) => void
   onInspect: (eventId: string) => void
   onReply: (eventId: string) => void
+  /** Unset inside a thread: there is no thread in a thread. */
+  onThread?: (eventId: string) => void
+  hasThread?: boolean
 }
 
 /**
@@ -41,6 +44,8 @@ export default function MessageActionSheet({
   onTogglePin,
   onInspect,
   onReply,
+  onThread,
+  hasThread,
 }: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -110,6 +115,12 @@ export default function MessageActionSheet({
             <span className="material-symbols-outlined" aria-hidden>reply</span>
             Reply
           </button>
+          {onThread && (
+            <button type="button" className="message-sheet-action" onClick={act(() => onThread(msg.eventId))}>
+              <span className="material-symbols-outlined" aria-hidden>forum</span>
+              {hasThread ? 'Open thread' : 'Start thread'}
+            </button>
+          )}
           <button type="button" className="message-sheet-action" onClick={act(() => onCopy(msg.body))}>
             <span className="material-symbols-outlined" aria-hidden>content_copy</span>
             Copy

@@ -10,6 +10,7 @@ import { formatDate, formatSentAt } from '../../lib/chatFormat'
 import { AlertBlock, ArtifactBlock, BrowserBlock, LocationLink, SubagentBlock, ThreadBlock } from './MessageCards'
 import { ChoiceList, FormCard } from './MessageChoices'
 import { RichHtml } from './RichHtml'
+import { ThreadRow } from './ThreadRow'
 
 export interface MessageRowProps {
   msg: Message
@@ -65,6 +66,13 @@ export interface MessageRowProps {
   replyAuthor?: string
   replyText?: string
   onJumpTo: (eventId: string) => void
+  /** The thread under this message, when it has one. */
+  threadCount?: number
+  threadAt?: number
+  threadUnread?: boolean
+  threadVerdict?: string
+  /** Unset inside a thread. */
+  onOpenThread?: (eventId: string) => void
 }
 
 function ReplyQuote({ eventId, author, text, onJumpTo }: { eventId: string, author?: string, text: string, onJumpTo: (eventId: string) => void }) {
@@ -127,6 +135,11 @@ function MessageRowInner({
   replyAuthor,
   replyText,
   onJumpTo,
+  threadCount,
+  threadAt,
+  threadUnread,
+  threadVerdict,
+  onOpenThread,
 }: MessageRowProps) {
   const showsImage = !!imageUrl || !!imageBox(msg)
   const quote = msg.replyTo && replyText !== undefined
@@ -373,6 +386,15 @@ function MessageRowInner({
                         })()}
                       </>
                     )}
+                    {threadCount !== undefined && onOpenThread && (
+                      <ThreadRow
+                        count={threadCount}
+                        lastTs={threadAt ?? 0}
+                        unread={!!threadUnread}
+                        verdict={threadVerdict}
+                        onOpen={() => onOpenThread(msg.eventId)}
+                      />
+                    )}
                     {canPin && (
                       // Always rendered, only hidden: reserving the row's height
                       // keeps messages from jumping on hover, and the reserved
@@ -389,6 +411,16 @@ function MessageRowInner({
                           >
                             <span className="material-symbols-outlined">reply</span>
                           </button>
+                          {onOpenThread && (
+                            <button
+                              type="button"
+                              className="message-meta-btn"
+                              aria-label={threadCount === undefined ? 'Start thread' : 'Open thread'}
+                              onClick={() => onOpenThread(msg.eventId)}
+                            >
+                              <span className="material-symbols-outlined">forum</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="message-meta-btn"

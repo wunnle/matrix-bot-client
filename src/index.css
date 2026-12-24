@@ -10,6 +10,7 @@
 @import './styles/tab-bar.css';
 @import './styles/chat-shell.css';
 @import './styles/room-sidebar.css';
+@import './styles/threads.css';
 @import './styles/chat-header.css';
 @import './styles/messages.css';
 @import './styles/bot-text.css';

@@ -48,7 +48,6 @@ import { usePlanUsage, useCodexUsage } from '../hooks/usePlanUsage'
 import type { Message, RoomConfig, ConstructApproval, ConstructForm, SharedLocation } from '../types'
 import { useAgentRun } from '../hooks/useAgentActivity'
 import { useRoomAgents } from '../hooks/useRoomAgents'
-import { AgentActivityBar } from './AgentActivityBar'
 import MessageActionSheet from './MessageActionSheet'
 import VoiceMode from './VoiceMode'
 import { createVoiceAudioContext } from '../lib/voice/audio'
@@ -73,20 +72,24 @@ import RoomViewToggle from './RoomViewToggle'
 import RoomPage from './views/RoomPage'
 import { useRoomViewKind } from '../hooks/useRoomViewKind'
 import { ROOM_VIEW_COMPOSER_HINT, ROOM_VIEW_OWN_INPUT } from '../lib/roomView'
-import { hapticPress, hapticSend, hapticSuccess, hapticTick, hapticWarning } from '../lib/haptics'
+import { hapticSend, hapticSuccess, hapticTick, hapticWarning } from '../lib/haptics'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { useAgentBlocked, formatResetsAt, blockedHeadline } from '../hooks/useAgentBlocked'
-import { sameDay, formatSentAt, shortUserId } from '../lib/chatFormat'
+import { formatSentAt } from '../lib/chatFormat'
 import { replyFallbackBody } from '../lib/reply'
 import { sanitizeHtml } from '../lib/sanitizeHtml'
 import { threadMd } from '../lib/threadMarkdown'
-import { isBotToolProgress, parseToolProgressMessage, summarizeToolLines } from '../lib/toolProgress'
+import type { parseToolProgressMessage } from '../lib/toolProgress'
 import { getRoomModel, setRoomModel, isModelPickerTraffic } from '../lib/roomModel'
 import { scrollbackWithRetry, roomIsEncrypted, sendReadReceiptThrottled } from '../lib/chatRoom'
 import { scrollToEnd, isOnScrollbar, loadScrollAnchor, saveScrollAnchor, readScrollAnchor, applyScrollAnchor, type ScrollAnchor, readKeptRows, keepRowsInPlace, type KeptRow } from '../lib/scroll'
 import { getMaxReadTs, eventToMessage, eventsToMessages } from '../lib/eventToMessage'
 import { ArtifactOpenContext, BrowserOpenContext } from './chat/openContexts'
-import { MessageRow } from './chat/MessageRow'
+import { MessageRows } from './chat/MessageRows'
+import ThreadPanel from './chat/ThreadPanel'
+import { useMessageLongPress } from '../hooks/useMessageLongPress'
+import { useRoomThreads } from '../hooks/useRoomThreads'
+import { quoteAuthor, quoteText } from '../lib/quote'
 import { useRoomPills } from '../hooks/useRoomPills'
 import { useTypingUsers } from '../hooks/useTypingUsers'
 import { useRoomHeaderInfo } from '../hooks/useRoomHeaderInfo'
@@ -383,6 +386,15 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // devices use the inline meta row instead.
   const [actionSheetId, setActionSheetId] = useState<string | null>(null)
   const closeActionSheet = useCallback(() => setActionSheetId(null), [])
+  // Threads (m.thread): their replies stay out of `messages` and open in a panel
+  // of their own, in the side panel's place.
+  const { threads, version: threadsVersion } = useRoomThreads(client, roomId, userId, isActive)
+  const [openedThread, setOpenedThread] = useState<{ roomId: string, rootId: string } | null>(null)
+  const thread = openedThread?.roomId === roomId ? openedThread.rootId : null
+  const threadBodyRef = useRef<HTMLDivElement>(null)
+  const openThread = useCallback((rootId: string) => setOpenedThread({ roomId, rootId }), [roomId])
+  const closeThread = useCallback(() => setOpenedThread(null), [])
+  const threadSummary = useCallback((id: string) => threads.summary(id), [threads])
   const [showScrollDown, setShowScrollDown] = useState(false)
   const footerRef = useRef<HTMLDivElement>(null)
   // The footer floats over the end of the list (the composer is glass), so the
@@ -482,12 +494,6 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const [replyDraft, setReplyDraft] = useState<{ roomId: string, msg: Message } | null>(null)
   const replyMsg = replyDraft?.roomId === roomId ? replyDraft.msg : null
   const clearReply = useCallback(() => setReplyDraft(null), [])
-  // How a quoted message reads in a reply's quote and the composer preview.
-  const quoteAuthor = (m: Message) => (m.isOwnMessage ? 'You' : m.authorName || shortUserId(m.sender))
-  const quoteText = (m: Message) => (m.imageMxc ? (m.caption || 'Photo')
-    : m.fileMxc ? (m.fileName || 'File')
-    : m.location ? 'Location'
-    : (m.isOwnMessage ? m.body : parseActions(m.body).text).trim() || m.cards?.[0]?.title || 'Message')
   const startReply = useCallback((eventId: string) => {
     const msg = messagesByIdRef.current.get(eventId)
     if (!msg) return
@@ -496,29 +502,6 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     // that happens in the user's gesture.
     textareaRef.current?.focus()
   }, [roomId])
-
-  // Tool group IDs: each tool message maps to the eventId its group starts at,
-  // and a group is "collapsible" once something non-tool follows it (i.e. the
-  // run moved on). Derived from the message list alone, so it is memoised
-  // rather than recomputed inside the render.
-  const toolGroups = useMemo(() => {
-    const toolGroupId: Record<string, string> = {}
-    const collapsibleGroups = new Set<string>()
-    let currentGroupStart = ''
-    for (let i = 0; i < visibleMessages.length; i++) {
-      const m = visibleMessages[i]
-      const p = i > 0 ? visibleMessages[i - 1] : null
-      const n = i + 1 < visibleMessages.length ? visibleMessages[i + 1] : null
-      const iT = isBotToolProgress(m)
-      if (!iT) continue
-      const pT = p && isBotToolProgress(p)
-      const nT = n && isBotToolProgress(n)
-      if (!pT) currentGroupStart = m.eventId
-      toolGroupId[m.eventId] = currentGroupStart
-      if (!nT && n !== null) collapsibleGroups.add(currentGroupStart)
-    }
-    return { toolGroupId, collapsibleGroups }
-  }, [visibleMessages])
 
   // What the bot looks like it's doing, for the status row above the composer.
   // Any typing member counts as "the run is alive": the room's bot isn't
@@ -616,7 +599,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           if (room.oldState.paginationToken === null) setHasMore(false)
           const events = room.getLiveTimeline().getEvents()
           harvestModel(events)
-          populate(eventsToMessages(events, userId, room))
+          populate(eventsToMessages(threads.mainOnly(events), userId, room))
+          if (threads.index.any) topUp(room)
         })
         .catch(() => {
           if (disposed) return
@@ -628,23 +612,27 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     // Some history is cached but not a full screen of it — common after a
     // limited sync on resume. Show what we have now and fetch the rest behind
     // it, rather than holding the whole room on the network.
-    const topUp = (room: sdk.Room) => {
+    // Thread replies take up timeline without showing in it, so a room with
+    // threads may need a few rounds before there is a screenful.
+    const topUp = (room: sdk.Room, rounds = 5) => {
       scrollbackWithRetry(client, room, 20)
         .then(() => {
           if (disposed) return
           if (room.oldState.paginationToken === null) setHasMore(false)
-          setMessages(eventsToMessages(room.getLiveTimeline().getEvents(), userId, room))
+          const main = eventsToMessages(threads.mainOnly(room.getLiveTimeline().getEvents()), userId, room)
+          setMessages(main)
+          if (threads.index.any && main.length < 20 && rounds > 1 && room.oldState.paginationToken !== null) topUp(room, rounds - 1)
         })
         .catch(() => {}) // the cached messages are up; scrolling up retries
     }
 
     const loadInitial = (room: sdk.Room) => {
       const existing = room.getLiveTimeline().getEvents()
-      const cached = eventsToMessages(existing, userId, room)
+      const cached = eventsToMessages(threads.mainOnly(existing), userId, room)
       if (cached.length > 0) {
         harvestModel(existing)
         populate(cached)
-        if (existing.length < 20) topUp(room)
+        if (existing.length < 20 || (threads.index.any && cached.length < 20)) topUp(room)
       } else {
         fetchInitial(room)
       }
@@ -691,6 +679,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           sendReadReceiptThrottled(client, event)
         }
       }
+      if (threads.claims(event)) return
       setMessages((prev) => {
         const id = event.getId() ?? ''
         // m.replace edits (streamed responses, tool progress) update the
@@ -735,6 +724,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           setCurrentModel(tagged)
         }
       }
+      if (threads.claims(event)) return
       // Only messages are bubbles (eventsToMessages): a decrypted plan or
       // other custom event drops its "Unable to decrypt" placeholder.
       if (!event.isDecryptionFailure() && event.getType() !== 'm.room.message') {
@@ -832,7 +822,17 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       client.off(sdk.RoomEvent.Receipt, onReceipt)
       client.off(sdk.RoomEvent.LocalEchoUpdated, onLocalEchoUpdated)
     }
-  }, [roomId, userId, client, pinnedIdsRef, refreshPinnedRef])
+  }, [roomId, userId, client, pinnedIdsRef, refreshPinnedRef, threads])
+
+  // What turns out to belong to a thread later (an edit whose message had to be
+  // asked for) leaves the chat then.
+  useEffect(() => {
+    if (threadsVersion === 0) return
+    setMessages((prev) => threads.strip(prev))
+  }, [threads, threadsVersion])
+  useEffect(() => {
+    if (threadsVersion > 0 && isActive) threads.loadPartial(messages.map((m) => m.eventId))
+  }, [threads, threadsVersion, isActive, messages])
 
   // A failed first load retries by itself once there is reason to think it
   // would now work: the app is back in front, or sync has just recovered.
@@ -924,9 +924,9 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [lightbox])
-  useEffect(() => {
+  const resolveMedia = useCallback((wanted: Message[]) => {
     const toResolve: { eventId: string; mxc: string; encrypted?: EncryptedMedia }[] = []
-    for (const m of [...messages, ...pinnedDisplay]) {
+    for (const m of wanted) {
       const mxc = m.imageMxc ?? m.fileMxc
       if (mxc && !m.imageUrl && !resolvedImagesRef.current.has(m.eventId)) {
         resolvedImagesRef.current.add(m.eventId)
@@ -956,7 +956,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         return changed ? next : prev
       })
     })
-  }, [messages, pinnedDisplay, client])
+  }, [client])
+  useEffect(() => { resolveMedia([...messages, ...pinnedDisplay]) }, [messages, pinnedDisplay, resolveMedia])
 
 
   // Keep scroll-down button in sync after renders (not just on scroll events)
@@ -1182,7 +1183,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     // Put what the client's timeline has in front of what is shown. Messages
     // already on screen keep their identity, so only the new rows render.
     const addOlder = () => {
-      const events = room.getLiveTimeline().getEvents()
+      const events = threads.mainOnly(room.getLiveTimeline().getEvents())
       const all = eventsToMessages(events, userId, room)
       const indexById = new Map(all.map((m, i) => [m.eventId, i]))
       // An edit shown on its own folds into its target once that has loaded.
@@ -1456,6 +1457,12 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   const eventParam = isFocused ? searchParams.get('event') : null
   useEffect(() => {
     if (!eventParam) return
+    const inThread = threads.index.rootFor(eventParam)
+    if (inThread) {
+      setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete('event'); return next }, { replace: true })
+      openThread(inThread)
+      return
+    }
     // A message you asked for outranks where you left off.
     pendingAnchorRef.current = null
     let tries = 0
@@ -1726,7 +1733,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // option outright. In a focused composer a letter is only ever text.
   useEffect(() => {
     // Of two panes, only the focused one: the other's list isn't what you're looking at.
-    if (!openChoices || !isFocused) return
+    if (!openChoices || !isFocused || thread) return
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.isComposing) return
       const el = document.activeElement
@@ -1738,7 +1745,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openChoices, pickChoice, isFocused])
+  }, [openChoices, pickChoice, isFocused, thread])
 
   // What Send and Enter do: the composer's text, plus the
   // pending attachment if there is one.
@@ -1808,62 +1815,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     void copyTextToClipboard(body).then(() => showToast('Copied'))
   }, [showToast])
 
-  // Long-press → action sheet, touch only. Delegated from the list rather than
-  // wired per row, so MessageRow's memoised props stay as they are.
-  const longPressRef = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null)
-  // Set when a press fired, so the click the lifting finger produces is eaten
-  // instead of reaching whatever is under it (a code block copies on tap).
-  const longPressFiredRef = useRef(false)
-  const cancelLongPress = useCallback(() => {
-    if (longPressRef.current) clearTimeout(longPressRef.current.timer)
-    longPressRef.current = null
-  }, [])
-  const handleMessagesPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    longPressFiredRef.current = false
-    cancelLongPress()
-    if (e.pointerType !== 'touch') return
-    const target = e.target instanceof Element ? e.target : null
-    if (!target?.closest('.message-pin-surface')) return
-    // These keep the OS's own long-press: the link / image sheet, and selecting
-    // inside a code block. Controls just get tapped.
-    if (target.closest('a, img, video, pre, button, input, textarea, .msg-card')) return
-    // Adjusting a live selection is not a new press.
-    const sel = window.getSelection()
-    if (sel && !sel.isCollapsed) return
-    const row = target.closest<HTMLElement>('[data-event-id]')
-    // A row without the meta bar (decryption failure) has no actions to offer.
-    if (!row?.querySelector('.message-meta')) return
-    const eventId = row.dataset.eventId
-    if (!eventId) return
-    longPressRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      timer: setTimeout(() => {
-        longPressRef.current = null
-        longPressFiredRef.current = true
-        // The sheet itself is unselectable; this drops anything the held
-        // press had already started selecting before it opened.
-        window.getSelection()?.removeAllRanges()
-        hapticPress()
-        setActionSheetId(eventId)
-      }, 450),
-    }
-  }, [cancelLongPress])
-  const handleMessagesPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const start = longPressRef.current
-    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancelLongPress()
-  }, [cancelLongPress])
-  const handleMessagesClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (!longPressFiredRef.current) return
-    longPressFiredRef.current = false
-    e.preventDefault()
-    e.stopPropagation()
-  }, [])
-  // Android turns a long-press into contextmenu; the sheet already answered it.
-  const handleMessagesContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (longPressFiredRef.current || longPressRef.current) e.preventDefault()
-  }, [])
-  useEffect(() => cancelLongPress, [cancelLongPress])
+  const longPress = useMessageLongPress(setActionSheetId)
 
   // Message text isn't selectable on touch (that is what frees long-press for
   // the sheet), so "Select text" switches one message back on and selects it
@@ -1874,7 +1826,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     setSelectingId(eventId)
     // After the class lands — selecting inside user-select:none is a no-op.
     requestAnimationFrame(() => {
-      const surface = messagesRef.current?.querySelector(
+      const surface = (threadBodyRef.current ?? messagesRef.current)?.querySelector(
         `[data-event-id="${window.CSS.escape(eventId)}"] .message-pin-surface`,
       )
       const text = surface?.querySelector('.bubble, .bot-text') ?? surface
@@ -1899,21 +1851,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // MessageRow is memoised, so everything handed to it has to be referentially
   // stable — these wrappers exist so a row never re-renders just because an
   // inline arrow function was recreated.
-  const toolGroupsRef = useRef<{ toolGroupId: Record<string, string>; messages: Message[] }>({
-    toolGroupId: {},
-    messages: [],
-  })
-  useEffect(() => {
-    toolGroupsRef.current = { toolGroupId: toolGroups.toolGroupId, messages: visibleMessages }
-  }, [toolGroups, visibleMessages])
-  const openToolDialog = useCallback((eventId: string) => {
-    const { toolGroupId, messages: msgs } = toolGroupsRef.current
-    const groupId = toolGroupId[eventId]
-    const lines = msgs
-      .filter((m) => toolGroupId[m.eventId] === groupId)
-      .flatMap((m) => parseToolProgressMessage(m.body, m))
-    setToolDialog({ lines })
-  }, [])
+  const openTools = useCallback((lines: ReturnType<typeof parseToolProgressMessage>) => setToolDialog({ lines }), [])
   const openLightbox = useCallback((url: string, alt: string) => setLightbox({ url, alt }), [])
   // togglePin is defined further down and changes identity; the ref keeps the
   // callback handed to rows constant.
@@ -1922,7 +1860,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
 
   const inspectMessage = useCallback((eventId: string) => {
     const room = client.getRoom(roomId)
-    const ev = room?.findEventById(eventId)
+    const ev = room?.findEventById(eventId) ?? threads.find(eventId)
     if (!ev) { showToast('Event not found'); return }
     const replacing = (ev as any).replacingEvent?.()
     const payload = {
@@ -1940,7 +1878,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     void copyTextToClipboard(JSON.stringify(payload, null, 2))
       .then(() => showToast('Event JSON copied to clipboard'))
       .catch(() => showToast('Logged to console'))
-  }, [client, roomId, showToast])
+  }, [client, roomId, showToast, threads])
 
   const togglePin = useCallback(async (id: string) => {
     setPinInFlight(true)
@@ -1966,12 +1904,6 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
 
   const composing = hasText && !addingPill
 
-  // The tool group the run is adding to right now — the one the timeline ends
-  // in, when a run is on. Its chip carries the step in flight.
-  const tailMessage = visibleMessages[visibleMessages.length - 1]
-  const liveToolGroupId = agentRun && tailMessage && isBotToolProgress(tailMessage)
-    ? toolGroups.toolGroupId[tailMessage.eventId] ?? null
-    : null
 
   // The card's own full-change dialog when it has one; otherwise the card is
   // already complete in the timeline, so bring it into view.
@@ -2103,6 +2035,9 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     changeBrowserPage(url)
     setShowSidebar(true)
   }, [setSidebarTab, changeBrowserPage, setShowSidebar])
+  // From a card, which may be in the thread the panel is showing.
+  const openArtifactCard = useCallback((url: string) => { closeThread(); showArtifact(url) }, [closeThread, showArtifact])
+  const openBrowserCard = useCallback((url: string) => { closeThread(); showBrowser(url) }, [closeThread, showBrowser])
   // A page published while the room is open comes up beside the chat on a wide
   // screen. Not on the phone, where the panel would cover what's being read,
   // and not for pages already there: only a card (or a republish's edit of
@@ -2219,8 +2154,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // The chat and its side panel share a row, so the chat column narrows
   // rather than being covered. (The chat-view below keeps its old indent.)
   return (
-    <ArtifactOpenContext.Provider value={showArtifact}>
-    <BrowserOpenContext.Provider value={showBrowser}>
+    <ArtifactOpenContext.Provider value={openArtifactCard}>
+    <BrowserOpenContext.Provider value={openBrowserCard}>
     <div className={`chat-shell${panelFloats ? ' chat-shell--panel-floats' : ''}`}>
     <div
       className={`chat-view${pageShown ? ' chat-view--page' : ''}${pageOwnInput ? ' chat-view--own-input' : ''}`}
@@ -2292,7 +2227,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
             aria-pressed={showSidebar}
             aria-label={showSidebar ? 'Hide side panel' : unseenArtifacts ? 'Show side panel, new artifacts' : 'Show side panel'}
             title={unseenArtifacts ? 'Side panel · new artifacts' : 'Side panel'}
-            onClick={() => toggleSidebar(!showSidebar)}
+            onClick={() => { if (thread) { closeThread(); toggleSidebar(true) } else toggleSidebar(!showSidebar) }}
           >
             <span className="material-symbols-outlined" aria-hidden>side_navigation</span>
           </button>
@@ -2378,6 +2313,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           onTogglePin={togglePinById}
           onInspect={inspectMessage}
           onReply={startReply}
+          onThread={openThread}
+          hasThread={!!threads.summary(sheetMsg.eventId)}
         />
       )}
 
@@ -2483,12 +2420,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         className="messages"
         ref={messagesRef}
         onScroll={handleScroll}
-        onPointerDown={handleMessagesPointerDown}
-        onPointerMove={handleMessagesPointerMove}
-        onPointerUp={cancelLongPress}
-        onPointerCancel={cancelLongPress}
-        onClickCapture={handleMessagesClickCapture}
-        onContextMenu={handleMessagesContextMenu}
+        {...longPress}
         style={initializing ? { visibility: 'hidden' } : undefined}
       >
         <div className="messages-inner">
@@ -2498,113 +2430,37 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
             </div>
           )}
 
-          {((() => {
-            const { toolGroupId, collapsibleGroups } = toolGroups
-            let lastOwnId: string | undefined
-            return <>{visibleMessages.map((msg, i) => {
-            const ownBefore = lastOwnId
-            if (msg.isOwnMessage) lastOwnId = msg.eventId
-            // A reply's quote, unless it's the bot answering your latest
-            // message: that one is right above it already, so it says nothing.
-            let replyAuthor: string | undefined
-            let replyText: string | undefined
-            // A quick-answer pick is hidden (it lights its option instead), so a
-            // reply to one counts the same.
-            const answersLastTurn = !msg.isOwnMessage && !!msg.replyTo
-              && (msg.replyTo.eventId === ownBefore || choiceReplies.has(msg.replyTo.eventId))
-            if (msg.replyTo && !answersLastTurn) {
-              const target = messagesById.get(msg.replyTo.eventId)
-              replyAuthor = target ? quoteAuthor(target)
-                : msg.replyTo.sender ? (msg.replyTo.sender === userId ? 'You' : shortUserId(msg.replyTo.sender)) : undefined
-              replyText = target ? quoteText(target) : (msg.replyTo.text || 'Message not loaded')
-            }
-            const showDateDivider = i === 0 || !sameDay(visibleMessages[i - 1].timestamp, msg.timestamp)
-            const imageUrl = msg.imageUrl ?? (msg.imageMxc ? imageUrls[msg.eventId] : undefined)
-            const fileUrl = msg.fileMxc ? imageUrls[msg.eventId] : undefined
-            const isTool = isBotToolProgress(msg)
-            const prev = i > 0 ? visibleMessages[i - 1] : null
-            const next = i + 1 < visibleMessages.length ? visibleMessages[i + 1] : null
-            const prevIsTool = !!(!showDateDivider && prev && isBotToolProgress(prev))
-            const nextIsTool = !!(next && isBotToolProgress(next) &&
-              sameDay(msg.timestamp, next.timestamp))
-            const canPin = !msg.isDecryptionFailure
-            // Only the row that starts a tool group renders a summary, so only
-            // that row needs one computed.
-            const groupId = toolGroupId[msg.eventId]
-            const isGroupStart = isTool && !prevIsTool
-            // The rest of the group is folded into that summary. Render no row
-            // at all: an empty row still draws its meta bar (fixed height, and a
-            // ⋯ on touch), so a bot that posts one event per tool call — the
-            // agent rooms do — left a stack of blank messages under the picker.
-            if (isTool && !isGroupStart) return null
-            const toolSummary = isGroupStart
-              ? summarizeToolLines(
-                  visibleMessages
-                    .filter(m => toolGroupId[m.eventId] === groupId)
-                    .flatMap(m => parseToolProgressMessage(m.body, m)),
-                )
-              : ''
-            const toolLive = isGroupStart && !collapsibleGroups.has(groupId)
-            return (
-              <MessageRow
-                key={msg.eventId}
-                msg={msg}
-                userId={userId}
-                showDateDivider={showDateDivider}
-                senderSwitch={!!(prev && !showDateDivider && (prev.isOwnMessage !== msg.isOwnMessage || prev.senderName !== msg.senderName))}
-                showPeerSender={!prev || showDateDivider || prev.senderName !== msg.senderName}
-                // Several agents in the room: each run of one agent's rows gets its
-                // avatar on the first row and an empty column after, so text lines up.
-                avatar={!roomAgents.multi || msg.isOwnMessage || msg.isPeerMessage
-                  ? 'none'
-                  : (!prev || showDateDivider || prev.isOwnMessage || prev.sender !== msg.sender) ? 'first' : 'spacer'}
-                avatarUrl={roomAgents.multi ? roomAgents.avatars[msg.sender] : undefined}
-                agentTint={roomAgents.multi && !msg.isOwnMessage && !msg.isPeerMessage ? roomAgents.tints[msg.sender] : undefined}
-                isTool={isTool}
-                prevIsTool={prevIsTool}
-                nextIsTool={nextIsTool}
-                canPin={canPin}
-                toolSummary={toolSummary}
-                toolLive={toolLive}
-                imageUrl={imageUrl}
-                fileUrl={fileUrl}
-                isPinned={pinnedEventIds.includes(msg.eventId)}
-                pinInFlight={pinInFlight}
-                selecting={selectingId === msg.eventId}
-                liveRun={groupId === liveToolGroupId ? agentRun : null}
-                botTyping={groupId === liveToolGroupId && typingUsers.length > 0}
-                onLiveChange={setAgentActivity}
-                onOpenToolDialog={openToolDialog}
-                onOpenLightbox={openLightbox}
-                onOpenApproval={setApprovalDialog}
-                formAnswer={msg.form ? formAnswers[msg.eventId] : undefined}
-                onSubmitForm={submitForm}
-                choiceOpen={choiceLists[msg.eventId]?.open}
-                choicePicked={choiceLists[msg.eventId]?.picked}
-                onPickChoice={pickChoice}
-                onRichClick={onBotRichTextClick}
-                onRichPointerDown={onBotRichTextPointerDown}
-                onReact={sendReaction}
-                onCopy={copyMessage}
-                onTogglePin={togglePinById}
-                onInspect={inspectMessage}
-                onReply={startReply}
-                replyAuthor={replyAuthor}
-                replyText={replyText}
-                onJumpTo={jumpToQuoted}
-              />
-            )
-            })}</>
-          })()) as React.ReactNode}
-          {/* A run with no tool history to hang off yet (thinking, or talking
-              between tools): its step still belongs at the end of the chat. */}
-          {agentRun && !liveToolGroupId && (
-            <div className="message other">
-              <div className="message-body">
-                <AgentActivityBar run={agentRun} botTyping={typingUsers.length > 0} onLiveChange={setAgentActivity} />
-              </div>
-            </div>
-          )}
+          <MessageRows
+            messages={visibleMessages}
+            messagesById={messagesById}
+            userId={userId}
+            roomAgents={roomAgents}
+            imageUrls={imageUrls}
+            pinnedIds={pinnedEventIds}
+            pinInFlight={pinInFlight}
+            selectingId={selectingId}
+            agentRun={agentRun}
+            botTyping={typingUsers.length > 0}
+            choiceLists={choiceLists}
+            choiceReplies={choiceReplies}
+            formAnswers={formAnswers}
+            onOpenTools={openTools}
+            threadSummary={threads.index.any ? threadSummary : undefined}
+            onOpenThread={openThread}
+            onLiveChange={setAgentActivity}
+            onOpenLightbox={openLightbox}
+            onOpenApproval={setApprovalDialog}
+            onSubmitForm={submitForm}
+            onPickChoice={pickChoice}
+            onRichClick={onBotRichTextClick}
+            onRichPointerDown={onBotRichTextPointerDown}
+            onReact={sendReaction}
+            onCopy={copyMessage}
+            onTogglePin={togglePinById}
+            onInspect={inspectMessage}
+            onReply={startReply}
+            onJumpTo={jumpToQuoted}
+          />
           <div ref={bottomRef} />
         </div>
       </div>
@@ -2959,7 +2815,37 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         </div>
       </div>
     </div>
-    {roomMedia && (
+    {thread ? (
+      <ThreadPanel
+        key={thread}
+        client={client}
+        roomId={roomId}
+        userId={userId}
+        rootId={thread}
+        threads={threads}
+        version={threadsVersion}
+        isActive={isActive}
+        bodyRef={threadBodyRef}
+        roomAgents={roomAgents}
+        imageUrls={imageUrls}
+        onMedia={resolveMedia}
+        pinnedIds={pinnedEventIds}
+        pinInFlight={pinInFlight}
+        selectingId={selectingId}
+        botTyping={typingUsers.length > 0}
+        onClose={closeThread}
+        onOpenTools={openTools}
+        onOpenLightbox={openLightbox}
+        onOpenApproval={setApprovalDialog}
+        onRichClick={onBotRichTextClick}
+        onRichPointerDown={onBotRichTextPointerDown}
+        onReact={sendReaction}
+        onCopy={copyMessage}
+        onSelectText={selectMessageText}
+        onTogglePin={togglePinById}
+        onInspect={inspectMessage}
+      />
+    ) : roomMedia && (
       <RoomSidebar
         // Per room, so the Browser tab's history doesn't carry over.
         key={roomId}

@@ -220,6 +220,11 @@ export class RoomThreads {
     return this.room?.findEventById(rootId) ?? this.roots.get(rootId)
   }
 
+  /** A root or reply fetched for its thread, which the room's timeline may not hold. */
+  find(id: string): sdk.MatrixEvent | undefined {
+    return this.roots.get(id) ?? this.index.replies(this.index.rootFor(id) ?? '').find((e) => e.getId() === id)
+  }
+
   async loadRoot(rootId: string): Promise<void> {
     if (this.root(rootId)) return
     const event = this.map(await this.client.fetchRoomEvent(this.roomId, rootId))

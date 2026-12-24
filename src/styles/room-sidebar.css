@@ -106,6 +106,25 @@
   .room-sidebar-resize:focus-visible::after,
   .room-sidebar--resizing .room-sidebar-resize::after { background: var(--accent); }
   .room-sidebar-resize:focus-visible { outline: none; }
+  /* A finger needs a wider strip than a mouse, and with no hover to reveal it,
+     a grip that is always there. */
+  @media (pointer: coarse) {
+    .room-sidebar-resize { left: -12px; width: 24px; }
+    .room-sidebar-resize::after { left: 11px; }
+    .room-sidebar-resize::before {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 9px;
+      width: 6px;
+      height: 40px;
+      margin-top: -20px;
+      border-radius: 3px;
+      background: var(--text-faint);
+      transition: background 0.15s;
+    }
+    .room-sidebar--resizing .room-sidebar-resize::before { background: var(--accent); }
+  }
   /* A page under the pointer would swallow the drag. */
   .room-sidebar--resizing .artifact-frame { pointer-events: none; }
   .room-sidebar--resizing { user-select: none; }

@@ -17,7 +17,7 @@ import { createFamilyHandler } from './agent-family-http.mjs'
 import { execFile } from 'node:child_process'
 import { providerFor, resolveModel, allModelAliases, DEFAULT_PROVIDER, PROVIDERS } from './providers/index.mjs'
 import { scopeOf } from './providers/claude.mjs'
-import { createApprovalQueue } from './approval-queue.mjs'
+import { createApprovalQueue, isStaleAnswer } from './approval-queue.mjs'
 import { createQuestionQueue } from './question-queue.mjs'
 import { parseTrusted, inviteAllowed, mayPrompt, mayAnswer, isOwnAgentRoom } from './sender-policy.mjs'
 import { requiresHuman } from './approval-rules.mjs'
@@ -349,6 +349,7 @@ const approvals = createApprovalQueue({
       // Only while this card is still the one waiting: an answer can land
       // before the send comes back, and must not be undone by it.
       if (!sent?.event_id || approvals.current(roomId) !== request) return
+      request.cardId = sent.event_id // what an answer has to name; see isStaleAnswer
       updateRoomStatus(roomId, {
         approval: { event_id: sent.event_id, tool: toolName, agent: agentType, since: Date.now() },
       })
@@ -2688,6 +2689,12 @@ client.on(sdk.RoomEvent.Timeline, async (event, room, toStartOfTimeline) => {
   // A trusted sender's message is never an answer: `answer` stays null so it
   // matches nothing below and goes on to steer or queue like any prompt.
   const ack = { 'com.construct.machine': { kind: 'ack', source: 'approval' } }
+  // An answer to a card that is already settled does nothing: not to the card
+  // up now, and not as a prompt. The first copy of it was acknowledged.
+  if (fromOwner && isStaleAnswer(event.getContent(), approvals.current(roomId))) {
+    log(`[${roomId}] ignored an answer to a card that is no longer waiting: ${body}`)
+    return
+  }
   if (fromOwner && questions.answer(roomId, body)) {
     await sendRoomText(roomId, '✅ Answered — continuing.', ack)
     return

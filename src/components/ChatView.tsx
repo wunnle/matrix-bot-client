@@ -52,6 +52,7 @@ import MessageActionSheet from './MessageActionSheet'
 import VoiceMode from './VoiceMode'
 import { createVoiceAudioContext } from '../lib/voice/audio'
 import ApprovalBar from './ApprovalBar'
+import { approvalAnswer } from '../lib/approval'
 import ModelMenu from './ModelMenu'
 import RoomDetails from './RoomDetails'
 import { ONE_COLUMN_QUERY, PANEL_BESIDE_QUERY } from '../lib/layoutWidths'
@@ -1553,11 +1554,14 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // you are reading. The sent message lands at the end without taking you there.
   // extra: more keys for the event, e.g. which form this message answers.
   // reply: the message this answers; resolves true once sent.
+  // independent: goes out even while another message is still sending, and
+  // doesn't hold the composer. For approval answers: a stalled message must not
+  // swallow one.
   const sendMessage = useCallback(async (
     text: string,
-    { follow = true, extra, reply }: { follow?: boolean, extra?: Record<string, unknown>, reply?: Message } = {},
+    { follow = true, extra, reply, independent = false }: { follow?: boolean, extra?: Record<string, unknown>, reply?: Message, independent?: boolean } = {},
   ): Promise<boolean> => {
-    if (!text.trim() || sending) return false
+    if (!text.trim() || (sending && !independent)) return false
     hapticSend()
     // Keep the keyboard up only if the composer was already focused (i.e. the
     // user was typing and hit Enter/Send). Tapping a pill on a blurred input
@@ -1567,12 +1571,12 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     // Only wipe the composer when what's being sent IS the composer's content.
     // Quick-action pills send their own text and must leave a half-typed
     // message alone.
-    const clearedComposer = (textareaRef.current?.value ?? '') === text
+    const clearedComposer = !independent && (textareaRef.current?.value ?? '') === text
     if (clearedComposer) {
       clearComposerForSend()
       setSuggestions([])
     }
-    setSending(true)
+    if (!independent) setSending(true)
     // The local echo and then the server's copy each become a new own-message
     // tail; the window has to outlast both.
     if (follow) requestAnimationFrame(scrollToBottom)
@@ -1597,7 +1601,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       setTimeout(() => setSendError(''), 4000)
       return false
     } finally {
-      setSending(false)
+      if (!independent) setSending(false)
       if (keepFocus) textareaRef.current?.focus()
     }
   }, [client, roomId, sending, scrollToBottom, stopDictation, setInput, clearComposerForSend, draft])
@@ -2561,7 +2565,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
             always={pendingApproval.always}
             session={pendingApproval.session}
             auto={pendingApproval.auto}
-            onAnswer={(label) => { void sendMessage(label) }}
+            onAnswer={(label) => sendMessage(label, { independent: true, extra: approvalAnswer(pendingApproval.msg.eventId) })}
             onView={() => viewApprovalCard(pendingApproval.msg)}
           />
         )}

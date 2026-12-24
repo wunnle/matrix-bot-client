@@ -4,7 +4,8 @@ import { loadAuth } from './auth'
 import { deviceToken } from './deviceToken'
 import { AGENT_ROOM_TYPE, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom, seedAgentPills } from './roomMeta'
 import { isBotAgentInvite } from './agentInvite'
-import { loggingFetch, startConnectionLog } from './connectionLog'
+import { logConnection, loggingFetch, startConnectionLog } from './connectionLog'
+import { withSendRetry } from './sendRetry'
 import { startHangRecorder } from './hangRecorder'
 import { mark, note, syncLanded } from './perf'
 import { withSavedVersions } from './serverVersions'
@@ -438,6 +439,8 @@ export function isStorageLostError(e: unknown): boolean {
  */
 export function sendErrorMessage(e: unknown, fallback: string): string {
   if (isStorageLostError(e)) return 'The app lost its local storage in the background. Reload it (Settings → Reload app) and try again.'
+  // The SDK's bare "fetch failed", after sendRetry.ts has used up its attempts.
+  if (e instanceof sdk.ConnectionError) return "Couldn't reach the server, so this wasn't confirmed as sent. Try again."
   return (e as Error)?.message ?? fallback
 }
 
@@ -487,7 +490,7 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
     deviceId: auth.deviceId,
     // Required for getEventTimeline (/context); defaults to false otherwise.
     timelineSupport: true,
-    fetchFn: withSavedVersions(loggingFetch, auth, () => note('versionsSaved', 1)),
+    fetchFn: withSavedVersions(withSendRetry(loggingFetch, { log: logConnection }), auth, () => note('versionsSaved', 1)),
     ...(s ? { store: s } : {}),
   })
   const c = client

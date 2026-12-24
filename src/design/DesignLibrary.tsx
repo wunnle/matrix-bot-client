@@ -412,7 +412,7 @@ export default function DesignLibrary() {
             deny="Deny"
             always="Always allow"
             auto="Approve + auto"
-            onAnswer={noop}
+            onAnswer={async () => true}
             onView={noop}
           />
         </Frame>

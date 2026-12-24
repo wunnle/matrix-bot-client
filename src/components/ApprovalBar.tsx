@@ -1,5 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ApprovalCard } from '../lib/approval'
+
+/** How long a sent answer may go without the bar leaving before it can be given again. */
+const UNLOCK_MS = 15_000
 
 interface Props {
   card: ApprovalCard
@@ -11,7 +14,8 @@ interface Props {
   session?: string
   /** Approves and turns on the room's auto mode, in one answer. */
   auto?: string
-  onAnswer: (label: string) => void
+  /** Sends the answer; false when it could not be sent. */
+  onAnswer: (label: string) => Promise<boolean>
   onView: () => void
 }
 
@@ -23,14 +27,22 @@ interface Props {
  * Keyed by the card's event id by its parent, so a new card starts un-answered.
  */
 export default function ApprovalBar({ card, approve, deny, always, session, auto, onAnswer, onView }: Props) {
-  // One answer per card: the bar goes away when the reply lands, and a second
-  // tap in between would read to the bot as an answer to whatever comes next.
+  // Locked while an answer is on its way: the bar goes away when it lands. It
+  // unlocks if the send fails, or if it went out and nothing came of it, so a
+  // lost answer never leaves a spinner with no way to answer again.
   const [answered, setAnswered] = useState<string | null>(null)
-  const answer = (label: string) => {
+  const [sent, setSent] = useState(false)
+  const answer = async (label: string) => {
     if (answered) return
     setAnswered(label)
-    onAnswer(label)
+    if (await onAnswer(label)) setSent(true)
+    else setAnswered(null)
   }
+  useEffect(() => {
+    if (!sent) return
+    const timer = setTimeout(() => { setSent(false); setAnswered(null) }, UNLOCK_MS)
+    return () => clearTimeout(timer)
+  }, [sent])
   const detail = [card.agent && `${card.agent} subagent`, card.target, card.reason].filter(Boolean).join(' · ')
 
   return (

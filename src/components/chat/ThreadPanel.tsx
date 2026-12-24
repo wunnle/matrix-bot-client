@@ -21,6 +21,7 @@ import { quoteAuthor, quoteText } from '../../lib/quote'
 import { replyFallbackBody } from '../../lib/reply'
 import { threadRelation } from '../../lib/threads'
 import ApprovalBar from '../ApprovalBar'
+import { approvalAnswer } from '../../lib/approval'
 import MessageActionSheet from '../MessageActionSheet'
 import { MessageRows } from './MessageRows'
 
@@ -271,7 +272,7 @@ export default function ThreadPanel({
                 always={pendingApproval.always}
                 session={pendingApproval.session}
                 auto={pendingApproval.auto}
-                onAnswer={pick}
+                onAnswer={(label) => send(label, { extra: approvalAnswer(pendingApproval.msg.eventId) })}
                 onView={() => { if (pendingApproval.msg.approval) onOpenApproval(pendingApproval.msg.approval); else jumpTo(pendingApproval.msg.eventId) }}
               />
             )}

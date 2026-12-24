@@ -19,6 +19,15 @@
  * Hermes' exec approval into it), with `_(flagged — <reason>)_` as the reason
  * and [[Approve session]] in place of Always allow.
  */
+/**
+ * On an answer: the event id of the card it answers. "Approve" alone names no
+ * card, so one that arrives late would answer whichever card is up by then; the
+ * bot drops an answer whose card is no longer the one waiting.
+ */
+export const APPROVAL_ANSWER_KEY = 'com.construct.approval_answer'
+
+export const approvalAnswer = (cardId: string) => ({ [APPROVAL_ANSWER_KEY]: { event_id: cardId } })
+
 export interface ApprovalCard {
   /** The tool asking, e.g. "Edit" or "Bash". */
   tool: string

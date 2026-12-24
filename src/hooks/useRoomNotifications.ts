@@ -3,6 +3,7 @@ import * as sdk from 'matrix-js-sdk'
 import type { IRoomTimelineData } from 'matrix-js-sdk'
 import { getClient, getRoomUnreadCount, isThinkingMessage, recentEvents } from '../lib/matrix'
 import { parseActions } from '../lib/actions'
+import { approvalAnswer } from '../lib/approval'
 import { threadRelation } from '../lib/threads'
 
 // How long a toast stays up. One offering [[pills]] is waiting on an answer,
@@ -214,6 +215,7 @@ export function useRoomNotifications(activeRoomIds: string[], clientReady: boole
       'com.construct.capabilities': ['actionable'],
       'com.construct.client': 'construct-web',
       'com.construct.version': __CONSTRUCT_VERSION__,
+      ...(asked?.approval ? approvalAnswer(asked.eventId) : {}),
       ...(asked?.threadId ? { 'm.relates_to': threadRelation(asked.threadId, asked.eventId) } : {}),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any).catch((err) => { answeringRef.current.delete(roomId); throw err })

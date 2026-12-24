@@ -11,7 +11,7 @@ import ApprovalBar from '../components/ApprovalBar'
 import { AgentActivityBar } from '../components/AgentActivityBar'
 import RoomDetails from '../components/RoomDetails'
 import RoomSidebar, { type RoomOverview } from '../components/RoomSidebar'
-import { AgentRoomRow, InviteTile, SortableRoomCard, SpawnTile } from '../components/RoomList'
+import { AgentRoomRow, InviteTile, RoomStrip, SortableRoomCard, SpawnTile } from '../components/RoomList'
 import { agentTree } from '../lib/agentTree'
 import { AVATAR_BG, CANDIDATES, SHADES, SPRITES, spriteSvg } from './sprites'
 import './design.css'
@@ -220,6 +220,7 @@ const room = (name: string, extra: Partial<RoomSummary> = {}): RoomSummary =>
 const TILES = [
   room('Data', { unreadCount: 1, notice: 'important' }), room('Scruffy', { unreadCount: 1, notice: 'update' }),
   room('Kleiner', { notice: 'question' }), room('Finances', { unreadCount: 2 }), room('Jane'),
+  room('Conrad'), room('Home', { unreadCount: 1 }), room('Matine', { notice: 'question' }),
 ]
 const AGENTS: { room: RoomSummary; avatar: string; agent?: RoomAgentState; active?: boolean }[] = [
   { room: room('Discord Digest', { lastMessage: 'Approve: git push origin main' }), avatar: avatar('invader', 'brick'), agent: { kind: 'approval' } },
@@ -294,12 +295,12 @@ export default function DesignLibrary() {
         <Frame className="dl-roomlist">
           <DndContext>
             <SortableContext items={TILES.map((r) => r.roomId)}>
-              <div className="room-grid">
+              <RoomStrip>
                 {TILES.map((r) => (
                   <SortableRoomCard key={r.roomId} room={r} isActive={false} hasNotification={false} onSelect={noop} />
                 ))}
                 <InviteTile room={room('Invite')} busy={false} onAccept={noop} />
-              </div>
+              </RoomStrip>
             </SortableContext>
           </DndContext>
           <section className="room-rows">

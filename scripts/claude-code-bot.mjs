@@ -34,6 +34,7 @@ import { ARTIFACT_INDEX_EVENT, SNAPSHOT_MAX_BYTES, artifactContent, artifactEdit
 import { BROWSER_HOME_EVENT, browserContent, browserHomeContent, browserUrl } from './browser-cards.mjs'
 import { ROOM_STATUS_EVENT, normalizeIssues, parseRoomStatus, patchRoomStatus } from './room-status.mjs'
 import { PLAN_EVENT, applyPlanOp } from './room-plan.mjs'
+import { leastWorn, planAvatars } from './avatar-cast.mjs'
 
 // Overridable so a second instance (e.g. against a test homeserver) keeps its
 // session, crypto store and counters apart from the production bot's.
@@ -1406,14 +1407,18 @@ function runTurn(roomId, prompt) {
 // fetched to minifigs-dark/: drawn for dark backgrounds, with transparent
 // backgrounds that are kept as they are. The photo crops in minifigs/ are
 // retired the same way, through `known`.
-const MINIFIG_DIR = process.env.AGENT_AVATAR_DIR ?? path.join(os.homedir(), '.local', 'share', 'agent-avatars', 'minifigs-dark')
+//
+// Since 2026-12-24 the cast is bricks/: ten small Lego pieces, each its own
+// shape and colour, because the heads all read as one yellow block at room
+// list size. build_bricks.py beside the folder makes them.
+const CAST_DIR = process.env.AGENT_AVATAR_DIR ?? path.join(os.homedir(), '.local', 'share', 'agent-avatars', 'bricks')
 const pngsIn = (dir, re) => {
   try { return fs.readdirSync(dir).filter((f) => re.test(f)).sort().map((f) => path.join(dir, f)) } catch { return [] }
 }
-const minifigs = pngsIn(MINIFIG_DIR, /\.png$/)
+const bricks = pngsIn(CAST_DIR, /\.png$/)
 // provider -> absolute paths of its cast, in a stable order.
 const AVATAR_FILES = {
-  claude: minifigs.length ? minifigs : pngsIn(import.meta.dirname, /^agent-avatar-[a-z]+-[a-z]+\.png$/),
+  claude: bricks.length ? bricks : pngsIn(import.meta.dirname, /^agent-avatar-[a-z]+-[a-z]+\.png$/),
   codex: [path.join(import.meta.dirname, 'agent-avatar-codex.png')],
 }
 const AVATAR_CACHE = path.join(STORE_DIR, 'avatar.json')
@@ -1472,21 +1477,21 @@ async function ensureAvatars() {
   }
 }
 
-// The icon a room wears: one of its provider's cast, picked from the room id,
-// so a room keeps its face across restarts, renames and devices.
-function avatarFor(provider, roomId) {
-  const cast = avatarMxc[provider] ?? []
-  if (!cast.length) return undefined
-  // FNV-1a, then MurmurHash3's finaliser: without a full mix the low bits,
-  // which pick the shade, piled most rooms onto one colour.
-  let h = 2166136261
-  for (const c of roomId) h = Math.imul(h ^ c.charCodeAt(0), 16777619)
-  h ^= h >>> 16
-  h = Math.imul(h, 0x85ebca6b)
-  h ^= h >>> 13
-  h = Math.imul(h, 0xc2b2ae35)
-  h ^= h >>> 16
-  return cast[(h >>> 0) % cast.length]
+// Icons handed out that room state does not show yet: a room being created, by
+// a `new:` token, then the same room by its id until it syncs.
+const handedOut = new Map()
+
+function roomAvatar(roomId) {
+  return client.getRoom(roomId)?.currentState.getStateEvents('m.room.avatar', '')?.getContent()?.url
+}
+
+// The icon a new room wears: whichever of its provider's cast the fewest open
+// rooms have. Archived rooms give theirs up.
+function pickAvatar(provider, seed) {
+  const open = Object.keys(sessions).filter((id) => !sessions[id].archivedAt)
+  const worn = open.map((id) => roomAvatar(id) ?? handedOut.get(id))
+  for (const [key, icon] of handedOut) if (key.startsWith('new:')) worn.push(icon)
+  return leastWorn(avatarMxc[provider] ?? [], worn, seed)
 }
 
 // Short alias for a resolved model id, for display. Asks whichever provider
@@ -1729,6 +1734,10 @@ async function spawnRoom(cwd, model, provider, worktreeFrom = null, { encrypted 
   }
   if (requireWorktree && !branch) throw new Error('Could not create an isolated worktree; child not started')
   const name = firstName ?? slug
+  // Held from here, so rooms spawned at the same moment get different icons.
+  const faceHold = `new:${crypto.randomUUID()}`
+  const face = pickAvatar(provider, faceHold)
+  if (face) handedOut.set(faceHold, face)
   const creating = client.createRoom({
     name,
     // ⚠️ Pinned. matrix.org started defaulting to room version 12 on 2026-09-22,
@@ -1773,13 +1782,7 @@ async function spawnRoom(cwd, model, provider, worktreeFrom = null, { encrypted 
     // com.construct.* events) is never encrypted either way.
     initial_state: [
       ...(encrypted ? [{ type: 'm.room.encryption', state_key: '', content: ENCRYPTION_CONTENT }] : []),
-      // The cast's first icon, so the invite never shows a bare letter; the
-      // room's own pick needs its id, so it follows just below.
-      ...(avatarMxc[provider]?.length ? [{
-        type: 'm.room.avatar',
-        state_key: '',
-        content: { url: avatarMxc[provider][0] },
-      }] : []),
+      ...(face ? [{ type: 'm.room.avatar', state_key: '', content: { url: face } }] : []),
       { type: MODELS_EVENT, state_key: '', content: modelsContent(provider) },
       // Which scope the room works in (BEN-389), so Construct can tab it.
       ...(scopeOf(cwd) ? [{ type: SCOPE_EVENT, state_key: '', content: { scope: scopeOf(cwd) } }] : []),
@@ -1801,14 +1804,11 @@ async function spawnRoom(cwd, model, provider, worktreeFrom = null, { encrypted 
     throw new Error(createRoomFailure(e))
   } finally {
     clearTimeout(timer)
+    handedOut.delete(faceHold)
   }
-  // Neither is awaited: the invite is already out, and the room is usable with
-  // the cast's first icon and its slug until these land.
-  const face = avatarFor(provider, room_id)
-  if (face && face !== avatarMxc[provider][0]) {
-    void client.sendStateEvent(room_id, 'm.room.avatar', { url: face }, '')
-      .catch((e) => log(`Could not set avatar on ${room_id}: ${e.message}`))
-  }
+  if (face) handedOut.set(room_id, face)
+  // Not awaited: the invite is already out, and the room is usable with its
+  // slug until this lands.
   if (title) {
     void title.then((better) => (better && better !== name ? client.setRoomName(room_id, better) : null))
       .catch((e) => log(`Could not rename ${room_id}: ${e.message}`))
@@ -2794,25 +2794,24 @@ await ensureAvatars()
 // room state is server-side — so unlike a client change, this reaches every
 // device immediately. Never overwrites an avatar that is already set.
 //
-// Also corrects a room whose icon belongs to the other provider, or is not its
-// pick from the cast (every room wore the invader before there was a cast):
-// the icon it is wearing is one of ours, so replacing it is allowed by the
-// same rule.
+// Also moves rooms off an icon that is no longer in their provider's cast (the
+// minifig heads, the invader): the icon is one of ours, so replacing it is
+// allowed by the same rule. planAvatars holds the rules.
 async function backfillAvatars() {
-  for (const [roomId, entry] of Object.entries(sessions)) {
+  const rooms = Object.entries(sessions)
+    .filter(([id]) => client.getRoom(id)?.getMyMembership() === 'join')
+    .map(([id, entry]) => ({
+      id,
+      cast: avatarMxc[entry.provider ?? DEFAULT_PROVIDER] ?? [],
+      current: roomAvatar(id),
+      archived: !!entry.archivedAt,
+    }))
+  for (const { id, icon } of planAvatars(rooms, knownAvatars)) {
     try {
-      const wanted = avatarFor(entry.provider ?? DEFAULT_PROVIDER, roomId)
-      if (!wanted) continue
-      const room = client.getRoom(roomId)
-      if (!room || room.getMyMembership() !== 'join') continue
-      const current = room.currentState.getStateEvents('m.room.avatar', '')?.getContent()?.url
-      if (current === wanted) continue
-      // Replace an icon we set previously, but never one the user chose.
-      if (current && !knownAvatars.includes(current)) continue
-      await client.sendStateEvent(roomId, 'm.room.avatar', { url: wanted }, '')
-      log(`Set ${entry.provider ?? DEFAULT_PROVIDER} avatar on ${roomId}`)
+      await client.sendStateEvent(id, 'm.room.avatar', { url: icon }, '')
+      log(`Set avatar on ${id}`)
     } catch (e) {
-      log(`Could not set avatar on ${roomId}: ${e.message}`)
+      log(`Could not set avatar on ${id}: ${e.message}`)
     }
   }
 }

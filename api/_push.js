@@ -221,6 +221,12 @@ export function noticeFor(content) {
   return { notice: choices ? "question" : "unread" };
 }
 
+/** The thread a message is in (its root's id), so a tap can open it there. */
+function threadIdOf(content) {
+  const rel = content["m.relates_to"];
+  return rel?.rel_type === "m.thread" && typeof rel.event_id === "string" ? { threadId: rel.event_id } : {};
+}
+
 /** The APNs alert payload for a message. Pure, so it can be tested. */
 export function apnsPayloadFor({ room_id, room_name, content, sender, sender_display_name, counts }, avatarUrl) {
   const title = room_name || "Hermes";
@@ -260,6 +266,7 @@ export function apnsPayloadFor({ room_id, room_name, content, sender, sender_dis
       ...(counts?.unread != null ? { badge: counts.unread } : {}),
     },
     roomId: room_id,
+    ...threadIdOf(content),
     // Proxy (https) URL of the room avatar for the service extension to
     // download and hang on the communication-notification intent. null when
     // the room has no resolvable avatar — the extension falls back to the
@@ -288,6 +295,7 @@ export function webPushPayloadFor({ room_id, room_name, content, counts }, avata
     title: room_name || "Hermes",
     body,
     roomId: room_id || null,
+    ...threadIdOf(content),
     icon: avatarUrl,
     unread: counts?.unread ?? null,
   };

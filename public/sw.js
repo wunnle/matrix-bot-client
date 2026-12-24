@@ -120,7 +120,7 @@ self.addEventListener("push", (event) => {
         body: data.body,
         icon: data.icon || "/icon-192.png",
         badge: "/icon-192.png",
-        data: { roomId: roomId ?? null },
+        data: { roomId: roomId ?? null, threadId: data.threadId ?? null },
       });
 
       // Home-screen / dock icon count. `unread` is the homeserver's count of
@@ -143,12 +143,16 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const roomId = event.notification.data && event.notification.data.roomId;
-  const url = roomId ? "/rooms/" + encodeURIComponent(roomId) : "/";
+  // Set when the message is in a thread: ChatView opens it (?thread=).
+  const threadId = event.notification.data && event.notification.data.threadId;
+  const url = roomId
+    ? "/rooms/" + encodeURIComponent(roomId) + (threadId ? "?thread=" + encodeURIComponent(threadId) : "")
+    : "/";
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
         if (client.url.includes(self.location.origin)) {
-          if (roomId) client.postMessage({ type: "OPEN_ROOM", roomId });
+          if (roomId) client.postMessage({ type: "OPEN_ROOM", roomId, threadId });
           return client.focus();
         }
       }

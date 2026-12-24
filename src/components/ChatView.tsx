@@ -88,6 +88,7 @@ import { ArtifactOpenContext, BrowserOpenContext } from './chat/openContexts'
 import { MessageRows } from './chat/MessageRows'
 import ThreadPanel from './chat/ThreadPanel'
 import { useMessageLongPress } from '../hooks/useMessageLongPress'
+import { threadRoot } from '../lib/notificationTap'
 import { useRoomThreads } from '../hooks/useRoomThreads'
 import { quoteAuthor, quoteText } from '../lib/quote'
 import { useRoomPills } from '../hooks/useRoomPills'
@@ -1482,6 +1483,16 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     }, 250)
     return () => clearInterval(timer)
   }, [eventParam, threads, openThread, setSearchParams, showToast])
+
+  // ?thread=$root — a tapped notification for a reply in a thread. The panel
+  // fetches what isn't loaded, so there is nothing to wait for.
+  const threadParam = isFocused ? searchParams.get('thread') : null
+  useEffect(() => {
+    if (!threadParam) return
+    setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete('thread'); return next }, { replace: true })
+    const root = threadRoot(threadParam)
+    if (root) openThread(root)
+  }, [threadParam, openThread, setSearchParams])
 
   // ?listen=true (or 1) — start dictation after navigation; strip the param (active room only)
   useEffect(() => {

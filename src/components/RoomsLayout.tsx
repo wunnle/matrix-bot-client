@@ -16,6 +16,7 @@ import { STALE_MS, currentPercent, usageLevel, useMinuteClock, usePlanUsage } fr
 import { useRoomNotifications } from '../hooks/useRoomNotifications'
 import { useVisualViewportVars } from '../hooks/useVisualViewport'
 import { getClient, getCachedRooms, resyncNow, intentCredential } from '../lib/matrix'
+import { notificationUrl, takeTapThread } from '../lib/notificationTap'
 import { resolveRoomIdFromParam } from '../lib/roomAliases'
 import { isAgentRoom } from '../lib/roomMeta'
 import { startPresenceHeartbeat, setActiveRoom } from '../lib/presence'
@@ -634,14 +635,14 @@ export default function RoomsLayout({ auth, onSignOut }: Props) {
   const goToRoom = useCallback((room: string, mode?: DeepLinkMode) => {
     // ChatView acts on the param once and strips it; the timestamp is what
     // makes a second press of the same control a new navigation.
-    const query = mode ? `?${mode}=${Date.now()}` : ''
+    const url = mode ? `/rooms/${encodeURIComponent(room)}?${mode}=${Date.now()}` : notificationUrl(room, takeTapThread(room))
     // A deep link is a deliberate tap, so it overrides the back suppression.
     lastBack = null
     // Replace whatever we launched into with the room list, then push the room
     // on top: back from a notification tap lands on the list instead of
     // dropping straight out of the app.
     navigate('/rooms', { replace: true })
-    navigate(`/rooms/${encodeURIComponent(room)}${query}`)
+    navigate(url)
   }, [navigate])
 
   useEffect(() => {

@@ -8,6 +8,7 @@ import MicDemo from './components/MicDemo'
 import RoomsLayout from './components/RoomsLayout'
 import DebugOverlay from './components/DebugOverlay'
 import { Keyboard } from '@capacitor/keyboard'
+import { notificationUrl } from './lib/notificationTap'
 import { usePushNotifications } from './hooks/usePushNotifications'
 import { saveIntentConfig, setInbox, isMacApp, macZoom } from './lib/liveActivity'
 import { refreshDeviceToken, clearDeviceToken } from './lib/deviceToken'
@@ -22,8 +23,8 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const navigate = useNavigate()
 
-  const openNotificationRoom = useCallback((roomId: string) => {
-    navigate(`/rooms/${encodeURIComponent(roomId)}`)
+  const openNotificationRoom = useCallback((roomId: string, threadId?: unknown) => {
+    navigate(notificationUrl(roomId, threadId))
   }, [navigate])
 
   usePushNotifications(!!auth, openNotificationRoom)

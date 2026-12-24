@@ -60,6 +60,15 @@ assert.equal(human.aps.alert.subtitle, 'Colonist Bot')
 assert.deepEqual(webPushPayloadFor(n, null), {
   title: 'Colonist Bot', body: 'Deploy is green for snake_case_id.\n\nShip it?', roomId: '!r:matrix.org', icon: null, unread: null,
 })
+// A reply in a thread says which, so a tap opens it; other messages, replies
+// included, carry nothing new.
+{
+  const inThread = { ...n, content: { ...content, 'm.relates_to': { rel_type: 'm.thread', event_id: '$card', is_falling_back: true, 'm.in_reply_to': { event_id: '$card' } } } }
+  assert.equal(apnsPayloadFor(inThread, null).threadId, '$card')
+  assert.equal(webPushPayloadFor(inThread, null).threadId, '$card')
+  const reply = { ...n, content: { ...content, 'm.relates_to': { 'm.in_reply_to': { event_id: '$card' } } } }
+  assert.ok(!('threadId' in apnsPayloadFor(reply, null)) && !('threadId' in p))
+}
 assert.equal(stripMarkdown('5 * 3 = 15 and 2 * 4'), '5 * 3 = 15 and 2 * 4')
 assert.deepEqual(parseActions('see [[label]]').actions, [])
 

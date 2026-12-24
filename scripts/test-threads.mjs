@@ -2,6 +2,7 @@
 // thread's root says (count, newest verdict, unread).
 import assert from 'node:assert/strict'
 import { parseSeen, parseVerdict, shortAgo, ThreadIndex, threadRelation, VERDICT_KEY, VERDICT_MAX, withSeen } from '../src/lib/threads.ts'
+import { noteTap, notificationUrl, takeTapThread } from '../src/lib/notificationTap.ts'
 
 const ME = '@me:x'
 const BOT = '@bot:x'
@@ -120,5 +121,20 @@ assert.equal(Object.keys(withSeen(Object.fromEntries(Array.from({ length: 200 },
 assert.equal(shortAgo(0, 30_000), 'now')
 assert.equal(shortAgo(0, 5 * 60_000), '5m ago')
 assert.equal(shortAgo(0, 3 * 3_600_000), '3h ago')
+
+// A tapped notification: the thread if the message is in one, and on iOS the
+// room link that follows the same tap doesn't lose it.
+assert.equal(notificationUrl('!r:x'), '/rooms/!r%3Ax')
+assert.equal(notificationUrl('!r:x', '$a/b'), '/rooms/!r%3Ax?thread=%24a%2Fb')
+for (const bad of [null, 7, '', 'x', '$'.repeat(300)]) assert.equal(notificationUrl('!r:x', bad), '/rooms/!r%3Ax')
+noteTap('!r:x', '$a', 0)
+assert.equal(takeTapThread('!r:x', 1000), '$a')
+assert.equal(takeTapThread('!r:x', 1000), undefined, 'one use')
+noteTap('!r:x', '$a', 0)
+assert.equal(takeTapThread('!other:x', 1000), undefined)
+noteTap('!r:x', '$a', 0)
+assert.equal(takeTapThread('!r:x', 61_000), undefined, 'stale')
+noteTap('!r:x', '$a', 0); noteTap('!r:x', undefined, 1)
+assert.equal(takeTapThread('!r:x', 2), undefined, 'a later tap outside a thread')
 
 console.log('threads: ok')

@@ -3,6 +3,7 @@ import * as sdk from 'matrix-js-sdk'
 import type { IRoomTimelineData } from 'matrix-js-sdk'
 import { getClient, getRoomUnreadCount, isThinkingMessage, recentEvents } from '../lib/matrix'
 import { parseActions } from '../lib/actions'
+import { threadRelation } from '../lib/threads'
 
 // How long a toast stays up. One offering [[pills]] is waiting on an answer,
 // so it gets long enough to actually be answered. Approvals have no timer at
@@ -62,8 +63,10 @@ function toNotification(room: sdk.Room, event: sdk.MatrixEvent, receivedAt: numb
   if (!body || isThinkingMessage(body)) return null
   const sender = event.getSender() ?? ''
   const member = room.getMember(sender)
+  const rel = event.getRelation()
   return {
     roomId: room.roomId,
+    threadId: rel?.rel_type === 'm.thread' ? rel.event_id : undefined,
     eventId: event.getId() ?? `${room.roomId}-${receivedAt}`,
     roomName: room.name,
     senderName: member?.name ?? sender.split(':')[0].replace('@', ''),
@@ -85,6 +88,8 @@ function notifFromRoom(room: sdk.Room, userId: string): RoomNotification | null 
 
 export interface RoomNotification {
   roomId: string
+  /** Root of the thread the message is in, if it is in one. */
+  threadId?: string
   eventId: string
   roomName: string
   senderName: string
@@ -199,6 +204,8 @@ export function useRoomNotifications(activeRoomIds: string[], clientReady: boole
   const respond = useCallback(async (roomId: string, label: string) => {
     const client = getClient()
     answeringRef.current.add(roomId)
+    // Asked in a thread, answered in it.
+    const asked = notificationsRef.current.find(n => n.roomId === roomId)
     // Same content as ChatView's sendMessage. The com.construct.* keys aren't
     // in the SDK's content type, hence the cast.
     await client.sendMessage(roomId, {
@@ -207,6 +214,7 @@ export function useRoomNotifications(activeRoomIds: string[], clientReady: boole
       'com.construct.capabilities': ['actionable'],
       'com.construct.client': 'construct-web',
       'com.construct.version': __CONSTRUCT_VERSION__,
+      ...(asked?.threadId ? { 'm.relates_to': threadRelation(asked.threadId, asked.eventId) } : {}),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any).catch((err) => { answeringRef.current.delete(roomId); throw err })
     // No timer may close it mid-checkmark; the card's own dismiss follows.
@@ -253,7 +261,8 @@ export function useRoomNotifications(activeRoomIds: string[], clientReady: boole
           type: 'm.room.message', sender: event.getSender(), event_id: target, content: newContent,
         })
         const updated = toNotification(room, fake, shown.receivedAt)
-        if (updated) setNotifications(prev => prev.map(n => (n.eventId === target ? updated : n)))
+        // An edit's new content doesn't repeat the thread.
+        if (updated) setNotifications(prev => prev.map(n => (n.eventId === target ? { ...updated, threadId: n.threadId } : n)))
         return
       }
 

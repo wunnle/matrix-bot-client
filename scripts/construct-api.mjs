@@ -285,10 +285,12 @@ async function voiceLogRoute(req, res) {
 /**
  * POST /voice-action (BEN-395): Jane's own small writes, which Sinan has
  * confirmed out loud: mark a Discord alert done or pending, add a Fastmail
- * reminder, file a BEN Linear issue. See voice-actions.mjs.
+ * reminder, file a BEN Linear issue. Also rows he ticks off in the "Needs you"
+ * panel. See voice-actions.mjs.
  */
 const { voiceAction } = await import("./voice-actions.mjs");
 const REFRESHES = { discord: "discord", task: "tasks", complete_task: "tasks" };
+const refreshes = (b) => (b.kind === "needs" ? (b.act.kind === "linear" ? "linear_inbox" : "discord") : REFRESHES[b.kind]);
 
 async function voiceActionRoute(req, res) {
   if (cors(req, res)) return;
@@ -299,7 +301,7 @@ async function voiceActionRoute(req, res) {
   try {
     const out = await voiceAction(b);
     // So the next read_briefing already shows the change.
-    try { refreshCatchup(REFRESHES[b.kind]); } catch { /* the 5-min pass catches up */ }
+    try { refreshCatchup(refreshes(b)); } catch { /* the 5-min pass catches up */ }
     return res.status(200).json({ ok: true, ...out });
   } catch (err) {
     if (err.status) return res.status(err.status).json({ ok: false, error: err.message });

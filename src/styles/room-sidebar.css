@@ -554,11 +554,12 @@ button.room-sidebar-link {
 .needs-section-icon--issue { --tone: #e0a526; }
 .needs-count { font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .needs-card { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-surface); overflow: hidden; }
-.needs-row { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; color: var(--text); text-decoration: none; }
+.needs-row { display: flex; }
+.needs-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; color: var(--text); text-decoration: none; }
 .needs-row + .needs-row, .needs-more { border-top: 1px solid var(--border); }
-a.needs-row:hover, .needs-more:hover { background: var(--bg-hover); }
-a.needs-row:active { background: var(--bg-active); }
-a.needs-row:focus-visible, .needs-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+a.needs-row-main:hover, .needs-more:hover, .needs-tick:hover { background: var(--bg-hover); }
+a.needs-row-main:active, .needs-tick:active { background: var(--bg-active); }
+a.needs-row-main:focus-visible, .needs-more:focus-visible, .needs-tick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .needs-row-title {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   font-size: 14px; line-height: 1.35; color: var(--text-strong); overflow-wrap: anywhere;
@@ -567,6 +568,16 @@ a.needs-row:focus-visible, .needs-more:focus-visible { outline: 2px solid var(--
 .needs-row-meta { display: flex; gap: 10px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
 .needs-row-meta-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .needs-row-meta time { flex: none; font-variant-numeric: tabular-nums; }
+.needs-tick { flex: none; display: grid; place-items: center; width: 46px; min-height: 44px; padding: 0; border-left: 1px solid var(--border); color: var(--text-muted); }
+.needs-tick:hover { color: #4dbb7c; }
+.needs-tick .material-symbols-outlined { font-size: 21px; }
+/* Stays in view at the bottom of the panel while the list is on screen. */
+.needs-bar-slot { position: sticky; bottom: 10px; z-index: 1; }
+.needs-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 0 6px 0 14px; min-height: 46px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-surface); box-shadow: 0 6px 20px rgb(0 0 0 / .28); font-size: 13px; color: var(--text-strong); }
+.needs-bar-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.needs-bar--error { padding-right: 14px; border-color: #e0a526; }
+.needs-bar--error .needs-bar-text { padding: 8px 0; white-space: normal; }
+.needs-bar button { flex: none; min-height: 44px; padding: 0 12px; font-size: 13px; font-weight: 600; color: var(--accent); }
 .needs-more { width: 100%; min-height: 40px; padding: 8px 12px; font-size: 13px; font-weight: 500; text-align: left; color: var(--text-muted); }
 .needs-failed { margin: 0 8px 6px; font-size: 12px; color: #e0a526; }
 .needs-note { margin: 12px 8px 0; font-size: 12px; line-height: 1.45; color: var(--text-muted); }

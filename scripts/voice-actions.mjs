@@ -10,6 +10,10 @@
 //   { kind: "task", title, due?, work?, note? }   Fastmail task (Colonist list when work)
 //   { kind: "complete_task", uid }                mark a Fastmail task done
 //   { kind: "issue", title, description? }        Linear issue in BEN
+//   { kind: "needs", act: { kind: "discord" | "linear", ids }, undo? }
+//       Not Jane: a row ticked off in the "Needs you" panel (src/lib/needsAct.ts).
+//       Discord as above; Linear notifications are marked read. The rest, and
+//       taking the row out of the pinned list, is colonist-copilot's needs-act.mjs.
 // Sinan calls Fastmail reminders "tasks" and Linear items "issues".
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -77,6 +81,26 @@ async function discord(b) {
   return { done: `Discord ${action}`, what: label(record) || id };
 }
 
+const NEEDS_ACT = process.env.NEEDS_ACT_MODULE || `${HOME}/projects/colonist-copilot/src/needs-act.mjs`;
+
+/** Done (or not) by id alone: no need to know the message, unlike "pend". */
+async function markPings(ids, undo) {
+  const store = loadRoom();
+  for (const id of ids) {
+    if (undo) delete store.done[id];
+    else {
+      delete store.pending[id];
+      store.done[id] = Date.now();
+    }
+  }
+  saveRoom(store);
+}
+
+async function needs(b) {
+  const { act } = await import(NEEDS_ACT);
+  return act({ act: b.act, undo: b.undo === true }, { discord: markPings });
+}
+
 async function task(b) {
   const title = str(b.title, 200);
   if (!title) throw bad("title is required");
@@ -115,11 +139,11 @@ async function issue(b) {
   return { done: "issue", what: `${made.identifier} ${made.title}`, url: made.url };
 }
 
-const KINDS = { discord, task, complete_task: completeTask, issue };
+const KINDS = { discord, needs, task, complete_task: completeTask, issue };
 
 /** Runs one action; throws with `.status` 400/409 for a bad request. */
 export async function voiceAction(body) {
-  const fn = KINDS[body?.kind];
+  const fn = Object.hasOwn(KINDS, body?.kind ?? "") && KINDS[body.kind];
   if (!fn) throw bad(`kind is one of ${Object.keys(KINDS).join(", ")}`);
   return fn(body);
 }

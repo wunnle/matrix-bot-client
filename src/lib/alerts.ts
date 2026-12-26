@@ -23,7 +23,8 @@ export interface AlertItem {
 }
 
 /** What sort of thing a row is, which picks its icon; the level only colours it. */
-export type AlertKind = 'review' | 'incident' | 'error' | 'message' | 'issue' | 'other'
+export const ALERT_KINDS = ['review', 'incident', 'error', 'message', 'issue', 'other'] as const
+export type AlertKind = typeof ALERT_KINDS[number]
 
 const KIND_BY_SOURCE: Record<string, AlertKind> = {
   github: 'review',
@@ -48,7 +49,7 @@ const MAX_ITEMS = 50
 const str = (v: unknown, max: number): string | undefined =>
   typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined
 
-function webUrl(v: unknown): string | undefined {
+export function webUrl(v: unknown): string | undefined {
   if (typeof v !== 'string') return undefined
   try {
     const u = new URL(v)

@@ -5,6 +5,7 @@ import { threadMd } from '../../lib/threadMarkdown'
 import { formatDuration } from '../../lib/chatFormat'
 import { formatCoords, mapsUrl, mapTiles, MAP_ATTRIBUTION } from '../../lib/location'
 import { ArtifactOpenContext, BrowserOpenContext } from './openContexts'
+import AlertGlyph from '../AlertGlyph'
 import { alertKind, type AlertItem, type AlertKind, type ConstructAlerts } from '../../lib/alerts'
 
 export function ThreadBlock({ thread }: { thread: ConstructThread }) {
@@ -165,14 +166,6 @@ export function BrowserBlock({ page }: { page: NonNullable<Message['browser']> }
   )
 }
 
-// Reviews draw their own glyph: Material has no pull request icon.
-const ALERT_ICON: Record<Exclude<AlertKind, 'review'>, string> = {
-  incident: 'monitor_heart',
-  error: 'bug_report',
-  message: 'forum',
-  issue: 'flag',
-  other: 'notifications',
-}
 const ALERT_KIND_LABEL: Record<AlertKind, string> = {
   review: 'Pull request',
   incident: 'Incident',
@@ -188,20 +181,11 @@ function AlertIcon({ item }: { item: AlertItem }) {
   const kind = alertKind(item)
   const className = `alert-row-icon alert-row-icon--${kind} alert-row-icon--${item.level}`
   const label = `${ALERT_KIND_LABEL[kind]}, ${item.level}`
-  if (kind === 'review' && item.level !== 'resolved') {
-    return (
-      <span className={className} role="img" aria-label={label}>
-        <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true">
-          <path d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z" />
-        </svg>
-      </span>
-    )
-  }
   return (
     <span className={className} role="img" aria-label={label}>
-      <span className="material-symbols-outlined" aria-hidden="true">
-        {item.level === 'resolved' || kind === 'review' ? 'check' : ALERT_ICON[kind]}
-      </span>
+      {item.level === 'resolved'
+        ? <span className="material-symbols-outlined" aria-hidden="true">check</span>
+        : <AlertGlyph kind={kind} />}
     </span>
   )
 }

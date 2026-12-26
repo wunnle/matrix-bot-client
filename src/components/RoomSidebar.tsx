@@ -8,6 +8,7 @@ import type { PinnedDoc } from '../hooks/usePinnedDoc'
 import { threadMd } from '../lib/threadMarkdown'
 import { sanitizeHtml } from '../lib/sanitizeHtml'
 import ArtifactPreview from './ArtifactPreview'
+import NeedsYouSection from './NeedsYouSection'
 import BrowserPanel from './BrowserPanel'
 import { useSwipe } from '../hooks/useSwipe'
 import { PANEL_BESIDE_QUERY } from '../lib/layoutWidths'
@@ -60,14 +61,26 @@ function OverviewStatus({ overview, onJump }: { overview: RoomOverview; onJump: 
 }
 
 /** A Markdown file pinned to the room, read-only: just the text, with when
- *  it last changed underneath. */
+ *  it last changed underneath. A "Needs you" list is drawn as one, with any
+ *  text that came along below it. */
 function PinnedSection({ doc }: { doc: PinnedDoc }) {
-  const html = useMemo(() => sanitizeHtml(threadMd.parse(doc.markdown, { async: false }) as string), [doc.markdown])
-  const updated = ago(new Date(doc.updated).toISOString())
+  const text = doc.needs ? doc.needs.rest ?? '' : doc.markdown
+  const html = useMemo(() => sanitizeHtml(threadMd.parse(text, { async: false }) as string), [text])
+  const age = ago(new Date(doc.updated).toISOString())
+  const updated = `Updated ${age === 'now' ? 'just now' : /\d$/.test(age) ? age : `${age} ago`}`
+  const body = text && <div className="room-overview-pinned-body rich-html bot-text" dangerouslySetInnerHTML={{ __html: html }} />
+  if (doc.needs) {
+    return (
+      <>
+        <NeedsYouSection needs={doc.needs} updated={updated} ago={ago} />
+        {body && <section className="room-sidebar-section" aria-label="Pinned notes">{body}</section>}
+      </>
+    )
+  }
   return (
     <section className="room-sidebar-section room-overview-pinned" aria-label={doc.title}>
-      <div className="room-overview-pinned-body rich-html bot-text" dangerouslySetInnerHTML={{ __html: html }} />
-      <p className="room-overview-pinned-updated">Updated {updated === 'now' ? 'just now' : /\d$/.test(updated) ? updated : `${updated} ago`}</p>
+      {body}
+      <p className="room-overview-pinned-updated">{updated}</p>
     </section>
   )
 }

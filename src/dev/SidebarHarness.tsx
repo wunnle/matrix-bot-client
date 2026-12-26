@@ -4,6 +4,7 @@ import RoomDetails from '../components/RoomDetails'
 import RoomSidebar, { type RoomOverview, type SidebarTab } from '../components/RoomSidebar'
 import { collectRoomMedia } from '../lib/roomMedia'
 import { useEdgeSwipes, useSwipe } from '../hooks/useSwipe'
+import { parsePinnedDoc } from '../hooks/usePinnedDoc'
 import type { Message } from '../types'
 
 // Dev only (main.tsx mounts it for ?sidebar under `vite`): the side panel
@@ -35,6 +36,19 @@ const OVERVIEW: RoomOverview = {
   ],
   issues: [],
   issuesFrom: null,
+}
+// &needs pins a made-up "Needs you" list, &needs=empty a finished one.
+const H = 3_600_000
+const item = (title: string, meta: string, hours: number, key?: string) => ({ title, meta, key, at: Date.now() - hours * H, url: 'https://example.org/' })
+const NEEDS = {
+  rest: '# Ideas\n\n## Triage tasks for trial candidates\n\nUse issues in triage as trial tasks.\n\n- [ABC-81](https://example.org) — Improve planner statistics',
+  note: '29 older urgent errors still unresolved in Sentry · 10 kept for later · 7 quiet items (reactions, summaries, status changes)',
+  sections: params.get('needs') === 'empty' ? [] : [
+    { kind: 'error', label: 'Urgent', items: [item('QueryFailedError: null value in column "region_code" of relation "region" violates not-null constraint', 'app-static · 51 events · 0 users', 3), item('Background ANR', 'app-mobile · 1 event · 1 user', 9)] },
+    { kind: 'review', label: 'Reviews', items: [item('Faster runs in CI', 'ada · Changes requested by you', 5, 'web#254'), item('QA review skill', 'grace', 124, 'web#255')] },
+    { kind: 'message', label: 'Discord', failed: 'Sat 10:00', items: [item('Just FYI if you find it useful', 'Ada · #notifs › Detection increase', 2), item("I'll be travelling and working from there for a month. I may take a couple more days off while there but no plans yet", 'Grace · #engineering › Grace Jan 6-8', 60), item('We are redesigning the offer box', 'Linus · #foundation › Playtest', 124), item('The release has gone live', 'Dan · #deployments › v3', 126)] },
+    { kind: 'issue', label: 'Linear', items: Array.from({ length: 16 }, (_, i) => item(i % 2 ? 'Trial kick-off' : 'Fail CI when a PR adds a critical dependency vulnerability', i % 2 ? 'Assigned to you · grace · Backlog' : 'Mentioned you · dan · In Review', 20 + i * 9, `ABC-${100 + i}`)) },
+  ],
 }
 const CHAT = [
   'The panel slides in from the right and back out, the way the swipes move it on the phone.',
@@ -116,7 +130,7 @@ export default function SidebarHarness() {
       </div>
       {(open || motion === 'out') && (
         <RoomSidebar
-          overview={OVERVIEW}
+          overview={params.has('needs') ? { ...OVERVIEW, plan: null, pinned: parsePinnedDoc({ title: 'Needs you', markdown: '-', updated: at, needs: NEEDS }, 0) } : OVERVIEW}
           details={
             <RoomDetails
               model={model}

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import * as sdk from 'matrix-js-sdk'
+import { parseNeedsYou, type NeedsYou } from '../lib/needsYou'
 
 /**
  * A Markdown document pinned to a room's side panel (Room tab), read-only.
@@ -14,6 +15,8 @@ export interface PinnedDoc {
   markdown: string
   /** Epoch ms the file was last published. */
   updated: number
+  /** The same content as a list to draw, when the publisher sent one. */
+  needs?: NeedsYou
 }
 
 export function parsePinnedDoc(content: unknown, ts: number): PinnedDoc | null {
@@ -23,6 +26,7 @@ export function parsePinnedDoc(content: unknown, ts: number): PinnedDoc | null {
     title: typeof c.title === 'string' && c.title.trim() ? c.title.trim() : 'Pinned',
     markdown: c.markdown,
     updated: typeof c.updated === 'number' ? c.updated : ts,
+    needs: parseNeedsYou(c.needs),
   }
 }
 

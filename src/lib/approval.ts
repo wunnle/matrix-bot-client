@@ -19,6 +19,15 @@
  * Hermes' exec approval into it), with `_(flagged — <reason>)_` as the reason
  * and [[Approve session]] in place of Always allow.
  */
+/**
+ * On an answer: the event id of the card it answers. "Approve" alone names no
+ * card, so one that arrives late would answer whichever card is up by then; the
+ * bot drops an answer whose card is no longer the one waiting.
+ */
+export const APPROVAL_ANSWER_KEY = 'com.construct.approval_answer'
+
+export const approvalAnswer = (cardId: string) => ({ [APPROVAL_ANSWER_KEY]: { event_id: cardId } })
+
 export interface ApprovalCard {
   /** The tool asking, e.g. "Edit" or "Bash". */
   tool: string
@@ -28,13 +37,26 @@ export interface ApprovalCard {
   reason?: string
   /** The subagent type that made the call ("… from the Explore subagent?"), when not the main agent. */
   agent?: string
+  /** The agent's own line on what the call does, as plain text. */
+  explanation?: string
 }
 
 export function parseApprovalCard(body: string): ApprovalCard | null {
   const head = /^\s*🔐\s*Approve\s+`([^`]+)`(?: from the (\S+) subagent)?/.exec(body)
   if (!head) return null
   const reason = /(?:auto mode won't answer this one|flagged)\s*[—-]\s*([^)]+)\)/.exec(body)?.[1]?.trim()
-  return { tool: head[1], target: cardTarget(body), reason, agent: head[2] }
+  // Drops the escapes the bot puts before markdown characters (cardDescription).
+  const explanation = approvalExplanation(body)?.replace(/\\([`*_~<>\\[\]])/g, '$1')
+  return { tool: head[1], target: cardTarget(body), reason, agent: head[2], explanation }
+}
+
+/**
+ * The agent's own line on what the call does, which the card quotes between its
+ * question and the code. Markdown, as sent. Only that spot counts: a quote
+ * further down is part of the command.
+ */
+export function approvalExplanation(body: string): string | undefined {
+  return /^\s*🔐\s*Approve\s+`[^\n]*\n\s*\n> ?([^\n]+)/.exec(body)?.[1].trim() || undefined
 }
 
 function cardTarget(body: string): string | undefined {

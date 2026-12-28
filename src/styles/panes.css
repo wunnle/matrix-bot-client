@@ -1,0 +1,257 @@
+/* ─────────────────────────────
+   Split view: two rooms side by side (wide screens only, see lib/panes.ts)
+───────────────────────────── */
+
+/* For the drop overlay. Only where a split can happen, so the phone and the
+   narrower desktop layouts are untouched. */
+@media (min-width: 1100px) {
+  .main { position: relative; }
+}
+
+.main--split {
+  flex-direction: row;
+  padding: 8px;
+}
+
+.main--split > .pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.pane > .chat-shell { flex: 1; height: auto; }
+
+.pane--focused {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border)) !important;
+}
+.pane--focused .chat-header { background: color-mix(in srgb, var(--accent) 5%, var(--bg)); }
+
+/* Panes without the keyboard step back: their conversation and composer fade
+   and the header goes quiet, so one pane reads as "the" chat. The status dot
+   stays at full strength, so a pane that needs you still shows it. Hovering
+   brings a pane most of the way back, for reading without clicking. */
+.main--split > .pane:not(.pane--focused) {
+  border-color: color-mix(in srgb, var(--border) 60%, transparent);
+  background: color-mix(in srgb, var(--bg) 92%, #000);
+}
+.pane :is(.messages, .chat-footer, .chat-avatar, .chat-title, .chat-subtitle) {
+  transition: opacity 0.2s ease;
+}
+.pane:not(.pane--focused) :is(.messages, .chat-footer) { opacity: 0.45; }
+.pane:not(.pane--focused) :is(.chat-avatar, .chat-title, .chat-subtitle) { opacity: 0.6; }
+.pane:not(.pane--focused):hover :is(.messages, .chat-footer, .chat-avatar, .chat-title, .chat-subtitle) {
+  opacity: 0.85;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pane :is(.messages, .chat-footer, .chat-avatar, .chat-title, .chat-subtitle) { transition: none; }
+}
+
+/* The banner/status-bar inset belongs to the top edge of the window, not to
+   each pane's header. */
+.main--split .chat-header { padding-top: 11px; }
+
+.pane-divider {
+  flex: 0 0 8px;
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pane-divider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 36px;
+  border-radius: 2px;
+  background: var(--border);
+  transform: translate(-50%, -50%);
+  transition: background 0.15s, height 0.15s;
+}
+/* 8px is a mouse's width. A finger gets 36 to grab, and more to see. */
+@media (pointer: coarse) {
+  .pane-divider { z-index: 2; }
+  .pane-divider::before {
+    content: '';
+    position: absolute;
+    inset: 0 -14px;
+  }
+  .pane-divider::after { width: 5px; height: 48px; border-radius: 3px; background: var(--text-faint); }
+}
+.pane-divider:hover::after,
+.pane-resizing .pane-divider::after {
+  background: var(--accent);
+  height: 64px;
+}
+.pane-resizing,
+.pane-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+/* A room lifted out of the list by touch, riding just above the finger. */
+.room-carried {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 200;
+  pointer-events: none;
+}
+.room-carried-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 240px;
+  padding: 8px 14px 8px 8px;
+  border-radius: 16px;
+  background: var(--bg-active);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, calc(-100% - 12px));
+}
+.room-carried-card img,
+.room-carried-letter {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  object-fit: cover;
+}
+.room-carried-letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-hover);
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.room-carried-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Pane header additions */
+.pane-key {
+  flex-shrink: 0;
+  font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-muted);
+}
+/* No keys to press there, and the room's name needs the width. */
+@media (pointer: coarse) { .pane-key { display: none; } }
+.pane--focused .pane-key { color: var(--accent); }
+
+.chat-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.chat-title-row .chat-title {
+  flex: 0 1 auto;
+  min-width: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pane-status-dot {
+  --dot: var(--text-faint, var(--text-muted));
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--dot);
+}
+/* In a narrow pane the status gives way before the room's name does. */
+.pane-status {
+  flex: 0 20 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--dot);
+}
+.pane-status-dot--working, .pane-status--working { --dot: var(--agent-working); }
+.pane-status-dot--approval, .pane-status--approval { --dot: var(--agent-approval); }
+.pane-status-dot--question, .pane-status--question { --dot: var(--agent-question); }
+.pane-status-dot--blocked, .pane-status--blocked { --dot: var(--agent-blocked); }
+
+.pane-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  color: var(--text-muted);
+}
+.pane-btn .material-symbols-outlined { font-size: 18px; }
+.pane-btn:hover { background: var(--bg-active); color: var(--text); }
+
+/* Room list: which pane a room is open in */
+.room-pane-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent-hover);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+.room-row .room-pane-badge { margin-left: auto; }
+.room-card:has(> .room-pane-badge) { position: relative; }
+.room-card .room-pane-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+}
+
+/* Drop zones while a room is dragged over the chat area */
+.pane-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  pointer-events: none;
+}
+.pane-drop--split { gap: 8px; }
+.pane-drop-zone {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  transition: background 0.12s;
+}
+.pane-drop-zone--on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+.pane-drop-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+/* Above where the finger and the card it carries usually are. */
+.pane-drop--carried .pane-drop-zone { align-items: flex-start; padding-top: 72px; }
+.pane-drop-label .material-symbols-outlined { font-size: 20px; }

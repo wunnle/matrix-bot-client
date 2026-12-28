@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { clientId, setPresencePushkey } from '../lib/presence'
 import { pushGatewayUrl } from '../lib/apiUrl'
+import { noteTap } from '../lib/notificationTap'
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
 
@@ -14,7 +15,7 @@ function urlBase64ToUint8Array(base64String: string): ArrayBuffer {
   return outputArray.buffer as ArrayBuffer;
 }
 
-export function usePushNotifications(enabled: boolean, onOpenRoom?: (roomId: string) => void) {
+export function usePushNotifications(enabled: boolean, onOpenRoom?: (roomId: string, threadId?: unknown) => void) {
   // The SW announces each push so the room list can refresh that room's unread
   // count without waiting for sync, and hands notification taps to an open
   // window to route in-app instead of reloading it.
@@ -23,12 +24,12 @@ export function usePushNotifications(enabled: boolean, onOpenRoom?: (roomId: str
     if (!("serviceWorker" in navigator)) return;
 
     const onServiceWorkerMessage = (event: MessageEvent) => {
-      const { type, roomId } = (event.data ?? {}) as { type?: string; roomId?: string | null };
+      const { type, roomId, threadId } = (event.data ?? {}) as { type?: string; roomId?: string | null; threadId?: string | null };
       if (!roomId) return;
       if (type === "PUSH_RECEIVED") {
         window.dispatchEvent(new CustomEvent("matrix-push", { detail: { roomId } }));
       } else if (type === "OPEN_ROOM") {
-        onOpenRoom?.(roomId);
+        onOpenRoom?.(roomId, threadId);
       }
     };
 
@@ -150,8 +151,11 @@ export function usePushNotifications(enabled: boolean, onOpenRoom?: (roomId: str
     registerNativePusher();
 
     PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
-      const roomId = action.notification?.data?.roomId;
-      if (typeof roomId === "string" && roomId) onOpenRoom?.(roomId);
+      const { roomId, threadId } = action.notification?.data ?? {};
+      if (typeof roomId !== "string" || !roomId) return;
+      // The same tap also comes as a construct://room link; see notificationTap.
+      noteTap(roomId, threadId);
+      onOpenRoom?.(roomId, threadId);
     });
 
     return () => {

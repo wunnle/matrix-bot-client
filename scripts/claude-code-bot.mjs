@@ -16,7 +16,8 @@ import { createAgentFamily, createParentWaker, FAMILY_EVENT, FAMILY_INSTRUCTION 
 import { createFamilyHandler } from './agent-family-http.mjs'
 import { execFile } from 'node:child_process'
 import { providerFor, resolveModel, allModelAliases, DEFAULT_PROVIDER, PROVIDERS } from './providers/index.mjs'
-import { createApprovalQueue } from './approval-queue.mjs'
+import { scopeOf } from './providers/claude.mjs'
+import { createApprovalQueue, isStaleAnswer } from './approval-queue.mjs'
 import { createQuestionQueue } from './question-queue.mjs'
 import { parseTrusted, inviteAllowed, mayPrompt, mayAnswer, isOwnAgentRoom } from './sender-policy.mjs'
 import { requiresHuman } from './approval-rules.mjs'
@@ -30,9 +31,10 @@ import { createCardPoster } from './subagent-cards.mjs'
 import { roomTitle } from './room-title.mjs'
 import { LINEAR_INDEX_EVENT, issueKeys, withMentions } from './linear-index.mjs'
 import { ARTIFACT_INDEX_EVENT, SNAPSHOT_MAX_BYTES, artifactContent, artifactEdit, artifactIndex, createArtifactRegistry } from './artifact-cards.mjs'
-import { browserContent, browserUrl } from './browser-cards.mjs'
+import { BROWSER_HOME_EVENT, browserContent, browserHomeContent, browserUrl } from './browser-cards.mjs'
 import { ROOM_STATUS_EVENT, normalizeIssues, parseRoomStatus, patchRoomStatus } from './room-status.mjs'
 import { PLAN_EVENT, applyPlanOp } from './room-plan.mjs'
+import { leastWorn, planAvatars } from './avatar-cast.mjs'
 
 // Overridable so a second instance (e.g. against a test homeserver) keeps its
 // session, crypto store and counters apart from the production bot's.
@@ -313,7 +315,7 @@ const approvals = createApprovalQueue({
   // The card is gone; Construct's approval bar goes with it (room-status.mjs).
   onSettled: (roomId) => updateRoomStatus(roomId, { approval: null }),
   present: (roomId, request, abandon) => {
-    const { toolName, summary, full, lang, allowSession = false, vetoReason, agentType } = request
+    const { toolName, summary, full, lang, allowSession = false, vetoReason, agentType, description } = request
     // "Approve + auto" only while auto mode is off: when it is on, this card is
     // here because auto mode refused the call, and switching it on again would
     // not change that. The deploy skill's approve names what one tap covers.
@@ -330,7 +332,8 @@ const approvals = createApprovalQueue({
     const head = vetoReason
       ? `🔐 Approve \`${toolName}\`${from}? _(auto mode won't answer this one — ${vetoReason})_`
       : `🔐 Approve \`${toolName}\`${from}?`
-    const body = `${head}\n\n${fencedBlock(summary, lang ?? 'cmd')}\n\n${buttons}`
+    const said = cardDescription(description)
+    const body = `${head}${said ? `\n\n> ${said}` : ''}\n\n${fencedBlock(summary, lang ?? 'cmd')}\n\n${buttons}`
     // The card shows a clipped change; the rest rides along for Construct to
     // open in a dialog. Nobody should have to approve a change they can only
     // see part of.
@@ -347,6 +350,7 @@ const approvals = createApprovalQueue({
       // Only while this card is still the one waiting: an answer can land
       // before the send comes back, and must not be undone by it.
       if (!sent?.event_id || approvals.current(roomId) !== request) return
+      request.cardId = sent.event_id // what an answer has to name; see isStaleAnswer
       updateRoomStatus(roomId, {
         approval: { event_id: sent.event_id, tool: toolName, agent: agentType, since: Date.now() },
       })
@@ -744,6 +748,17 @@ function countLines(text) {
   return String(text).split('\n').length
 }
 
+// The model's description of a Bash call, made safe to sit in the card's text:
+// one line, short, no markdown that could restyle the card, and no [[...]] that
+// Construct would draw as a button standing in for the real ones.
+function cardDescription(text) {
+  if (typeof text !== 'string') return ''
+  const line = text.replace(/\s+/g, ' ').trim()
+    .replace(/\[\[|\]\]/g, (m) => m[0])
+    .replace(/[`*_~<>\\[\]]/g, (c) => `\\${c}`)
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line
+}
+
 function fencedBlock(summary, lang) {
   const longest = Math.max(0, ...[...String(summary).matchAll(/`+/g)].map((m) => m[0].length))
   const fence = '`'.repeat(Math.max(3, longest + 1))
@@ -841,8 +856,20 @@ function handleBrowse(req, res) {
     try { payload = JSON.parse(raw) } catch { return reply(400, { error: 'malformed request' }) }
     const { roomId, title } = payload ?? {}
     const url = browserUrl(payload?.url)
-    if (typeof roomId !== 'string' || !url) return reply(400, { error: 'roomId and an http(s) url are required' })
+    // --default: the room's home page, as room state; no url clears it.
+    const asDefault = payload?.default === true
+    if (typeof roomId !== 'string' || (!url && !asDefault)) return reply(400, { error: 'roomId and an http(s) url are required' })
     if (client.getRoom(roomId)?.getMyMembership() !== 'join') return reply(404, { error: `not in ${roomId}` })
+    if (asDefault) {
+      try {
+        await client.sendStateEvent(roomId, BROWSER_HOME_EVENT, browserHomeContent({ url, title: typeof title === 'string' ? title.trim().slice(0, 200) : '' }), '')
+        log(`[${roomId}] home page ${url ?? 'removed'}`)
+        return reply(200, { ok: true })
+      } catch (e) {
+        log(`[${roomId}] could not set the home page: ${e.message}`)
+        return reply(e.httpStatus === 403 ? 403 : 502, { error: e.message })
+      }
+    }
     try {
       const sent = await client.sendMessage(roomId, browserContent({ url, title: typeof title === 'string' ? title.trim().slice(0, 200) : '' }))
       log(`[${roomId}] opened ${url} in the browser tab`)
@@ -1380,14 +1407,18 @@ function runTurn(roomId, prompt) {
 // fetched to minifigs-dark/: drawn for dark backgrounds, with transparent
 // backgrounds that are kept as they are. The photo crops in minifigs/ are
 // retired the same way, through `known`.
-const MINIFIG_DIR = process.env.AGENT_AVATAR_DIR ?? path.join(os.homedir(), '.local', 'share', 'agent-avatars', 'minifigs-dark')
+//
+// Since 2026-12-24 the cast is bricks/: ten small Lego pieces, each its own
+// shape and colour, because the heads all read as one yellow block at room
+// list size. build_bricks.py beside the folder makes them.
+const CAST_DIR = process.env.AGENT_AVATAR_DIR ?? path.join(os.homedir(), '.local', 'share', 'agent-avatars', 'bricks')
 const pngsIn = (dir, re) => {
   try { return fs.readdirSync(dir).filter((f) => re.test(f)).sort().map((f) => path.join(dir, f)) } catch { return [] }
 }
-const minifigs = pngsIn(MINIFIG_DIR, /\.png$/)
+const bricks = pngsIn(CAST_DIR, /\.png$/)
 // provider -> absolute paths of its cast, in a stable order.
 const AVATAR_FILES = {
-  claude: minifigs.length ? minifigs : pngsIn(import.meta.dirname, /^agent-avatar-[a-z]+-[a-z]+\.png$/),
+  claude: bricks.length ? bricks : pngsIn(import.meta.dirname, /^agent-avatar-[a-z]+-[a-z]+\.png$/),
   codex: [path.join(import.meta.dirname, 'agent-avatar-codex.png')],
 }
 const AVATAR_CACHE = path.join(STORE_DIR, 'avatar.json')
@@ -1446,21 +1477,21 @@ async function ensureAvatars() {
   }
 }
 
-// The icon a room wears: one of its provider's cast, picked from the room id,
-// so a room keeps its face across restarts, renames and devices.
-function avatarFor(provider, roomId) {
-  const cast = avatarMxc[provider] ?? []
-  if (!cast.length) return undefined
-  // FNV-1a, then MurmurHash3's finaliser: without a full mix the low bits,
-  // which pick the shade, piled most rooms onto one colour.
-  let h = 2166136261
-  for (const c of roomId) h = Math.imul(h ^ c.charCodeAt(0), 16777619)
-  h ^= h >>> 16
-  h = Math.imul(h, 0x85ebca6b)
-  h ^= h >>> 13
-  h = Math.imul(h, 0xc2b2ae35)
-  h ^= h >>> 16
-  return cast[(h >>> 0) % cast.length]
+// Icons handed out that room state does not show yet: a room being created, by
+// a `new:` token, then the same room by its id until it syncs.
+const handedOut = new Map()
+
+function roomAvatar(roomId) {
+  return client.getRoom(roomId)?.currentState.getStateEvents('m.room.avatar', '')?.getContent()?.url
+}
+
+// The icon a new room wears: whichever of its provider's cast the fewest open
+// rooms have. Archived rooms give theirs up.
+function pickAvatar(provider, seed) {
+  const open = Object.keys(sessions).filter((id) => !sessions[id].archivedAt)
+  const worn = open.map((id) => roomAvatar(id) ?? handedOut.get(id))
+  for (const [key, icon] of handedOut) if (key.startsWith('new:')) worn.push(icon)
+  return leastWorn(avatarMxc[provider] ?? [], worn, seed)
 }
 
 // Short alias for a resolved model id, for display. Asks whichever provider
@@ -1601,6 +1632,9 @@ const WORKER_ENDABLE = ['done', 'failed', 'stopped']
 // for real by the sweep below. The state event is what Construct reads; the
 // session's archivedAt is what the sweep reads, and survives a restart.
 const ARCHIVED_EVENT = 'com.construct.archived'
+// { scope: "colonist" } on a room spawned in an isolated scope. Keep in sync
+// with SCOPE_EVENT in src/lib/roomMeta.ts.
+const SCOPE_EVENT = 'com.construct.scope'
 const ARCHIVE_KEEP_DAYS = 5
 const ARCHIVE_KEEP_MS = ARCHIVE_KEEP_DAYS * 24 * 3600_000
 // Daily is plenty for a multi-day limit; a restart also runs one pass.
@@ -1700,6 +1734,10 @@ async function spawnRoom(cwd, model, provider, worktreeFrom = null, { encrypted 
   }
   if (requireWorktree && !branch) throw new Error('Could not create an isolated worktree; child not started')
   const name = firstName ?? slug
+  // Held from here, so rooms spawned at the same moment get different icons.
+  const faceHold = `new:${crypto.randomUUID()}`
+  const face = pickAvatar(provider, faceHold)
+  if (face) handedOut.set(faceHold, face)
   const creating = client.createRoom({
     name,
     // ⚠️ Pinned. matrix.org started defaulting to room version 12 on 2026-09-22,
@@ -1744,14 +1782,10 @@ async function spawnRoom(cwd, model, provider, worktreeFrom = null, { encrypted 
     // com.construct.* events) is never encrypted either way.
     initial_state: [
       ...(encrypted ? [{ type: 'm.room.encryption', state_key: '', content: ENCRYPTION_CONTENT }] : []),
-      // The cast's first icon, so the invite never shows a bare letter; the
-      // room's own pick needs its id, so it follows just below.
-      ...(avatarMxc[provider]?.length ? [{
-        type: 'm.room.avatar',
-        state_key: '',
-        content: { url: avatarMxc[provider][0] },
-      }] : []),
+      ...(face ? [{ type: 'm.room.avatar', state_key: '', content: { url: face } }] : []),
       { type: MODELS_EVENT, state_key: '', content: modelsContent(provider) },
+      // Which scope the room works in (BEN-389), so Construct can tab it.
+      ...(scopeOf(cwd) ? [{ type: SCOPE_EVENT, state_key: '', content: { scope: scopeOf(cwd) } }] : []),
     ],
   })
   let room_id
@@ -1770,14 +1804,11 @@ async function spawnRoom(cwd, model, provider, worktreeFrom = null, { encrypted 
     throw new Error(createRoomFailure(e))
   } finally {
     clearTimeout(timer)
+    handedOut.delete(faceHold)
   }
-  // Neither is awaited: the invite is already out, and the room is usable with
-  // the cast's first icon and its slug until these land.
-  const face = avatarFor(provider, room_id)
-  if (face && face !== avatarMxc[provider][0]) {
-    void client.sendStateEvent(room_id, 'm.room.avatar', { url: face }, '')
-      .catch((e) => log(`Could not set avatar on ${room_id}: ${e.message}`))
-  }
+  if (face) handedOut.set(room_id, face)
+  // Not awaited: the invite is already out, and the room is usable with its
+  // slug until this lands.
   if (title) {
     void title.then((better) => (better && better !== name ? client.setRoomName(room_id, better) : null))
       .catch((e) => log(`Could not rename ${room_id}: ${e.message}`))
@@ -2658,6 +2689,12 @@ client.on(sdk.RoomEvent.Timeline, async (event, room, toStartOfTimeline) => {
   // A trusted sender's message is never an answer: `answer` stays null so it
   // matches nothing below and goes on to steer or queue like any prompt.
   const ack = { 'com.construct.machine': { kind: 'ack', source: 'approval' } }
+  // An answer to a card that is already settled does nothing: not to the card
+  // up now, and not as a prompt. The first copy of it was acknowledged.
+  if (fromOwner && isStaleAnswer(event.getContent(), approvals.current(roomId))) {
+    log(`[${roomId}] ignored an answer to a card that is no longer waiting: ${body}`)
+    return
+  }
   if (fromOwner && questions.answer(roomId, body)) {
     await sendRoomText(roomId, '✅ Answered — continuing.', ack)
     return
@@ -2757,29 +2794,46 @@ await ensureAvatars()
 // room state is server-side — so unlike a client change, this reaches every
 // device immediately. Never overwrites an avatar that is already set.
 //
-// Also corrects a room whose icon belongs to the other provider, or is not its
-// pick from the cast (every room wore the invader before there was a cast):
-// the icon it is wearing is one of ours, so replacing it is allowed by the
-// same rule.
+// Also moves rooms off an icon that is no longer in their provider's cast (the
+// minifig heads, the invader): the icon is one of ours, so replacing it is
+// allowed by the same rule. planAvatars holds the rules.
 async function backfillAvatars() {
-  for (const [roomId, entry] of Object.entries(sessions)) {
+  const rooms = Object.entries(sessions)
+    .filter(([id]) => client.getRoom(id)?.getMyMembership() === 'join')
+    .map(([id, entry]) => ({
+      id,
+      cast: avatarMxc[entry.provider ?? DEFAULT_PROVIDER] ?? [],
+      current: roomAvatar(id),
+      archived: !!entry.archivedAt,
+    }))
+  for (const { id, icon } of planAvatars(rooms, knownAvatars)) {
     try {
-      const wanted = avatarFor(entry.provider ?? DEFAULT_PROVIDER, roomId)
-      if (!wanted) continue
-      const room = client.getRoom(roomId)
-      if (!room || room.getMyMembership() !== 'join') continue
-      const current = room.currentState.getStateEvents('m.room.avatar', '')?.getContent()?.url
-      if (current === wanted) continue
-      // Replace an icon we set previously, but never one the user chose.
-      if (current && !knownAvatars.includes(current)) continue
-      await client.sendStateEvent(roomId, 'm.room.avatar', { url: wanted }, '')
-      log(`Set ${entry.provider ?? DEFAULT_PROVIDER} avatar on ${roomId}`)
+      await client.sendStateEvent(id, 'm.room.avatar', { url: icon }, '')
+      log(`Set avatar on ${id}`)
     } catch (e) {
-      log(`Could not set avatar on ${roomId}: ${e.message}`)
+      log(`Could not set avatar on ${id}: ${e.message}`)
     }
   }
 }
 await backfillAvatars()
+
+// Scoped rooms spawned before rooms carried their scope get it now.
+async function backfillScopes() {
+  for (const [roomId, entry] of Object.entries(sessions)) {
+    try {
+      const scope = scopeOf(entry.cwd)
+      if (!scope) continue
+      const room = client.getRoom(roomId)
+      if (!room || room.getMyMembership() !== 'join') continue
+      if (room.currentState.getStateEvents(SCOPE_EVENT, '')?.getContent()?.scope === scope) continue
+      await client.sendStateEvent(roomId, SCOPE_EVENT, { scope }, '')
+      log(`Set scope ${scope} on ${roomId}`)
+    } catch (e) {
+      log(`Could not set scope on ${roomId}: ${e.message}`)
+    }
+  }
+}
+await backfillScopes()
 
 // Rooms spawned under the old naming keep names like "agent: matrix-pwa".
 // Renaming is server-side state, so it lands on every device without a client

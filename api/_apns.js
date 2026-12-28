@@ -43,7 +43,9 @@ export function isEnvMismatch(r) {
   );
 }
 
-export function apnsSend(host, deviceToken, payload, { topic, pushType, priority } = {}) {
+/** `collapseId`: a second push with the same one replaces the first on the
+    device instead of showing twice. Apple refuses ids over 64 bytes. */
+export function apnsSend(host, deviceToken, payload, { topic, pushType, priority, collapseId } = {}) {
   return new Promise((resolve) => {
     const client = http2.connect(`https://${host}`);
     client.on("error", () => resolve({ status: 0, body: "connect error" }));
@@ -54,6 +56,7 @@ export function apnsSend(host, deviceToken, payload, { topic, pushType, priority
       "apns-topic": topic || APNS_BUNDLE_ID,
       "apns-push-type": pushType || "alert",
       "apns-priority": String(priority ?? 10),
+      ...(collapseId && Buffer.byteLength(collapseId) <= 64 ? { "apns-collapse-id": collapseId } : {}),
     });
     let status = 0;
     let body = "";

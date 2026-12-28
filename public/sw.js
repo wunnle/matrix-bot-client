@@ -7,7 +7,8 @@
 
    Only same-origin GETs are touched: /api and /_matrix must always hit the
    network, and cross-origin requests (matrix.org, media) are left alone. */
-const SHELL_CACHE = "construct-shell-v1";
+// v2: v1 could hold index.html under a build asset's name (see isRealAsset).
+const SHELL_CACHE = "construct-shell-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -40,6 +41,12 @@ self.addEventListener("activate", (event) => {
 });
 
 const CACHEABLE_ASSET = /\.(?:js|css|woff2?|ttf|png|jpg|jpeg|svg|webp|wasm)$/;
+
+/* Around a deploy, an edge that doesn't have a new build file yet can answer
+   its URL with index.html and a 200. Kept, that would stand in for the script
+   on every launch from then on: a blank app that relaunching can't fix. */
+const isRealAsset = (res) =>
+  res.ok && !(res.headers.get("content-type") || "").includes("text/html");
 
 self.addEventListener("fetch", (event) => {
   const req = event.request;
@@ -82,7 +89,7 @@ self.addEventListener("fetch", (event) => {
       (hit) =>
         hit ||
         fetch(req).then((res) => {
-          if (res.ok) {
+          if (isRealAsset(res)) {
             const copy = res.clone();
             caches.open(SHELL_CACHE).then((c) => c.put(req, copy)).catch(() => {});
           }
@@ -113,7 +120,7 @@ self.addEventListener("push", (event) => {
         body: data.body,
         icon: data.icon || "/icon-192.png",
         badge: "/icon-192.png",
-        data: { roomId: roomId ?? null },
+        data: { roomId: roomId ?? null, threadId: data.threadId ?? null },
       });
 
       // Home-screen / dock icon count. `unread` is the homeserver's count of
@@ -136,12 +143,16 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const roomId = event.notification.data && event.notification.data.roomId;
-  const url = roomId ? "/rooms/" + encodeURIComponent(roomId) : "/";
+  // Set when the message is in a thread: ChatView opens it (?thread=).
+  const threadId = event.notification.data && event.notification.data.threadId;
+  const url = roomId
+    ? "/rooms/" + encodeURIComponent(roomId) + (threadId ? "?thread=" + encodeURIComponent(threadId) : "")
+    : "/";
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
         if (client.url.includes(self.location.origin)) {
-          if (roomId) client.postMessage({ type: "OPEN_ROOM", roomId });
+          if (roomId) client.postMessage({ type: "OPEN_ROOM", roomId, threadId });
           return client.focus();
         }
       }

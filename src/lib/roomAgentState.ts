@@ -21,6 +21,29 @@ export type RoomAgentState =
   | { kind: 'working'; label: string }
   | { kind: 'idle' }
 
+/** How an agent is paused on you. A usage limit isn't: it lifts by itself. */
+export type NeedsYou = 'approval' | 'question'
+
+export function needsYou(agent: RoomAgentState | undefined): NeedsYou | undefined {
+  return agent?.kind === 'approval' || agent?.kind === 'question' ? agent.kind : undefined
+}
+
+/** One kind for several rooms: an approval outranks a question. */
+export function mostUrgent(kinds: (NeedsYou | undefined)[]): NeedsYou | undefined {
+  return kinds.includes('approval') ? 'approval' : kinds.find(Boolean)
+}
+
+/** A state in a few words, for a row's preview line or a pane's header. */
+export function agentStatusLabel(agent: RoomAgentState): string | undefined {
+  switch (agent.kind) {
+    case 'approval': return 'Needs approval'
+    case 'question': return 'Has a question'
+    case 'blocked': return 'Usage limit'
+    case 'working': return `${agent.label}…`
+    case 'idle': return undefined
+  }
+}
+
 interface TimelineMessage extends RunMessage {
   body: string
   // A subagent or artifact card (com.construct.subagent / .artifact): a record

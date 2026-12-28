@@ -7,6 +7,7 @@ import {
   useState,
   useCallback,
   useMemo,
+  useSyncExternalStore,
   type CSSProperties,
 } from 'react'
 import * as sdk from 'matrix-js-sdk'
@@ -34,8 +35,8 @@ import { resolveMediaUrl, type EncryptedMedia } from '../lib/mediaUrl'
 import { encryptAttachment, type EncryptedFile } from '../lib/attachmentCrypto.js'
 import { Capacitor } from '@capacitor/core'
 import { isMobileSafari } from '../lib/isMobileSafari'
+import { isTouchFirst } from '../lib/isTouchFirst'
 import { actionLabel, choiceIndexFromKey, parseActions, stripActionMarkersInRichHtml } from '../lib/actions'
-import { formatModel } from '../lib/modelLabel'
 import { useSpeechDictation } from '../hooks/useSpeechDictation'
 import { useToast } from '../hooks/useToast'
 import { useVisualViewportResize } from '../hooks/useVisualViewport'
@@ -47,15 +48,23 @@ import { usePlanUsage, useCodexUsage } from '../hooks/usePlanUsage'
 import type { Message, RoomConfig, ConstructApproval, ConstructForm, SharedLocation } from '../types'
 import { useAgentRun } from '../hooks/useAgentActivity'
 import { useRoomAgents } from '../hooks/useRoomAgents'
-import { AgentActivityBar } from './AgentActivityBar'
 import MessageActionSheet from './MessageActionSheet'
+import VoiceMode from './VoiceMode'
+import { createVoiceAudioContext } from '../lib/voice/audio'
 import ApprovalBar from './ApprovalBar'
+import { approvalAnswer } from '../lib/approval'
 import ModelMenu from './ModelMenu'
+import RoomDetails from './RoomDetails'
+import { ONE_COLUMN_QUERY, PANEL_BESIDE_QUERY } from '../lib/layoutWidths'
+import { useMediaQuery } from '../hooks/useMediaQuery'
+import { useEdgeSwipes } from '../hooks/useSwipe'
 import { artifactIdOf, parseArtifact } from '../lib/artifact'
-import { parseBrowserPage, storedPage, storePage } from '../lib/browser'
+import { parseBrowserPage, roomEntry, storedPage, storePage } from '../lib/browser'
+import { useRoomHomePage } from '../hooks/useRoomHomePage'
 import { useArtifactIndex, useArtifactsUpdatedAt } from '../hooks/useArtifactIndex'
 import { useLinearIndex } from '../hooks/useLinearIndex'
 import { useRoomStatus } from '../hooks/useRoomStatus'
+import { usePinnedDoc } from '../hooks/usePinnedDoc'
 import { useRoomPlan } from '../hooks/useRoomPlan'
 import { formAnswerBody, FORM_RESPONSE_KEY } from '../lib/form'
 import { locationContent } from '../lib/location'
@@ -63,54 +72,89 @@ import LocationPicker from './LocationPicker'
 import RoomViewToggle from './RoomViewToggle'
 import RoomPage from './views/RoomPage'
 import { useRoomViewKind } from '../hooks/useRoomViewKind'
-import { ROOM_VIEW_COMPOSER_HINT } from '../lib/roomView'
-import { hapticPress, hapticSend, hapticSuccess, hapticTick, hapticWarning } from '../lib/haptics'
+import { ROOM_VIEW_COMPOSER_HINT, ROOM_VIEW_OWN_INPUT } from '../lib/roomView'
+import { hapticSend, hapticSuccess, hapticTick, hapticWarning } from '../lib/haptics'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { useAgentBlocked, formatResetsAt, blockedHeadline } from '../hooks/useAgentBlocked'
-import { sameDay, formatSentAt } from '../lib/chatFormat'
+import { formatSentAt } from '../lib/chatFormat'
+import { replyFallbackBody } from '../lib/reply'
 import { sanitizeHtml } from '../lib/sanitizeHtml'
 import { threadMd } from '../lib/threadMarkdown'
-import { isBotToolProgress, parseToolProgressMessage, summarizeToolLines } from '../lib/toolProgress'
+import type { parseToolProgressMessage } from '../lib/toolProgress'
 import { getRoomModel, setRoomModel, isModelPickerTraffic } from '../lib/roomModel'
 import { scrollbackWithRetry, roomIsEncrypted, sendReadReceiptThrottled } from '../lib/chatRoom'
-import { scrollToEnd, isOnScrollbar, loadScrollAnchor, saveScrollAnchor, readScrollAnchor, applyScrollAnchor, type ScrollAnchor } from '../lib/scroll'
+import { scrollToEnd, isOnScrollbar, loadScrollAnchor, saveScrollAnchor, readScrollAnchor, applyScrollAnchor, type ScrollAnchor, readKeptRows, keepRowsInPlace, type KeptRow } from '../lib/scroll'
 import { getMaxReadTs, eventToMessage, eventsToMessages } from '../lib/eventToMessage'
 import { ArtifactOpenContext, BrowserOpenContext } from './chat/openContexts'
-import { MessageRow } from './chat/MessageRow'
+import { MessageRows } from './chat/MessageRows'
+import ThreadPanel from './chat/ThreadPanel'
+import { useMessageLongPress } from '../hooks/useMessageLongPress'
+import { threadRoot } from '../lib/notificationTap'
+import { useRoomThreads } from '../hooks/useRoomThreads'
+import { quoteAuthor, quoteText } from '../lib/quote'
 import { useRoomPills } from '../hooks/useRoomPills'
 import { useTypingUsers } from '../hooks/useTypingUsers'
 import { useRoomHeaderInfo } from '../hooks/useRoomHeaderInfo'
 import { usePinnedMessages } from '../hooks/usePinnedMessages'
 import { useMessageActions } from '../hooks/useMessageActions'
 import { fold } from '../lib/commandSearch'
+import { agentStatusLabel, type NeedsYou, type RoomAgentState } from '../lib/roomAgentState'
+import { MOD_KEY } from '../lib/paletteKeys'
+import { createDraftStore } from '../lib/drafts'
 
 interface Props {
   roomId: string
+  /** On screen: the open room, or either pane of a split. */
   isActive: boolean
+  /** The one that has the keyboard: its composer takes focus and it alone
+      acts on the URL's one-shot params (?listen, ?event, ?camera). The active
+      room when there is no split. */
+  isFocused?: boolean
   roomName: string
   config?: RoomConfig
   userId: string
-  onBack: () => void
-  /** Global: when true, mic dictation auto-sends after long silence (see user menu). */
-  dictationAutoSend: boolean
+  onBack: (roomId: string) => void
+  /** Brings the room list over the room, where it floats; without it ← goes back. */
+  onShowRooms?: () => void
+  /** Set where the side panel and the room list take turns: the layout then
+   *  says whether the panel is open, whichever room is. */
+  panelOpen?: boolean
+  onPanelOpen?: (open: boolean) => void
+  /** An agent in another room is paused on you: a dot on ←. */
+  needsYouElsewhere?: NeedsYou
+  /** In a split view: this pane's number from 0, its agent's state for the
+      header, and the pane's own controls. Absent otherwise. */
+  paneIndex?: number
+  /** The pane is too narrow for the side panel to be a column in it. */
+  panelFloats?: boolean
+  paneStatus?: RoomAgentState
+  onPaneMaximize?: (roomId: string) => void
+  onPaneClose?: (roomId: string) => void
 }
 
-const PAGE_SIZE = 30
+const PAGE_SIZE = 50
+// Older messages are fetched while there is still this many screens of chat
+// above you, so scrolling back rarely catches up with the network.
+const SCREENS_LOADED_ABOVE = 4
+// On a touch screen, no scrolling for this long means a flick has run out.
+const GLIDE_OVER_MS = 120
 // Scrollback pages in a row that add nothing visible before the fill gives up.
 const MAX_EMPTY_FILLS = 60
 // Pages of history fetched looking for where you left a room before giving up.
 const MAX_RESTORE_PAGES = 10
 // Closer to the end than this counts as "at the end" when saving where you are.
 const AT_END_PX = 40
-const RENDER_LIMIT = 60 // kept for isActive reset logic only
-const MSG_CAP = 200 // max messages kept in state; old ones dropped from the front
+const RENDER_LIMIT = 60 // rows drawn when a room is shown again; scrolling up draws more
+const MSG_CAP = 200 // max messages kept in state while at the end; old ones dropped from the front
 // How long a room with nothing cached waits on the server before the spinner
 // gives way to a retry. /messages has no timeout of its own.
 const INITIAL_LOAD_TIMEOUT_MS = 8000
 
-// Where the side panel is a column rather than a sheet; matches the CSS.
-const WIDE = '(min-width: 641px)'
+// Whether the side panel was left open, where it is a column beside the chat.
 const SIDEBAR_KEY = 'room-sidebar-open'
+function storedSidebarOpen(): boolean {
+  try { return localStorage.getItem(SIDEBAR_KEY) !== '0' } catch { return true }
+}
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
 // The newest artifact time the panel was open for, per room.
 const SEEN_KEY = 'room-sidebar-seen:'
@@ -137,6 +181,14 @@ const enableSwipeBack =
     // iOS-specific standalone flag (non-standard, still used)
     (navigator as unknown as { standalone?: boolean }).standalone === true)
 
+function sizeComposer(el: HTMLTextAreaElement) {
+  el.style.height = 'auto'
+  // Where CSS sizes the field itself (field-sizing, on the Mac), leave it:
+  // scrollHeight is rounded, and under the Mac's page zoom that left the box
+  // a fraction off and the text jittering.
+  if (!composerSizesItself()) el.style.height = `${el.scrollHeight}px`
+}
+
 function SortablePill({ pill, onActivate }: { pill: string; onActivate: () => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pill })
   const style = {
@@ -161,7 +213,10 @@ function SortablePill({ pill, onActivate }: { pill: string; onActivate: () => vo
   )
 }
 
-function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictationAutoSend }: Props) {
+function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config, userId, onBack: onBackProp, onShowRooms, panelOpen, onPanelOpen, needsYouElsewhere, paneIndex, panelFloats = false, paneStatus, onPaneMaximize, onPaneClose }: Props) {
+  const isFocused = isFocusedProp ?? isActive
+  const onBack = () => onBackProp(roomId)
+  const showRooms = onShowRooms ?? onBack
   const client = getClient()
   // Read inside the timeline listener, which must not re-subscribe whenever
   // the active room changes.
@@ -179,9 +234,28 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   const [searchParams, setSearchParams] = useSearchParams()
   const [cameraPrompt, setCameraPrompt] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
-  const [input, setInput] = useState('')
+  const [draft] = useState(() => createDraftStore(userId, roomId))
+  // For a message on its way out: see clearForSend in lib/drafts.
+  const clearComposerForSend = useCallback(() => {
+    draft.clearForSend()
+    const el = textareaRef.current
+    if (!el) return
+    el.value = ''
+    el.style.height = 'auto'
+  }, [draft])
+  const setInput = useCallback((v: string) => {
+    draft.set(v)
+    const el = textareaRef.current
+    if (el && el.value !== v) {
+      el.value = v
+      sizeComposer(el)
+    }
+  }, [draft])
+  const hasText = useSyncExternalStore(draft.subscribe, () => draft.get().trim() !== '')
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [showEditor, setShowEditor] = useState(false)
+  // Voice mode (BEN-390): the AudioContext made in the tap that opened it.
+  const [voiceCtx, setVoiceCtx] = useState<AudioContext | null>(null)
   const [pills, setPills] = useRoomPills(client, roomId)
   const [currentModel, setCurrentModel] = useState<string | null>(() => getRoomModel(roomId))
   // MouseSensor, not PointerSensor: a finger fires pointerdown too, and the
@@ -254,9 +328,10 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
 
   // What the bot says the room is doing: the approval card waiting, the issue.
   const roomStatus = useRoomStatus(client, roomId)
+  const pinnedDoc = usePinnedDoc(client, roomId)
   const roomPlan = useRoomPlan(client, roomId, roomStatus.status?.planEventId ?? null)
   const { lastActionMessage, pendingApproval, modelPicker, choiceLists, choiceReplies, openChoices, pillActions } = useMessageActions(messages, roomStatus.status)
-  // The header chip's dropdown, holding the command it sent. It opens at once
+  // The side panel's model dropdown, holding the command it sent. It opens at once
   // and loads for as long as that command is still the last word.
   const [modelMenuRequest, setModelMenuRequest] = useState<string | null>(null)
   const modelMenuLoading = !!modelMenuRequest && !lastActionMessage &&
@@ -313,6 +388,15 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   // devices use the inline meta row instead.
   const [actionSheetId, setActionSheetId] = useState<string | null>(null)
   const closeActionSheet = useCallback(() => setActionSheetId(null), [])
+  // Threads (m.thread): their replies stay out of `messages` and open in a panel
+  // of their own, in the side panel's place.
+  const { threads, version: threadsVersion } = useRoomThreads(client, roomId, userId, isActive)
+  const [openedThread, setOpenedThread] = useState<{ roomId: string, rootId: string } | null>(null)
+  const thread = openedThread?.roomId === roomId ? openedThread.rootId : null
+  const threadBodyRef = useRef<HTMLDivElement>(null)
+  const openThread = useCallback((rootId: string) => setOpenedThread({ roomId, rootId }), [roomId])
+  const closeThread = useCallback(() => setOpenedThread(null), [])
+  const threadSummary = useCallback((id: string) => threads.summary(id), [threads])
   const [showScrollDown, setShowScrollDown] = useState(false)
   const footerRef = useRef<HTMLDivElement>(null)
   // The footer floats over the end of the list (the composer is glass), so the
@@ -346,10 +430,18 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   const [showPage, setShowPage] = useState(true)
   useEffect(() => { setShowPage(true) }, [roomId])
   const pageShown = showPage && viewKind !== null
+  /** The page has its own input (the Jane screen), so the composer goes (BEN-400). */
+  const pageOwnInput = pageShown && ROOM_VIEW_OWN_INPUT.has(viewKind)
   const bottomRef = useRef<HTMLDivElement>(null)
   const messagesRef = useRef<HTMLDivElement>(null)
   const codeScrollRef = useRef(new Map<string, number>())
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  // A restored draft can be several lines long. Measured as the room comes on
+  // screen, since a hidden one has no height.
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    if (isActive && el?.value) sizeComposer(el)
+  }, [isActive, pageOwnInput])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   // A pasted, dropped or picked file waits here until Send, so it can go out
@@ -358,19 +450,33 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   // Which room the paperclip menu was opened in, so switching rooms closes it.
   const [attachMenuRoom, setAttachMenuRoom] = useState<string | null>(null)
   const attachMenuOpen = attachMenuRoom === roomId
-  const autoSendToMessage = useRef<((t: string) => void) | null>(null)
-  const touchStartX = useRef<number | null>(null)
-  const touchStartY = useRef<number | null>(null)
 
   useEffect(() => {
     setPinnedExpanded(true)
   }, [roomId])
 
   useEffect(() => {
-    if (!isActive) return
-    if (window.matchMedia('(max-width: 640px)').matches) return
-    textareaRef.current?.focus()
-  }, [roomId, isActive])
+    if (!isFocused) return
+    if (window.matchMedia(ONE_COLUMN_QUERY).matches) return
+    // Something in this pane already has it (a click on a field or button):
+    // leave it there.
+    const el = document.activeElement
+    const shell = textareaRef.current?.closest('.chat-shell')
+    if (el && el !== document.body && shell?.contains(el)) return
+    if (!isTouchFirst()) {
+      textareaRef.current?.focus()
+      return
+    }
+    // On touch, focus means the keyboard covers half the room, and the next
+    // step may be reading or a voice message: wait for a tap. A composer still
+    // focused in another pane has to let go, or typing would land in that room.
+    // Delayed, so a tap on this pane's own composer moves focus by itself.
+    const release = setTimeout(() => {
+      const active = document.activeElement
+      if (active instanceof HTMLTextAreaElement && active.closest('.input-row') && !shell?.contains(active)) active.blur()
+    }, 350)
+    return () => clearTimeout(release)
+  }, [roomId, isFocused])
 
   // Model-picker traffic is the header menu's business, not the timeline's;
   // a pick from a lettered list shows as that list's lit option.
@@ -380,28 +486,24 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     [messages, renderStart, choiceReplies],
   )
 
-  // Tool group IDs: each tool message maps to the eventId its group starts at,
-  // and a group is "collapsible" once something non-tool follows it (i.e. the
-  // run moved on). Derived from the message list alone, so it is memoised
-  // rather than recomputed inside the render.
-  const toolGroups = useMemo(() => {
-    const toolGroupId: Record<string, string> = {}
-    const collapsibleGroups = new Set<string>()
-    let currentGroupStart = ''
-    for (let i = 0; i < visibleMessages.length; i++) {
-      const m = visibleMessages[i]
-      const p = i > 0 ? visibleMessages[i - 1] : null
-      const n = i + 1 < visibleMessages.length ? visibleMessages[i + 1] : null
-      const iT = isBotToolProgress(m)
-      if (!iT) continue
-      const pT = p && isBotToolProgress(p)
-      const nT = n && isBotToolProgress(n)
-      if (!pT) currentGroupStart = m.eventId
-      toolGroupId[m.eventId] = currentGroupStart
-      if (!nT && n !== null) collapsibleGroups.add(currentGroupStart)
-    }
-    return { toolGroupId, collapsibleGroups }
-  }, [visibleMessages])
+  // Reply: the message picked from the action sheet or the hover row, quoted
+  // above the composer until sent or dismissed. A snapshot, so it survives
+  // that message leaving the loaded window; it belongs to the room it was
+  // picked in.
+  const messagesById = useMemo(() => new Map(messages.map((m) => [m.eventId, m])), [messages])
+  const messagesByIdRef = useRef(messagesById)
+  messagesByIdRef.current = messagesById
+  const [replyDraft, setReplyDraft] = useState<{ roomId: string, msg: Message } | null>(null)
+  const replyMsg = replyDraft?.roomId === roomId ? replyDraft.msg : null
+  const clearReply = useCallback(() => setReplyDraft(null), [])
+  const startReply = useCallback((eventId: string) => {
+    const msg = messagesByIdRef.current.get(eventId)
+    if (!msg) return
+    setReplyDraft({ roomId, msg })
+    // Synchronously, inside the tap: iOS only raises the keyboard for a focus
+    // that happens in the user's gesture.
+    textareaRef.current?.focus()
+  }, [roomId])
 
   // What the bot looks like it's doing, for the status row above the composer.
   // Any typing member counts as "the run is alive": the room's bot isn't
@@ -499,7 +601,8 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
           if (room.oldState.paginationToken === null) setHasMore(false)
           const events = room.getLiveTimeline().getEvents()
           harvestModel(events)
-          populate(eventsToMessages(events, userId, room))
+          populate(eventsToMessages(threads.mainOnly(events), userId, room))
+          if (threads.index.any) topUp(room)
         })
         .catch(() => {
           if (disposed) return
@@ -511,28 +614,27 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     // Some history is cached but not a full screen of it — common after a
     // limited sync on resume. Show what we have now and fetch the rest behind
     // it, rather than holding the whole room on the network.
-    const topUp = (room: sdk.Room) => {
+    // Thread replies take up timeline without showing in it, so a room with
+    // threads may need a few rounds before there is a screenful.
+    const topUp = (room: sdk.Room, rounds = 5) => {
       scrollbackWithRetry(client, room, 20)
         .then(() => {
           if (disposed) return
           if (room.oldState.paginationToken === null) setHasMore(false)
-          const container = messagesRef.current
-          if (container && !stickToBottomRef.current) {
-             
-            scrollAnchorRef.current = container.scrollHeight - container.scrollTop
-          }
-          setMessages(eventsToMessages(room.getLiveTimeline().getEvents(), userId, room))
+          const main = eventsToMessages(threads.mainOnly(room.getLiveTimeline().getEvents()), userId, room)
+          setMessages(main)
+          if (threads.index.any && main.length < 20 && rounds > 1 && room.oldState.paginationToken !== null) topUp(room, rounds - 1)
         })
         .catch(() => {}) // the cached messages are up; scrolling up retries
     }
 
     const loadInitial = (room: sdk.Room) => {
       const existing = room.getLiveTimeline().getEvents()
-      const cached = eventsToMessages(existing, userId, room)
+      const cached = eventsToMessages(threads.mainOnly(existing), userId, room)
       if (cached.length > 0) {
         harvestModel(existing)
         populate(cached)
-        if (existing.length < 20) topUp(room)
+        if (existing.length < 20 || (threads.index.any && cached.length < 20)) topUp(room)
       } else {
         fetchInitial(room)
       }
@@ -579,6 +681,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
           sendReadReceiptThrottled(client, event)
         }
       }
+      if (threads.claims(event)) return
       setMessages((prev) => {
         const id = event.getId() ?? ''
         // m.replace edits (streamed responses, tool progress) update the
@@ -598,7 +701,11 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
         }
         if (prev.some((m) => m.eventId === id)) return prev
         const next = [...prev, msg]
-        return next.length > MSG_CAP ? next.slice(next.length - MSG_CAP) : next
+        // Reading back through the history keeps all of it: trimming then
+        // would take away the very messages on screen.
+        if (next.length <= MSG_CAP || !stickToBottomRef.current) return next
+        trimmedRef.current = true
+        return next.slice(next.length - MSG_CAP)
       })
     }
 
@@ -619,6 +726,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
           setCurrentModel(tagged)
         }
       }
+      if (threads.claims(event)) return
       // Only messages are bubbles (eventsToMessages): a decrypted plan or
       // other custom event drops its "Unable to decrypt" placeholder.
       if (!event.isDecryptionFailure() && event.getType() !== 'm.room.message') {
@@ -663,7 +771,10 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       })
     }
 
-    const onTimeline = (event: sdk.MatrixEvent, room_: sdk.Room | undefined) => {
+    const onTimeline = (event: sdk.MatrixEvent, room_: sdk.Room | undefined, toStartOfTimeline?: boolean) => {
+      // Older history paging in, not news: loadMore puts it above what is
+      // shown. Taken as new it would land at the end of the chat.
+      if (toStartOfTimeline) return
       if (event.getType() === 'm.reaction') {
         if (room_?.roomId !== roomId) return
         const rel = event.getContent()['m.relates_to']
@@ -684,9 +795,26 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       }
     }
 
+    // A sent message shows at once under its local "~" id, and the server's
+    // copy only renames that event in place: no new Timeline event comes. Rename
+    // the bubble too, or replies to it ("Message not loaded") and the
+    // answers-your-last-message check look for an id nothing has.
+    const onLocalEchoUpdated = (event: sdk.MatrixEvent, room_: sdk.Room, oldEventId?: string) => {
+      if (room_.roomId !== roomId || !oldEventId) return
+      const newId = event.getId()
+      if (!newId || newId === oldEventId) return
+      setMessages((prev) => {
+        if (!prev.some((m) => m.eventId === oldEventId)) return prev
+        return prev
+          .filter((m) => m.eventId !== newId)
+          .map((m) => (m.eventId === oldEventId ? { ...m, eventId: newId } : m))
+      })
+    }
+
     client.on(sdk.MatrixEventEvent.Decrypted, onDecrypted)
     client.on(sdk.RoomEvent.Timeline, onTimeline)
     client.on(sdk.RoomEvent.Receipt, onReceipt)
+    client.on(sdk.RoomEvent.LocalEchoUpdated, onLocalEchoUpdated)
     return () => {
       disposed = true
       clearTimeout(giveUpTimer)
@@ -694,8 +822,19 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       client.off(sdk.RoomEvent.Timeline, onTimeline)
       client.off(sdk.MatrixEventEvent.Decrypted, onDecrypted)
       client.off(sdk.RoomEvent.Receipt, onReceipt)
+      client.off(sdk.RoomEvent.LocalEchoUpdated, onLocalEchoUpdated)
     }
-  }, [roomId, userId, client, pinnedIdsRef, refreshPinnedRef])
+  }, [roomId, userId, client, pinnedIdsRef, refreshPinnedRef, threads])
+
+  // What turns out to belong to a thread later (an edit whose message had to be
+  // asked for) leaves the chat then.
+  useEffect(() => {
+    if (threadsVersion === 0) return
+    setMessages((prev) => threads.strip(prev))
+  }, [threads, threadsVersion])
+  useEffect(() => {
+    if (threadsVersion > 0 && isActive) threads.loadPartial(messages.map((m) => m.eventId))
+  }, [threads, threadsVersion, isActive, messages])
 
   // A failed first load retries by itself once there is reason to think it
   // would now work: the app is back in front, or sync has just recovered.
@@ -787,9 +926,9 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [lightbox])
-  useEffect(() => {
+  const resolveMedia = useCallback((wanted: Message[]) => {
     const toResolve: { eventId: string; mxc: string; encrypted?: EncryptedMedia }[] = []
-    for (const m of [...messages, ...pinnedDisplay]) {
+    for (const m of wanted) {
       const mxc = m.imageMxc ?? m.fileMxc
       if (mxc && !m.imageUrl && !resolvedImagesRef.current.has(m.eventId)) {
         resolvedImagesRef.current.add(m.eventId)
@@ -819,7 +958,8 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
         return changed ? next : prev
       })
     })
-  }, [messages, pinnedDisplay, client])
+  }, [client])
+  useEffect(() => { resolveMedia([...messages, ...pinnedDisplay]) }, [messages, pinnedDisplay, resolveMedia])
 
 
   // Keep scroll-down button in sync after renders (not just on scroll events)
@@ -847,11 +987,17 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   const programmaticScrollUntilRef = useRef(0)
   const wasActiveRef = useRef(false)
   const loadingMoreRef = useRef(false)
-  // When loading older messages (scrollback or render-window slide), store
-  // the scrollHeight before the state update here. useLayoutEffect restores
-  // the anchor synchronously after the DOM update, before any paint.
-  const scrollAnchorRef = useRef<number | null>(null)
-  const suppressRenderStartRef = useRef(false)
+  // The rows you are reading, while scrolled up. Anything that changes above
+  // them (older messages, an image finishing its load) is scrolled away before
+  // it paints, so they stay put.
+  const keptRowsRef = useRef<KeptRow[]>([])
+  // A finger on the list, and when it last moved: see untilStill.
+  const touchingRef = useRef(false)
+  const lastScrollAtRef = useRef(0)
+  // MSG_CAP dropped messages the client still has; scrolling up brings them back.
+  const trimmedRef = useRef(false)
+  // The last fetch of older messages failed: wait for a scroll to try again.
+  const loadFailedRef = useRef(false)
   // Last scrollTop seen while the room was visible. A display:none list can
   // report (or clamp to) 0, so read the position from here when it is shown again.
   const lastScrollTopRef = useRef(0)
@@ -880,12 +1026,16 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     const observer = new ResizeObserver(() => {
       const list = messagesRef.current
       if (!list || list.offsetHeight === 0) return
-      if (stickToBottomRef.current && !loadingMoreRef.current) scrollToEnd(list)
+      if (stickToBottomRef.current) scrollToEnd(list)
       // Images above a just-restored spot finish loading and push it down;
       // hold it in place until you scroll.
       else if (heldAnchorRef.current) {
         programmaticScrollUntilRef.current = performance.now() + 100
         applyScrollAnchor(list, heldAnchorRef.current)
+        keptRowsRef.current = readKeptRows(list)
+      } else if (!stickToBottomRef.current) {
+        keepRowsInPlace(list, keptRowsRef.current)
+        keptRowsRef.current = readKeptRows(list)
       }
     })
     observer.observe(inner)
@@ -917,6 +1067,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
         const anchor = currentAnchorRef.current
         if (anchor && applyScrollAnchor(container, anchor)) heldAnchorRef.current = anchor
         else container.scrollTop = lastScrollTopRef.current
+        keptRowsRef.current = readKeptRows(container)
       }
       setShowScrollDown(true)
       return
@@ -962,7 +1113,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       pendingAnchorRef.current = null
       heldAnchorRef.current = saved
       currentAnchorRef.current = saved
-      scrollAnchorRef.current = null
+      keptRowsRef.current = readKeptRows(list)
       loadingMoreRef.current = false
       stickToBottomRef.current = false
       isFirstLoad.current = false
@@ -973,29 +1124,18 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       return
     }
 
-    // Restore scroll anchor synchronously after prepending older messages.
-    // This runs before paint, avoiding the RAF race that caused position jumps.
-    const anchor = scrollAnchorRef.current
-    if (anchor !== null) {
-      scrollAnchorRef.current = null
-      const container = messagesRef.current
-      if (container) {
-        const target = container.scrollHeight - anchor
-        container.scrollTop = target
-        // Double-check after paint in case iOS deferred the layout flush
-        requestAnimationFrame(() => {
-          if (container.scrollTop !== target) container.scrollTop = target
-        })
-      }
-      loadingMoreRef.current = false
-      return
+    // Scrolled up: whatever was added above, you stay on the rows you were
+    // reading. Before paint, so there is no jump to see.
+    if (!stickToBottomRef.current && list && list.clientHeight > 0) {
+      keepRowsInPlace(list, keptRowsRef.current)
+      keptRowsRef.current = readKeptRows(list)
     }
 
     const tail = visibleMessages[visibleMessages.length - 1]
     const tailChanged = tail.eventId !== lastTailEventIdRef.current
     lastTailEventIdRef.current = tail.eventId
     const ownSend = tailChanged && tail.isOwnMessage && performance.now() >= quietSendUntilRef.current
-    const shouldScroll = (stickToBottomRef.current || ownSend) && !loadingMoreRef.current
+    const shouldScroll = stickToBottomRef.current || ownSend
     if (!shouldScroll) return
     const behavior: ScrollBehavior = (!isFirstLoad.current && tailChanged && tail.isOwnMessage) ? 'smooth' : 'instant'
     isFirstLoad.current = false
@@ -1011,13 +1151,28 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     scrollToEnd(messagesRef.current)
   }, [])
 
+  useEffect(() => {
+    const list = messagesRef.current
+    if (!list) return
+    const onTouch = (e: TouchEvent) => { touchingRef.current = e.touches.length > 0 }
+    const events = ['touchstart', 'touchend', 'touchcancel'] as const
+    for (const name of events) list.addEventListener(name, onTouch, { passive: true })
+    return () => { for (const name of events) list.removeEventListener(name, onTouch) }
+  }, [])
+
+  // iOS runs a flick on its own thread: moving the list under it shows the
+  // wrong place for a frame. So rows are added above only once it is still.
+  const untilStill = useCallback(async () => {
+    if (navigator.maxTouchPoints === 0) return
+    const isMoving = () => touchingRef.current || performance.now() - lastScrollAtRef.current < GLIDE_OVER_MS
+    while (isMoving()) await new Promise((resolve) => setTimeout(resolve, 40))
+  }, [])
+
   // Load older messages
   const loadMore = useCallback(async (fill = false) => {
-    if (loadingMore || !hasMore) return
+    if (loadingMoreRef.current) return
     const room = client.getRoom(roomId)
     if (!room) return
-
-    const container = messagesRef.current
 
     // User is scrolling up — unpin from bottom so the messages.length effect
     // doesn't advance renderStart to the tail after new messages are loaded.
@@ -1027,30 +1182,61 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       programmaticScrollUntilRef.current = 0
     }
 
+    // Put what the client's timeline has in front of what is shown. Messages
+    // already on screen keep their identity, so only the new rows render.
+    const addOlder = () => {
+      const events = threads.mainOnly(room.getLiveTimeline().getEvents())
+      const all = eventsToMessages(events, userId, room)
+      const indexById = new Map(all.map((m, i) => [m.eventId, i]))
+      // An edit shown on its own folds into its target once that has loaded.
+      const foldedEdits = new Set(events
+        .filter((e) => e.getRelation()?.rel_type === 'm.replace' && !indexById.has(e.getId() ?? ''))
+        .map((e) => e.getId()))
+      setMessages((prev) => {
+        const shown = prev.filter((m) => !foldedEdits.has(m.eventId))
+        const at = shown.findIndex((m) => indexById.has(m.eventId))
+        if (at < 0) return all
+        const shownIds = new Set(shown.map((m) => m.eventId))
+        const older = all.slice(0, indexById.get(shown[at].eventId)).filter((m) => !shownIds.has(m.eventId))
+        if (older.length === 0 && shown.length === prev.length) return prev
+        return [...shown.slice(0, at), ...older, ...shown.slice(at)]
+      })
+    }
+
+    // Messages this device already has come first; the server is for the rest.
+    if (renderStart > 0 || trimmedRef.current) {
+      loadingMoreRef.current = true
+      await untilStill()
+      loadingMoreRef.current = false
+      if (renderStart > 0) {
+        setRenderStart((start) => Math.max(0, start - RENDER_LIMIT))
+      } else {
+        trimmedRef.current = false
+        addOlder()
+      }
+      return
+    }
+    if (!hasMore) return
+
     setLoadingMore(true)
     loadingMoreRef.current = true
     try {
       const result = await scrollbackWithRetry(client, room, PAGE_SIZE)
-      const allEvents = result.getLiveTimeline().getEvents()
-      const msgs = eventsToMessages(allEvents, userId, result)
-
-      // Capture scrollHeight immediately before the state update so
-      // useLayoutEffect can restore the anchor before the next paint.
-      suppressRenderStartRef.current = true
-      scrollAnchorRef.current = container ? container.scrollHeight - container.scrollTop : 0
-      setMessages(msgs)
-
+      loadFailedRef.current = false
+      await untilStill()
+      addOlder()
       if (result.oldState.paginationToken === null) {
         setHasMore(false)
       }
     } catch {
       // Not the end of history, just a failed fetch: leave hasMore set so the
-      // next scroll to the top tries again.
-      loadingMoreRef.current = false
+      // next scroll up tries again.
+      loadFailedRef.current = true
     } finally {
+      loadingMoreRef.current = false
       setLoadingMore(false)
     }
-  }, [client, roomId, userId, loadingMore, hasMore])
+  }, [client, roomId, userId, threads, renderStart, hasMore, untilStill])
 
   // Scrollback is driven by scroll events, and a list too short to scroll never
   // fires one. Agent rooms get there easily: a whole tool run folds into one
@@ -1059,13 +1245,21 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   // list overflows or the history runs out. Pages of hidden events (a stretch
   // of usage state, say) are walked past, but only so many in a row, so a room
   // of nothing else can't loop.
+  // The same goes for the screens kept ready above you: a page that folds into
+  // a chip or two doesn't reach them, so the next one follows without waiting
+  // for another scroll.
   const fillRowsRef = useRef(-1)
   const emptyFillsRef = useRef(0)
   useEffect(() => {
-    if (!isActive || initializing || loadingMore || !hasMore) return
+    if (!isActive || initializing || loadingMore) return
+    if (!hasMore && renderStart === 0 && !trimmedRef.current) return
     const container = messagesRef.current
     if (!container || container.clientHeight === 0) return
-    if (container.scrollHeight > container.clientHeight + 80) {
+    const overflows = container.scrollHeight > container.clientHeight + 80
+    // At the end, messages trimmed a moment ago stay trimmed until you scroll up.
+    const trimmedAtEnd = trimmedRef.current && stickToBottomRef.current
+    if (overflows && (loadFailedRef.current || trimmedAtEnd)) return
+    if (overflows && container.scrollTop > container.clientHeight * SCREENS_LOADED_ABOVE) {
       fillRowsRef.current = -1
       emptyFillsRef.current = 0
       return
@@ -1078,7 +1272,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     }
     fillRowsRef.current = visibleMessages.length
     void loadMore(true)
-  }, [isActive, initializing, loadingMore, hasMore, visibleMessages, loadMore])
+  }, [isActive, initializing, loadingMore, hasMore, renderStart, visibleMessages, loadMore])
 
   // The saved spot can be older than what the cache holds after a reload: page
   // back for it, but only so far. Past that, give up and stay at the end.
@@ -1158,12 +1352,21 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     // A hidden room measures 0 and reads as "at the bottom"; letting that
     // through would re-pin it and lose its place for when it is shown again.
     if (el.clientHeight === 0) return
+    // An image can finish loading in the same frame as a scroll. Settle that
+    // before reading the new position, or the jump becomes the place to keep.
+    if (!stickToBottomRef.current) keepRowsInPlace(el, keptRowsRef.current)
+    const movedUp = el.scrollTop < lastScrollTopRef.current
     lastScrollTopRef.current = el.scrollTop
+    lastScrollAtRef.current = performance.now()
     // A held scrollbar thumb outranks this: autoscrolling the timeline here
     // would rebuild the <pre> and kill the drag. See scrollbarDragRef.
     if (scrollbarDragRef.current) return
     const scrollTop = el.scrollTop
-    const isNearBottom = el.scrollHeight - scrollTop - el.clientHeight < 150
+    const fromEnd = el.scrollHeight - scrollTop - el.clientHeight
+    // At the end and further from it without having moved up: images grew the
+    // chat. That isn't you leaving, and the ResizeObserver catches up.
+    const grewAtEnd = stickToBottomRef.current && !movedUp
+    const isNearBottom = fromEnd < 150 || grewAtEnd
     // Ignore scroll events fired by our own programmatic scrollIntoView
     // so we don't see the mid-animation position as "user scrolled up".
     const byHand = performance.now() >= programmaticScrollUntilRef.current
@@ -1181,36 +1384,39 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     if (!pendingAnchorRef.current) {
       // Tighter than the 150px that keeps you following new messages: a
       // spot just above the end is still a spot, not "the end".
-      const atEnd = el.scrollHeight - scrollTop - el.clientHeight < AT_END_PX
+      const atEnd = fromEnd < AT_END_PX || grewAtEnd
       const anchor = atEnd ? null : readScrollAnchor(el)
       currentAnchorRef.current = anchor
+      keptRowsRef.current = readKeptRows(el, anchor)
       clearTimeout(saveAnchorTimerRef.current)
       saveAnchorTimerRef.current = setTimeout(() => saveScrollAnchor(roomId, anchor), 150)
     }
     setShowScrollDown(!isNearBottom)
-    if (scrollTop < 80 && !loadingMore && hasMore) {
-      loadMore()
+    if (!isNearBottom && scrollTop < el.clientHeight * SCREENS_LOADED_ABOVE) {
+      void loadMore(!byHand)
     }
   }
 
   // Autocomplete
   useEffect(() => {
     const all = [...pills, ...(config?.suggestions ?? [])]
-    if (input.trim().length < 2 || !all.length) {
-      setSuggestions([])
-      return
+    const update = () => {
+      const input = draft.get()
+      let next: string[] = []
+      if (input.trim().length >= 2 && all.length) {
+        const q = fold(input)
+        next = all.filter((s) => fold(s).includes(q)).slice(0, 5)
+      }
+      // Same list → same array, so a keystroke that changes nothing renders nothing.
+      setSuggestions((prev) => (prev.length === next.length && prev.every((s, i) => s === next[i]) ? prev : next))
     }
-    const q = fold(input)
-    setSuggestions(all.filter((s) => fold(s).includes(q)).slice(0, 5))
-  }, [input, config])
-
-  const onAutoSend = useCallback((text: string) => {
-    void autoSendToMessage.current?.(text)
-  }, [])
+    update()
+    return draft.subscribe(update)
+  }, [draft, pills, config])
 
   const onDictationText = useCallback((full: string) => {
     setInput(full)
-  }, [])
+  }, [setInput])
 
   const {
     dictating,
@@ -1220,8 +1426,18 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     error: dictationError,
     clearError: clearDictationError,
     supported: dictationSupported,
-  } = useSpeechDictation(onDictationText, { onAutoSend })
-  const showDictation = useMemo(() => isMobileSafari() || Capacitor.isNativePlatform(), [])
+  } = useSpeechDictation(onDictationText)
+  // On a phone an empty composer shows only the mic; elsewhere Send is always there.
+  const hidesEmptySend = useMemo(() => isMobileSafari() || Capacitor.isNativePlatform(), [])
+  // Same as the new agent room sheet (SpawnSheet): the mic stays put while there
+  // is text, so it can stop mid-sentence or add to a draft.
+  const toggleDictation = () => {
+    clearDictationError()
+    hapticTick()
+    if (dictating) { stopDictation(); return }
+    const text = draft.get().trimEnd()
+    startDictation(text ? `${text} ` : '')
+  }
 
   useEffect(() => {
     stopDictation()
@@ -1229,24 +1445,33 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
 
   // ?camera=1 — open camera/file picker after navigation
   useEffect(() => {
-    if (!isActive) return
+    if (!isFocused) return
     const camera = searchParams.get('camera')
     if (!camera) return
     setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete('camera'); return next }, { replace: true })
     setCameraPrompt(true)
-  }, [isActive, roomId, searchParams])
+  }, [isFocused, roomId, searchParams])
 
   // ?event=$id — a message picked in the ⌘K palette: scroll to it and flash it
   // once it has rendered. Messages arrive in stages on a cold open, so this
   // keeps looking for a few seconds. The first look waits out the open's own
   // scroll-to-bottom, which would undo ours.
-  const eventParam = isActive ? searchParams.get('event') : null
+  const eventParam = isFocused ? searchParams.get('event') : null
   useEffect(() => {
     if (!eventParam) return
+    const openItsThread = () => {
+      const inThread = threads.index.rootFor(eventParam)
+      if (!inThread) return false
+      setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete('event'); return next }, { replace: true })
+      openThread(inThread)
+      return true
+    }
+    if (openItsThread()) return
     // A message you asked for outranks where you left off.
     pendingAnchorRef.current = null
     let tries = 0
     const timer = setInterval(() => {
+      if (openItsThread()) { clearInterval(timer); return }
       const row = messagesRef.current?.querySelector<HTMLElement>(`[data-event-id="${window.CSS.escape(eventParam)}"]`)
       if (!row && ++tries < 16) return
       clearInterval(timer)
@@ -1258,11 +1483,21 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       row.classList.add('message--found')
     }, 250)
     return () => clearInterval(timer)
-  }, [eventParam, setSearchParams, showToast])
+  }, [eventParam, threads, openThread, setSearchParams, showToast])
+
+  // ?thread=$root — a tapped notification for a reply in a thread. The panel
+  // fetches what isn't loaded, so there is nothing to wait for.
+  const threadParam = isFocused ? searchParams.get('thread') : null
+  useEffect(() => {
+    if (!threadParam) return
+    setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete('thread'); return next }, { replace: true })
+    const root = threadRoot(threadParam)
+    if (root) openThread(root)
+  }, [threadParam, openThread, setSearchParams])
 
   // ?listen=true (or 1) — start dictation after navigation; strip the param (active room only)
   useEffect(() => {
-    if (!isActive) return
+    if (!isFocused) return
     const listen = searchParams.get('listen')
     if (!listen) return
     if (sending) return
@@ -1276,29 +1511,57 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     )
     if (!dictationSupported) return
     setTimeout(() => {
-      startDictation(input, dictationAutoSend ? { autoSend: true } : undefined)
+      startDictation(draft.get())
     }, 300)
   }, [
-    isActive,
+    isFocused,
     roomId,
     searchParams,
     sending,
     dictationSupported,
     startDictation,
-    dictationAutoSend,
-    input,
+    draft,
     setSearchParams,
   ])
 
+  // ?voice=<ts> — construct://voice from the Action Button landed here: open
+  // voice mode without a tap. Making the AudioContext outside a gesture is
+  // only safe because the app's WebView allows it (Capacitor clears
+  // mediaTypesRequiringUserActionForPlayback); where a browser refuses, the
+  // session says so instead of listening to silence. The mic is already
+  // running natively by now — useVoiceSession collects what it heard, so the
+  // words spoken during the launch are not lost.
+  useEffect(() => {
+    if (!isFocused) return
+    if (!searchParams.get('voice')) return
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        next.delete('voice')
+        return next
+      },
+      { replace: true },
+    )
+    stopDictation()
+    // Deferred like the dictation effect above, and for the same reason: the
+    // AudioContext and the socket should not open inside the render that
+    // mounted the room. No words are lost waiting a beat — the native
+    // pre-roll is still holding everything the mic heard.
+    setTimeout(() => setVoiceCtx((ctx) => ctx ?? createVoiceAudioContext()), 0)
+  }, [isFocused, searchParams, setSearchParams, stopDictation])
 
   // follow: false is for the quick-command pills, which you tap from wherever
   // you are reading. The sent message lands at the end without taking you there.
   // extra: more keys for the event, e.g. which form this message answers.
+  // reply: the message this answers; resolves true once sent.
+  // independent: goes out even while another message is still sending, and
+  // doesn't hold the composer. For approval answers: a stalled message must not
+  // swallow one.
   const sendMessage = useCallback(async (
     text: string,
-    { follow = true, extra }: { follow?: boolean, extra?: Record<string, unknown> } = {},
-  ) => {
-    if (!text.trim() || sending) return
+    { follow = true, extra, reply, independent = false }: { follow?: boolean, extra?: Record<string, unknown>, reply?: Message, independent?: boolean } = {},
+  ): Promise<boolean> => {
+    if (!text.trim() || (sending && !independent)) return false
     hapticSend()
     // Keep the keyboard up only if the composer was already focused (i.e. the
     // user was typing and hit Enter/Send). Tapping a pill on a blurred input
@@ -1308,13 +1571,12 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     // Only wipe the composer when what's being sent IS the composer's content.
     // Quick-action pills send their own text and must leave a half-typed
     // message alone.
-    const clearedComposer = (textareaRef.current?.value ?? '') === text
+    const clearedComposer = !independent && (textareaRef.current?.value ?? '') === text
     if (clearedComposer) {
-      setInput('')
-      if (textareaRef.current) textareaRef.current.style.height = 'auto'
+      clearComposerForSend()
       setSuggestions([])
     }
-    setSending(true)
+    if (!independent) setSending(true)
     // The local echo and then the server's copy each become a new own-message
     // tail; the window has to outlast both.
     if (follow) requestAnimationFrame(scrollToBottom)
@@ -1322,21 +1584,27 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     try {
       await client.sendMessage(roomId, {
         msgtype: 'm.text',
-        body: text,
+        // A reply quotes the whole message in body as well as naming it in the
+        // relation: Hermes reads what you replied to from that quote alone.
+        body: reply ? replyFallbackBody(reply.sender, reply.body, text) : text,
+        ...(reply ? { 'm.relates_to': { 'm.in_reply_to': { event_id: reply.eventId } } } : {}),
         'com.construct.capabilities': ['actionable'],
         'com.construct.client': 'construct-web',
         'com.construct.version': __CONSTRUCT_VERSION__,
         ...extra,
       } as any)
+      if (clearedComposer) draft.settle()
+      return true
     } catch (err: any) {
       if (clearedComposer) setInput(text) // restore input so message isn't lost
       setSendError(sendErrorMessage(err, 'Failed to send'))
       setTimeout(() => setSendError(''), 4000)
+      return false
     } finally {
-      setSending(false)
+      if (!independent) setSending(false)
       if (keepFocus) textareaRef.current?.focus()
     }
-  }, [client, roomId, sending, scrollToBottom, stopDictation])
+  }, [client, roomId, sending, scrollToBottom, stopDictation, setInput, clearComposerForSend, draft])
 
   // A form's Submit: an ordinary message the agent reads as your answer, tagged
   // so the form can show what you picked and stop taking answers.
@@ -1388,14 +1656,13 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
 
   // One event for file and text: Matrix puts the caption in body and the
   // original name in filename, which is also how the bot tells them apart.
-  const sendFile = useCallback(async (file: File, caption: string, previewUrl?: string) => {
-    if (sending) return
+  const sendFile = useCallback(async (file: File, caption: string, previewUrl?: string, reply?: Message): Promise<boolean> => {
+    if (sending) return false
     hapticSend()
     stopDictation()
     const text = caption.trim()
     setPending(null)
-    setInput('')
-    if (textareaRef.current) textareaRef.current.style.height = 'auto'
+    clearComposerForSend()
     setSuggestions([])
     setSending(true)
     requestAnimationFrame(scrollToBottom)
@@ -1424,6 +1691,8 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
         ...(text ? { filename: file.name } : {}),
         ...media,
         info: { mimetype: file.type, size: file.size },
+        // No quote fallback here: body is the caption or the file's name.
+        ...(reply ? { 'm.relates_to': { 'm.in_reply_to': { event_id: reply.eventId } } } : {}),
         'com.construct.capabilities': ['actionable'],
         'com.construct.client': 'construct-web',
         'com.construct.version': __CONSTRUCT_VERSION__,
@@ -1440,18 +1709,21 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
         })
       }
       await client.sendMessage(roomId, msgContent as any)
+      draft.settle()
       if (previewUrl) URL.revokeObjectURL(previewUrl)
+      return true
     } catch (err: any) {
       // Put both back so nothing typed or picked is lost.
       setPending({ file, previewUrl })
       setInput(caption)
       setSendError(sendErrorMessage(err, 'Failed to send file'))
       setTimeout(() => setSendError(''), 4000)
+      return false
     } finally {
       setSending(false)
       textareaRef.current?.focus()
     }
-  }, [client, roomId, sending, scrollToBottom, stopDictation])
+  }, [client, roomId, sending, scrollToBottom, stopDictation, setInput, clearComposerForSend, draft])
 
   // What the location picker's Send does. Anything typed stays in the
   // composer for after, like a photo from the camera prompt.
@@ -1478,7 +1750,8 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   // With nothing focused to type into, a letter key picks the open list's
   // option outright. In a focused composer a letter is only ever text.
   useEffect(() => {
-    if (!openChoices) return
+    // Of two panes, only the focused one: the other's list isn't what you're looking at.
+    if (!openChoices || !isFocused || thread) return
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.isComposing) return
       const el = document.activeElement
@@ -1490,14 +1763,18 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openChoices, pickChoice])
+  }, [openChoices, pickChoice, isFocused, thread])
 
-  // What Send, Enter and dictation auto-send do: the composer's text, plus the
+  // What Send and Enter do: the composer's text, plus the
   // pending attachment if there is one.
+  // A reply in progress goes with it, and is dropped once it has been sent.
   const sendComposer = useCallback((text: string) => {
-    if (pending) void sendFile(pending.file, text, pending.previewUrl)
-    else void sendMessage(text)
-  }, [pending, sendFile, sendMessage])
+    const reply = replyMsg ?? undefined
+    const sent = pending
+      ? sendFile(pending.file, text, pending.previewUrl, reply)
+      : sendMessage(text, { reply })
+    if (reply) void sent.then((ok) => { if (ok) setReplyDraft((d) => (d?.msg === reply ? null : d)) })
+  }, [pending, sendFile, sendMessage, replyMsg])
 
   const handleDragEnter = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -1533,101 +1810,30 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     attachFile(file)
   }, [attachFile])
 
-  useLayoutEffect(() => {
-    autoSendToMessage.current = sendComposer
-  }, [sendComposer])
-
   function handleKeyDown(e: React.KeyboardEvent) {
+    if (e.key === 'Escape' && replyMsg) {
+      e.preventDefault()
+      clearReply()
+      return
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      sendComposer(input)
+      sendComposer(draft.get())
     }
   }
 
-  function handleTouchStart(e: React.TouchEvent) {
-    touchStartX.current = e.touches[0].clientX
-    touchStartY.current = e.touches[0].clientY
-  }
-
-  function handleTouchEnd(e: React.TouchEvent) {
-    if (touchStartX.current === null || touchStartY.current === null) return
-    const dx = e.changedTouches[0].clientX - touchStartX.current
-    const dy = Math.abs(e.changedTouches[0].clientY - touchStartY.current)
-    // Right swipe from left edge: dx > 60px, not too vertical, started within 40px of left edge
-    if (enableSwipeBack && dx > 60 && dy < 80 && touchStartX.current < 40) {
-      onBack()
-    }
-    // Left swipe from the right edge opens the side panel (on Artifacts when
-    // the room has any). Phone only; a wide screen shows it as a column. No
-    // browser owns this edge the way it owns the left one, beyond Safari's
-    // rarely-used "forward", so it is on in the browser too.
-    if (dx < -60 && dy < 80 && touchStartX.current > window.innerWidth - 32 && !window.matchMedia(WIDE).matches) {
-      toggleSidebar(true)
-    }
-    touchStartX.current = null
-    touchStartY.current = null
-  }
+  const edgeSwipes = useEdgeSwipes({
+    onLeftEdge: enableSwipeBack ? showRooms : undefined,
+    // No browser owns the right edge the way it owns the left one, beyond
+    // Safari's rarely-used "forward", so this one is on in the browser too.
+    onRightEdge: () => { if (!showSidebar) toggleSidebar(true) },
+  })
 
   const copyMessage = useCallback((body: string) => {
     void copyTextToClipboard(body).then(() => showToast('Copied'))
   }, [showToast])
 
-  // Long-press → action sheet, touch only. Delegated from the list rather than
-  // wired per row, so MessageRow's memoised props stay as they are.
-  const longPressRef = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null)
-  // Set when a press fired, so the click the lifting finger produces is eaten
-  // instead of reaching whatever is under it (a code block copies on tap).
-  const longPressFiredRef = useRef(false)
-  const cancelLongPress = useCallback(() => {
-    if (longPressRef.current) clearTimeout(longPressRef.current.timer)
-    longPressRef.current = null
-  }, [])
-  const handleMessagesPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    longPressFiredRef.current = false
-    cancelLongPress()
-    if (e.pointerType !== 'touch') return
-    const target = e.target instanceof Element ? e.target : null
-    if (!target?.closest('.message-pin-surface')) return
-    // These keep the OS's own long-press: the link / image sheet, and selecting
-    // inside a code block. Controls just get tapped.
-    if (target.closest('a, img, video, pre, button, input, textarea, .msg-card')) return
-    // Adjusting a live selection is not a new press.
-    const sel = window.getSelection()
-    if (sel && !sel.isCollapsed) return
-    const row = target.closest<HTMLElement>('[data-event-id]')
-    // A row without the meta bar (decryption failure) has no actions to offer.
-    if (!row?.querySelector('.message-meta')) return
-    const eventId = row.dataset.eventId
-    if (!eventId) return
-    longPressRef.current = {
-      x: e.clientX,
-      y: e.clientY,
-      timer: setTimeout(() => {
-        longPressRef.current = null
-        longPressFiredRef.current = true
-        // The sheet itself is unselectable; this drops anything the held
-        // press had already started selecting before it opened.
-        window.getSelection()?.removeAllRanges()
-        hapticPress()
-        setActionSheetId(eventId)
-      }, 450),
-    }
-  }, [cancelLongPress])
-  const handleMessagesPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const start = longPressRef.current
-    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancelLongPress()
-  }, [cancelLongPress])
-  const handleMessagesClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (!longPressFiredRef.current) return
-    longPressFiredRef.current = false
-    e.preventDefault()
-    e.stopPropagation()
-  }, [])
-  // Android turns a long-press into contextmenu; the sheet already answered it.
-  const handleMessagesContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (longPressFiredRef.current || longPressRef.current) e.preventDefault()
-  }, [])
-  useEffect(() => cancelLongPress, [cancelLongPress])
+  const longPress = useMessageLongPress(setActionSheetId)
 
   // Message text isn't selectable on touch (that is what frees long-press for
   // the sheet), so "Select text" switches one message back on and selects it
@@ -1638,7 +1844,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     setSelectingId(eventId)
     // After the class lands — selecting inside user-select:none is a no-op.
     requestAnimationFrame(() => {
-      const surface = messagesRef.current?.querySelector(
+      const surface = (threadBodyRef.current ?? messagesRef.current)?.querySelector(
         `[data-event-id="${window.CSS.escape(eventId)}"] .message-pin-surface`,
       )
       const text = surface?.querySelector('.bubble, .bot-text') ?? surface
@@ -1663,21 +1869,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   // MessageRow is memoised, so everything handed to it has to be referentially
   // stable — these wrappers exist so a row never re-renders just because an
   // inline arrow function was recreated.
-  const toolGroupsRef = useRef<{ toolGroupId: Record<string, string>; messages: Message[] }>({
-    toolGroupId: {},
-    messages: [],
-  })
-  useEffect(() => {
-    toolGroupsRef.current = { toolGroupId: toolGroups.toolGroupId, messages: visibleMessages }
-  }, [toolGroups, visibleMessages])
-  const openToolDialog = useCallback((eventId: string) => {
-    const { toolGroupId, messages: msgs } = toolGroupsRef.current
-    const groupId = toolGroupId[eventId]
-    const lines = msgs
-      .filter((m) => toolGroupId[m.eventId] === groupId)
-      .flatMap((m) => parseToolProgressMessage(m.body, m))
-    setToolDialog({ lines })
-  }, [])
+  const openTools = useCallback((lines: ReturnType<typeof parseToolProgressMessage>) => setToolDialog({ lines }), [])
   const openLightbox = useCallback((url: string, alt: string) => setLightbox({ url, alt }), [])
   // togglePin is defined further down and changes identity; the ref keeps the
   // callback handed to rows constant.
@@ -1686,7 +1878,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
 
   const inspectMessage = useCallback((eventId: string) => {
     const room = client.getRoom(roomId)
-    const ev = room?.findEventById(eventId)
+    const ev = room?.findEventById(eventId) ?? threads.find(eventId)
     if (!ev) { showToast('Event not found'); return }
     const replacing = (ev as any).replacingEvent?.()
     const payload = {
@@ -1704,7 +1896,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     void copyTextToClipboard(JSON.stringify(payload, null, 2))
       .then(() => showToast('Event JSON copied to clipboard'))
       .catch(() => showToast('Logged to console'))
-  }, [client, roomId, showToast])
+  }, [client, roomId, showToast, threads])
 
   const togglePin = useCallback(async (id: string) => {
     setPinInFlight(true)
@@ -1728,14 +1920,8 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
 
   const sheetMsg = actionSheetId ? visibleMessages.find((m) => m.eventId === actionSheetId) : undefined
 
-  const composing = input.trim() !== '' && !addingPill
+  const composing = hasText && !addingPill
 
-  // The tool group the run is adding to right now — the one the timeline ends
-  // in, when a run is on. Its chip carries the step in flight.
-  const tailMessage = visibleMessages[visibleMessages.length - 1]
-  const liveToolGroupId = agentRun && tailMessage && isBotToolProgress(tailMessage)
-    ? toolGroups.toolGroupId[tailMessage.eventId] ?? null
-    : null
 
   // The card's own full-change dialog when it has one; otherwise the card is
   // already complete in the timeline, so bring it into view.
@@ -1746,11 +1932,24 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
   // The room's side panel. A column on wide screens, open unless you closed it
-  // (remembered across rooms and launches); a sheet on the phone, closed each time.
-  const [showSidebar, setShowSidebar] = useState(() => {
-    if (!window.matchMedia(WIDE).matches) return false
-    try { return localStorage.getItem(SIDEBAR_KEY) !== '0' } catch { return true }
-  })
+  // (remembered across rooms and launches); over the chat on narrower ones,
+  // closed each time.
+  const panelBeside = useMediaQuery(PANEL_BESIDE_QUERY) && !panelFloats
+  const panelOpensItselfRef = useRef(false)
+  // Where opening the panel would put the room list away, only you open it.
+  const panelTakesTurns = panelOpen !== undefined
+  const panelOpensItself = panelBeside && !panelTakesTurns
+  useEffect(() => { panelOpensItselfRef.current = panelOpensItself }, [panelOpensItself])
+  const [ownSidebar, setOwnSidebar] = useState(() => panelBeside && storedSidebarOpen())
+  // Shrinking the window (half an iPad's screen) would leave an open column
+  // floating over the chat, so it goes; growing it back brings it back.
+  const [wasBeside, setWasBeside] = useState(panelBeside)
+  if (wasBeside !== panelBeside) {
+    setWasBeside(panelBeside)
+    setOwnSidebar(panelBeside && storedSidebarOpen())
+  }
+  const showSidebar = panelOpen ?? ownSidebar
+  const setShowSidebar = panelTakesTurns && onPanelOpen ? onPanelOpen : setOwnSidebar
   // It slides in when opened and out when closed, staying mounted until it is
   // gone ('out'). Not when it was already open on arrival, and not at all with
   // reduced motion. The timer ends it if the animation never runs (a hidden tab).
@@ -1767,14 +1966,25 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
   }, [sidebarMotion])
   const sidebarMounted = showSidebar || sidebarMotion === 'out'
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('room')
+  // A room with a home page (room state) opens on it in the Browser tab.
+  const homePage = useRoomHomePage(client, roomId)
   const toggleSidebar = (open: boolean) => {
-    // Opening starts on the Room tab: what the agent is doing.
-    if (open) setSidebarTab('room')
+    // Opening starts on the Room tab, what the agent is doing; or on the
+    // Browser tab, in a room with a home page.
+    if (open) setSidebarTab(homePage ? 'browser' : 'room')
     setShowSidebar(open)
-    if (window.matchMedia(WIDE).matches) {
+    if (panelOpensItself) {
       try { localStorage.setItem(SIDEBAR_KEY, open ? '1' : '0') } catch { /* not remembered */ }
     }
   }
+  // The model picker lives in the panel, so one asked for from the composer or
+  // a pill brings the panel up with it.
+  useEffect(() => {
+    if (!showModelMenu || !isActive) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the menu can be opened by a message arriving
+    setSidebarTab('room')
+    setShowSidebar(true)
+  }, [showModelMenu, isActive, setShowSidebar])
   const loadedMedia = useMemo(() => (sidebarMounted ? collectRoomMedia(messages) : null), [sidebarMounted, messages])
   // Artifacts whose cards are further back than the loaded messages, found
   // through the bot's index in room state; listed after the loaded ones, as
@@ -1816,7 +2026,8 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     plan: roomPlan,
     issues: roomStatus.issues,
     issuesFrom: roomStatus.issuesFrom,
-  }), [pendingApproval, agentBlocked, roomPlan, roomStatus])
+    pinned: pinnedDoc,
+  }), [pendingApproval, agentBlocked, roomPlan, roomStatus, pinnedDoc])
   // Artifacts open on their own tab, newest first unless one was picked
   // (undefined: the newest; null: the list).
   const [openArtifact, setOpenArtifact] = useState<string | null | undefined>(undefined)
@@ -1842,6 +2053,9 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     changeBrowserPage(url)
     setShowSidebar(true)
   }, [setSidebarTab, changeBrowserPage, setShowSidebar])
+  // From a card, which may be in the thread the panel is showing.
+  const openArtifactCard = useCallback((url: string) => { closeThread(); showArtifact(url) }, [closeThread, showArtifact])
+  const openBrowserCard = useCallback((url: string) => { closeThread(); showBrowser(url) }, [closeThread, showBrowser])
   // A page published while the room is open comes up beside the chat on a wide
   // screen. Not on the phone, where the panel would cover what's being read,
   // and not for pages already there: only a card (or a republish's edit of
@@ -1858,7 +2072,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       const page = parseBrowserPage(c?.['com.construct.browser'])
       if (!artifact && !page) return
       handled.add(id)
-      if (!window.matchMedia(WIDE).matches) return
+      if (!panelOpensItselfRef.current) return
       if (artifact) showArtifact(artifact.url)
       else if (page) showBrowser(page.url)
     }
@@ -1882,13 +2096,30 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     setBrowserPage(storedPage(roomId))
     setArtifactsSeenAt(storedSeen(roomId))
   }
+  // Unless it has a home page: then the Browser tab on that page, beside the
+  // chat on a wide screen. Once per room visit and home page, so it also comes
+  // up when the room's state arrives after the room opened, or changes.
+  const homeKey = homePage ? `${roomId}\n${homePage.url}` : null
+  const [homeShown, setHomeShown] = useState<string | null>(null)
+  if (homeKey !== homeShown && (homeKey || artifactRoom !== roomId)) {
+    setHomeShown(homeKey)
+    if (homeKey) {
+      const entry = roomEntry(homePage, storedPage(roomId), panelOpensItself)
+      setSidebarTab(entry.tab)
+      setBrowserPage(entry.page)
+      if (entry.open !== undefined) setShowSidebar(entry.open)
+    }
+  }
   const jumpToMessage = (eventId: string) => {
     const row = messagesRef.current?.querySelector(`[data-event-id="${window.CSS.escape(eventId)}"]`)
     if (!row) { showToast('Not in the loaded part of the chat'); return }
-    // On the phone the sheet covers the chat; get out of the way first.
-    if (!window.matchMedia(WIDE).matches) setShowSidebar(false)
+    // Over the chat, the panel covers it; get out of the way first.
+    if (!panelBeside) setShowSidebar(false)
     row.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
+  const jumpToMessageRef = useRef(jumpToMessage)
+  jumpToMessageRef.current = jumpToMessage
+  const jumpToQuoted = useCallback((eventId: string) => jumpToMessageRef.current(eventId), [])
 
   const footerError = sendError || dictationError || pinError
   const dismissFooterError = () => {
@@ -1897,16 +2128,56 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
     clearDictationError()
   }
 
+  // Tapping the model in the side panel asks the room's bot for its picker,
+  // which drops down from it. Agent rooms answer !model; Hermes rooms use
+  // !switch, since v0.21 rewrites !model there into upstream's reaction picker.
+  const toggleModelMenu = () => {
+    if (showModelMenu) { closeModelMenu(); return }
+    const agent = isAgentRoom(client, roomId)
+    const listed = agent ? agentRoomModels(client, roomId) : []
+    if (listed.length) { setModelMenuOptions(listed.map((id) => `!model ${id}`)); return }
+    // No list in state (Hermes, or a room the bot has not backfilled yet):
+    // ask the bot for its picker.
+    const command = agent ? '!model' : '!switch'
+    setModelMenuRequest(command)
+    void sendMessage(command, { follow: false })
+  }
+  const roomDetails = (
+    <RoomDetails
+      model={shownModel}
+      topic={roomTopic}
+      onModel={toggleModelMenu}
+      menu={showModelMenu && (
+        <ModelMenu
+          current={shownModel}
+          options={modelMenuOptions ?? modelPicker?.options ?? []}
+          loading={!modelMenuOptions && modelMenuLoading}
+          onPick={(option) => {
+            closeModelMenu()
+            // The agent bot switches as soon as it reads the command, so the
+            // panel need not wait for its confirmation.
+            const picked = /^!model\s+(\S+)$/.exec(option)?.[1]
+            if (picked && modelMenuOptions) {
+              setCurrentModel(picked)
+              setRoomModel(roomId, picked)
+            }
+            void sendMessage(option, { follow: false })
+          }}
+          onClose={closeModelMenu}
+        />
+      )}
+    />
+  )
+
   // The chat and its side panel share a row, so the chat column narrows
   // rather than being covered. (The chat-view below keeps its old indent.)
   return (
-    <ArtifactOpenContext.Provider value={showArtifact}>
-    <BrowserOpenContext.Provider value={showBrowser}>
-    <div className="chat-shell">
+    <ArtifactOpenContext.Provider value={openArtifactCard}>
+    <BrowserOpenContext.Provider value={openBrowserCard}>
+    <div className={`chat-shell${panelFloats ? ' chat-shell--panel-floats' : ''}`}>
     <div
-      className={`chat-view${pageShown ? ' chat-view--page' : ''}`}
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
+      className={`chat-view${pageShown ? ' chat-view--page' : ''}${pageOwnInput ? ' chat-view--own-input' : ''}`}
+      {...edgeSwipes}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
@@ -1921,67 +2192,36 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
       )}
       <div className="chat-header">
         <div className="chat-header-inner">
-          <button className="back" onClick={onBack}>←</button>
+          <button className="back" onClick={showRooms} aria-label="Rooms" aria-description={needsYouElsewhere && 'Another agent needs you'}>
+            ←
+            {needsYouElsewhere && <span className={`needs-you-dot needs-you-dot--${needsYouElsewhere}`} aria-hidden />}
+          </button>
+          {paneIndex !== undefined && (
+            <span className="pane-key" title={`${MOD_KEY}${paneIndex + 1} focuses this pane`}>{MOD_KEY === '⌘' ? '⌘' : 'Ctrl '}{paneIndex + 1}</span>
+          )}
           {roomAvatarUrl
             ? <img className="chat-avatar" src={roomAvatarUrl} alt="" />
             : <div className="chat-avatar chat-avatar-fallback">{roomName.slice(0, 1).toUpperCase()}</div>}
           <div className="chat-header-info" onClick={() => setShowEditor(true)} style={{ cursor: 'pointer' }}>
-            <span className="chat-title">{roomName}</span>
+            {paneIndex !== undefined ? (
+              <span className="chat-title-row">
+                <span className={`pane-status-dot pane-status-dot--${paneStatus?.kind ?? 'idle'}`} aria-hidden />
+                <span className="chat-title">{roomName}</span>
+                {paneStatus && paneStatus.kind !== 'idle' && (
+                  <span className={`pane-status pane-status--${paneStatus.kind}`}>{agentStatusLabel(paneStatus)}</span>
+                )}
+              </span>
+            ) : (
+              <span className="chat-title">{roomName}</span>
+            )}
             {/* The activity row above the composer says this better when it's
                 up; don't repeat it in the header. */}
-            <span className={`chat-subtitle${typingUsers.length > 0 && !agentActivity ? ' chat-subtitle--thinking' : ''}`}>
-              {typingUsers.length > 0 && !agentActivity
-                ? `${roomAgents.multi ? typingUsers.join(' & ') : (bot?.name ?? 'Bot')} is thinking…`
-                : (roomTopic || (bot?.name ?? null))}
-            </span>
+            {typingUsers.length > 0 && !agentActivity && (
+              <span className="chat-subtitle chat-subtitle--thinking">
+                {`${roomAgents.multi ? typingUsers.join(' & ') : (bot?.name ?? 'Bot')} is thinking…`}
+              </span>
+            )}
           </div>
-          {/* Tapping the chip asks the room's bot for its model picker, which
-              drops down from the chip. Agent rooms answer !model; Hermes rooms
-              use !switch, since v0.21 rewrites !model there into upstream's
-              reaction picker. */}
-          {shownModel && (
-            <div className="model-menu-anchor">
-              <button
-                type="button"
-                className={`chat-header-model${showModelMenu ? ' chat-header-model--open' : ''}`}
-                title={`Model: ${shownModel} — tap to switch`}
-                aria-haspopup="menu"
-                aria-expanded={showModelMenu}
-                onClick={() => {
-                  if (showModelMenu) { closeModelMenu(); return }
-                  const agent = isAgentRoom(client, roomId)
-                  const listed = agent ? agentRoomModels(client, roomId) : []
-                  if (listed.length) { setModelMenuOptions(listed.map((id) => `!model ${id}`)); return }
-                  // No list in state (Hermes, or a room the bot has not
-                  // backfilled yet): ask the bot for its picker.
-                  const command = agent ? '!model' : '!switch'
-                  setModelMenuRequest(command)
-                  void sendMessage(command, { follow: false })
-                }}
-              >
-                {formatModel(shownModel)}
-              </button>
-              {showModelMenu && (
-                <ModelMenu
-                  current={shownModel}
-                  options={modelMenuOptions ?? modelPicker?.options ?? []}
-                  loading={!modelMenuOptions && modelMenuLoading}
-                  onPick={(option) => {
-                    closeModelMenu()
-                    // The agent bot switches as soon as it reads the command,
-                    // so the chip need not wait for its confirmation.
-                    const picked = /^!model\s+(\S+)$/.exec(option)?.[1]
-                    if (picked && modelMenuOptions) {
-                      setCurrentModel(picked)
-                      setRoomModel(roomId, picked)
-                    }
-                    void sendMessage(option, { follow: false })
-                  }}
-                  onClose={closeModelMenu}
-                />
-              )}
-            </div>
-          )}
           {pinnedEventIds.length > 0 && (
             <button
               type="button"
@@ -2005,11 +2245,33 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
             aria-pressed={showSidebar}
             aria-label={showSidebar ? 'Hide side panel' : unseenArtifacts ? 'Show side panel, new artifacts' : 'Show side panel'}
             title={unseenArtifacts ? 'Side panel · new artifacts' : 'Side panel'}
-            onClick={() => toggleSidebar(!showSidebar)}
+            onClick={() => { if (thread) { closeThread(); toggleSidebar(true) } else toggleSidebar(!showSidebar) }}
           >
             <span className="material-symbols-outlined" aria-hidden>side_navigation</span>
           </button>
           {viewKind && <RoomViewToggle showPage={showPage} onChange={setShowPage} />}
+          {paneIndex !== undefined && (
+            <>
+              <button
+                type="button"
+                className="pane-btn"
+                aria-label="Maximize pane"
+                title="Maximize (close the other pane)"
+                onClick={() => onPaneMaximize?.(roomId)}
+              >
+                <span className="material-symbols-outlined" aria-hidden>open_in_full</span>
+              </button>
+              <button
+                type="button"
+                className="pane-btn"
+                aria-label="Close pane"
+                title={`Close pane (${MOD_KEY === '⌘' ? '⌘' : 'Ctrl+'}W)`}
+                onClick={() => onPaneClose?.(roomId)}
+              >
+                <span className="material-symbols-outlined" aria-hidden>close</span>
+              </button>
+            </>
+          )}
         </div>
         {isClaudeRoom && planUsage && (
           <HeaderUsageBar window={planUsage.session} fetchedAt={planUsage.fetchedAt} label="Claude session usage" />
@@ -2019,8 +2281,26 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
         )}
       </div>
 
-      {viewKind && showPage && <RoomPage kind={viewKind} client={client} roomId={roomId} />}
+      {viewKind && showPage && (
+        <RoomPage
+          kind={viewKind}
+          client={client}
+          roomId={roomId}
+          typing={thinking}
+          onTalk={() => { stopDictation(); setVoiceCtx(createVoiceAudioContext()) }}
+        />
+      )}
 
+      {voiceCtx && (
+        <VoiceMode
+          client={client}
+          roomId={roomId}
+          roomName={roomName}
+          audioContext={voiceCtx}
+          onClose={() => setVoiceCtx(null)}
+          endCloses={viewKind === 'jane'}
+        />
+      )}
       {showEditor &&<RoomEditor roomId={roomId} onClose={() => { setShowEditor(false); loadPills(client, roomId).then(setPills) }} onLeave={() => { setShowEditor(false); onBack() }} />}
       {approvalDialog && (
         <div className="room-editor-overlay" onClick={() => setApprovalDialog(null)}>
@@ -2050,6 +2330,9 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
           onSelectText={selectMessageText}
           onTogglePin={togglePinById}
           onInspect={inspectMessage}
+          onReply={startReply}
+          onThread={openThread}
+          hasThread={!!threads.summary(sheetMsg.eventId)}
         />
       )}
 
@@ -2155,12 +2438,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
         className="messages"
         ref={messagesRef}
         onScroll={handleScroll}
-        onPointerDown={handleMessagesPointerDown}
-        onPointerMove={handleMessagesPointerMove}
-        onPointerUp={cancelLongPress}
-        onPointerCancel={cancelLongPress}
-        onClickCapture={handleMessagesClickCapture}
-        onContextMenu={handleMessagesContextMenu}
+        {...longPress}
         style={initializing ? { visibility: 'hidden' } : undefined}
       >
         <div className="messages-inner">
@@ -2170,92 +2448,37 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
             </div>
           )}
 
-          {((() => {
-            const { toolGroupId, collapsibleGroups } = toolGroups
-            return <>{visibleMessages.map((msg, i) => {
-            const showDateDivider = i === 0 || !sameDay(visibleMessages[i - 1].timestamp, msg.timestamp)
-            const imageUrl = msg.imageUrl ?? (msg.imageMxc ? imageUrls[msg.eventId] : undefined)
-            const fileUrl = msg.fileMxc ? imageUrls[msg.eventId] : undefined
-            const isTool = isBotToolProgress(msg)
-            const prev = i > 0 ? visibleMessages[i - 1] : null
-            const next = i + 1 < visibleMessages.length ? visibleMessages[i + 1] : null
-            const prevIsTool = !!(!showDateDivider && prev && isBotToolProgress(prev))
-            const nextIsTool = !!(next && isBotToolProgress(next) &&
-              sameDay(msg.timestamp, next.timestamp))
-            const canPin = !msg.isDecryptionFailure
-            // Only the row that starts a tool group renders a summary, so only
-            // that row needs one computed.
-            const groupId = toolGroupId[msg.eventId]
-            const isGroupStart = isTool && !prevIsTool
-            // The rest of the group is folded into that summary. Render no row
-            // at all: an empty row still draws its meta bar (fixed height, and a
-            // ⋯ on touch), so a bot that posts one event per tool call — the
-            // agent rooms do — left a stack of blank messages under the chip.
-            if (isTool && !isGroupStart) return null
-            const toolSummary = isGroupStart
-              ? summarizeToolLines(
-                  visibleMessages
-                    .filter(m => toolGroupId[m.eventId] === groupId)
-                    .flatMap(m => parseToolProgressMessage(m.body, m)),
-                )
-              : ''
-            const toolLive = isGroupStart && !collapsibleGroups.has(groupId)
-            return (
-              <MessageRow
-                key={msg.eventId}
-                msg={msg}
-                userId={userId}
-                showDateDivider={showDateDivider}
-                senderSwitch={!!(prev && !showDateDivider && (prev.isOwnMessage !== msg.isOwnMessage || prev.senderName !== msg.senderName))}
-                showPeerSender={!prev || showDateDivider || prev.senderName !== msg.senderName}
-                // Several agents in the room: each run of one agent's rows gets its
-                // avatar on the first row and an empty column after, so text lines up.
-                avatar={!roomAgents.multi || msg.isOwnMessage || msg.isPeerMessage
-                  ? 'none'
-                  : (!prev || showDateDivider || prev.isOwnMessage || prev.sender !== msg.sender) ? 'first' : 'spacer'}
-                avatarUrl={roomAgents.multi ? roomAgents.avatars[msg.sender] : undefined}
-                agentTint={roomAgents.multi && !msg.isOwnMessage && !msg.isPeerMessage ? roomAgents.tints[msg.sender] : undefined}
-                isTool={isTool}
-                prevIsTool={prevIsTool}
-                nextIsTool={nextIsTool}
-                canPin={canPin}
-                toolSummary={toolSummary}
-                toolLive={toolLive}
-                imageUrl={imageUrl}
-                fileUrl={fileUrl}
-                isPinned={pinnedEventIds.includes(msg.eventId)}
-                pinInFlight={pinInFlight}
-                selecting={selectingId === msg.eventId}
-                liveRun={groupId === liveToolGroupId ? agentRun : null}
-                botTyping={groupId === liveToolGroupId && typingUsers.length > 0}
-                onLiveChange={setAgentActivity}
-                onOpenToolDialog={openToolDialog}
-                onOpenLightbox={openLightbox}
-                onOpenApproval={setApprovalDialog}
-                formAnswer={msg.form ? formAnswers[msg.eventId] : undefined}
-                onSubmitForm={submitForm}
-                choiceOpen={choiceLists[msg.eventId]?.open}
-                choicePicked={choiceLists[msg.eventId]?.picked}
-                onPickChoice={pickChoice}
-                onRichClick={onBotRichTextClick}
-                onRichPointerDown={onBotRichTextPointerDown}
-                onReact={sendReaction}
-                onCopy={copyMessage}
-                onTogglePin={togglePinById}
-                onInspect={inspectMessage}
-              />
-            )
-            })}</>
-          })()) as React.ReactNode}
-          {/* A run with no tool history to hang off yet (thinking, or talking
-              between tools): its step still belongs at the end of the chat. */}
-          {agentRun && !liveToolGroupId && (
-            <div className="message other">
-              <div className="message-body">
-                <AgentActivityBar run={agentRun} botTyping={typingUsers.length > 0} onLiveChange={setAgentActivity} />
-              </div>
-            </div>
-          )}
+          <MessageRows
+            messages={visibleMessages}
+            messagesById={messagesById}
+            userId={userId}
+            roomAgents={roomAgents}
+            imageUrls={imageUrls}
+            pinnedIds={pinnedEventIds}
+            pinInFlight={pinInFlight}
+            selectingId={selectingId}
+            agentRun={agentRun}
+            botTyping={typingUsers.length > 0}
+            choiceLists={choiceLists}
+            choiceReplies={choiceReplies}
+            formAnswers={formAnswers}
+            onOpenTools={openTools}
+            threadSummary={threads.index.any ? threadSummary : undefined}
+            onOpenThread={openThread}
+            onLiveChange={setAgentActivity}
+            onOpenLightbox={openLightbox}
+            onOpenApproval={setApprovalDialog}
+            onSubmitForm={submitForm}
+            onPickChoice={pickChoice}
+            onRichClick={onBotRichTextClick}
+            onRichPointerDown={onBotRichTextPointerDown}
+            onReact={sendReaction}
+            onCopy={copyMessage}
+            onTogglePin={togglePinById}
+            onInspect={inspectMessage}
+            onReply={startReply}
+            onJumpTo={jumpToQuoted}
+          />
           <div ref={bottomRef} />
         </div>
       </div>
@@ -2342,7 +2565,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
             always={pendingApproval.always}
             session={pendingApproval.session}
             auto={pendingApproval.auto}
-            onAnswer={(label) => { void sendMessage(label) }}
+            onAnswer={(label) => sendMessage(label, { independent: true, extra: approvalAnswer(pendingApproval.msg.eventId) })}
             onView={() => viewApprovalCard(pendingApproval.msg)}
           />
         )}
@@ -2443,7 +2666,7 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
           </div>
         )}
 
-        {showDictation && dictating && (
+        {dictating && (
           <div className="dictation-voice-row" role="status" aria-live="polite">
             <span
               className={
@@ -2451,9 +2674,31 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
               }
               aria-hidden
             />
-            {dictationAutoSend
-              ? (userSpeaking ? 'Hearing' : 'Silence — auto-send on pause')
-              : (userSpeaking ? 'Hearing' : 'Silence')}
+            {userSpeaking ? 'Hearing you' : 'Listening'}
+          </div>
+        )}
+
+        {replyMsg && (
+          <div className="composer-reply">
+            <span className="material-symbols-outlined composer-reply-icon" aria-hidden>reply</span>
+            <button
+              type="button"
+              className="composer-reply-quote"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => jumpToQuoted(replyMsg.eventId)}
+            >
+              <span className="reply-quote-author">Replying to {quoteAuthor(replyMsg)}</span>
+              <span className="reply-quote-text">{quoteText(replyMsg)}</span>
+            </button>
+            <button
+              type="button"
+              className="composer-attachment-remove"
+              aria-label="Cancel reply"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={clearReply}
+            >
+              <span className="material-symbols-outlined" aria-hidden>close</span>
+            </button>
           </div>
         )}
 
@@ -2549,23 +2794,19 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
           <textarea
             ref={textareaRef}
             rows={1}
-            value={input}
+            defaultValue={draft.get()}
             onChange={(e) => {
-              setInput(e.target.value)
-              e.target.style.height = 'auto'
-              // Where CSS sizes the field itself (field-sizing, on the Mac),
-              // leave it: scrollHeight is rounded, and under the Mac's page
-              // zoom that left the box a fraction off and the text jittering.
-              if (!composerSizesItself()) e.target.style.height = `${e.target.scrollHeight}px`
+              draft.set(e.target.value)
+              sizeComposer(e.target)
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder={pageShown ? ROOM_VIEW_COMPOSER_HINT[viewKind] : 'Message…'}
+            placeholder={pageShown ? ROOM_VIEW_COMPOSER_HINT[viewKind] : paneIndex !== undefined && !isFocused && !panelFloats ? `Click or ${MOD_KEY === '⌘' ? '⌘' : 'Ctrl+'}${paneIndex + 1} to focus` : 'Message…'}
             enterKeyHint="enter"
             readOnly={dictating}
             aria-readonly={dictating || undefined}
           />
-          {showDictation && !input.trim() && (
+          {dictationSupported && (
             <button
               type="button"
               className={
@@ -2573,43 +2814,18 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
                   ? `dictation-btn dictation-btn--on${userSpeaking ? ' dictation-btn--hearing' : ''}`
                   : 'dictation-btn'
               }
-              onClick={() => {
-                clearDictationError()
-                hapticTick()
-                if (dictating) {
-                  stopDictation()
-                } else {
-                  if (!dictationSupported) {
-                    setSendError('Dictation is not available in this browser.')
-                    setTimeout(() => setSendError(''), 4000)
-                    return
-                  }
-                  startDictation(input, dictationAutoSend ? { autoSend: true } : undefined)
-                }
-              }}
+              onClick={toggleDictation}
               disabled={sending}
-              title={
-                dictating
-                  ? 'Stop dictation'
-                  : dictationAutoSend
-                    ? 'Dictate — auto-send after you pause (toggle in Settings)'
-                    : 'Dictate — send with Send button (enable auto-send in Settings)'
-              }
-              aria-label={
-                dictating
-                  ? 'Stop dictation'
-                  : dictationAutoSend
-                    ? 'Start dictation with auto-send when done talking'
-                    : 'Start dictation; send manually with Send'
-              }
+              title={dictating ? 'Stop dictation' : 'Dictate'}
+              aria-label={dictating ? 'Stop dictation' : 'Dictate'}
             >
               <span className="material-icons" aria-hidden>
                 {dictating ? 'stop' : 'mic'}
               </span>
             </button>
           )}
-          {(input.trim() || pending || !showDictation) && (
-            <button className="send-btn" onClick={() => sendComposer(input)} disabled={sending || (!input.trim() && !pending)}>
+          {(hasText || pending || !hidesEmptySend) && (
+            <button className="send-btn" onClick={() => sendComposer(draft.get())} disabled={sending || (!hasText && !pending)}>
               {sending ? '…' : <><span className="send-btn-label">Send</span><span className="send-btn-icon">↑</span></>}
             </button>
           )}
@@ -2617,7 +2833,37 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
         </div>
       </div>
     </div>
-    {roomMedia && (
+    {thread ? (
+      <ThreadPanel
+        key={thread}
+        client={client}
+        roomId={roomId}
+        userId={userId}
+        rootId={thread}
+        threads={threads}
+        version={threadsVersion}
+        isActive={isActive}
+        bodyRef={threadBodyRef}
+        roomAgents={roomAgents}
+        imageUrls={imageUrls}
+        onMedia={resolveMedia}
+        pinnedIds={pinnedEventIds}
+        pinInFlight={pinInFlight}
+        selectingId={selectingId}
+        botTyping={typingUsers.length > 0}
+        onClose={closeThread}
+        onOpenTools={openTools}
+        onOpenLightbox={openLightbox}
+        onOpenApproval={setApprovalDialog}
+        onRichClick={onBotRichTextClick}
+        onRichPointerDown={onBotRichTextPointerDown}
+        onReact={sendReaction}
+        onCopy={copyMessage}
+        onSelectText={selectMessageText}
+        onTogglePin={togglePinById}
+        onInspect={inspectMessage}
+      />
+    ) : roomMedia && (
       <RoomSidebar
         // Per room, so the Browser tab's history doesn't carry over.
         key={roomId}
@@ -2639,6 +2885,8 @@ function ChatView({ roomId, isActive, roomName, config, userId, onBack, dictatio
         onBrowserUrl={changeBrowserPage}
         roomId={roomId}
         overview={roomOverview}
+        details={roomDetails}
+        active={isActive}
       />
     )}
     </div>

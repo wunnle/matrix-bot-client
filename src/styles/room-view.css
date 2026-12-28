@@ -71,3 +71,6 @@
   max-width: 760px;
   margin: 0 auto;
 }
+
+/* A page with its own input (the Jane screen, BEN-400): no composer or peek under it. */
+.chat-view--own-input > .chat-footer { display: none !important; }

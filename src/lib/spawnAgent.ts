@@ -98,6 +98,8 @@ export async function spawnAgentRoom(
   // The bot names the room from it, posts it as the room's first message and
   // starts on it, so nothing here depends on catching the invite in time.
   prompt: string | null = null,
+  // A SPAWN_SCOPES id; only Claude rooms have scopes.
+  scope: string = 'personal',
 ): Promise<string> {
   // Subscribed before the send, not after: the bot can invite faster than the
   // send's own round trip returns, and an invite that lands first is missed.
@@ -116,7 +118,7 @@ export async function spawnAgentRoom(
   try {
     await client.sendMessage(hostRoomId, {
       msgtype: 'm.text',
-      body: spawnCommand(provider),
+      body: spawnCommand(provider, scope),
       ...(prompt ? { 'com.construct.spawn': { prompt } } : {}),
     } as never)
   } catch (e) {

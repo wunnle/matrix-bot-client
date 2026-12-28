@@ -47,7 +47,19 @@ function privilegedCreators(room: sdk.Room): string[] {
   const extra = Array.isArray(content.additional_creators) ? content.additional_creators : []
   // A room Sinan created himself is owned by whichever bot he gave the top
   // listed level, as before; his own messages never render as peers anyway.
+  //
+  // A creator who isn't joined doesn't count either. The Colonist room was
+  // created by Sinan's old @sinan account, which has since left; it isn't
+  // room.myUserId (@wunnle), so it became the only "owner" and Colonist, at
+  // 100, rendered as a quoted guest in its own room. With lazy-loaded members
+  // an unknown membership also drops the creator, which just falls back to
+  // the power-level ranking — a bot that created its room is always loaded
+  // because it sends messages there.
   return [create.getSender(), ...extra].filter(
-    (id): id is string => typeof id === 'string' && id.length > 0 && id !== room.myUserId,
+    (id): id is string =>
+      typeof id === 'string' &&
+      id.length > 0 &&
+      id !== room.myUserId &&
+      room.getMember(id)?.membership === 'join',
   )
 }

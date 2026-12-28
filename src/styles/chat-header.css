@@ -37,7 +37,7 @@
   margin: 0 auto;
 }
 
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .chat-header-inner { max-width: var(--chat-desktop-width); }
 }
 
@@ -68,22 +68,7 @@
   overflow: hidden;
 }
 
-.chat-header-model {
-  display: block;
-  max-width: 100%;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: var(--bg-active);
-}
-.chat-header-model--open { background: var(--accent); color: #fff; }
-
-/* The chip's model dropdown. */
+/* The model dropdown (RoomDetails). */
 .model-menu-anchor {
   position: relative;
   flex-shrink: 0;
@@ -94,7 +79,7 @@
   inset: 0;
   z-index: 40;
 }
-/* Liquid glass (.glass) over the timeline. It grows out of the chip with a
+/* Liquid glass (.glass) over the timeline. It grows out of the button with a
    little overshoot, and the items follow it in, one after another. */
 .model-menu {
   position: absolute;
@@ -163,6 +148,7 @@
 .chat-subtitle--thinking { color: var(--accent); }
 
 .back {
+  position: relative;
   color: var(--text-muted);
   font-size: 18px;
   padding: 4px 6px;
@@ -172,11 +158,27 @@
   display: none;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 700px) {
   .back { display: block; }
+  /* The header reaches the window's left edge here, where iPadOS puts its
+     window buttons. Set natively (MainViewController). */
+  .chat-header { padding-left: max(20px, var(--window-controls-left, 0px)); }
 }
 
+.room-list-away .back { display: block; }
+.room-list-away .chat-header { padding-left: max(20px, var(--window-controls-left, 0px)); }
+/* In a split the list is back beyond the first pane only. */
+.room-list-away .pane:not([data-pane="0"]) .back { display: none; }
+.room-list-away .pane:not([data-pane="0"]) .chat-header { padding-left: 20px; }
+
 .back:hover { color: var(--text); }
+/* Cut out of the arrow by a ring, like the badges on the room list. */
+.back .needs-you-dot {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  box-shadow: 0 0 0 2px var(--bg);
+}
 
 .chat-title {
   font-weight: 600;
@@ -253,7 +255,7 @@
   padding: 0 16px 12px;
 }
 
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .pinned-strip { max-width: var(--chat-desktop-width); }
   .pinned-toggle { padding: 1px 0; }
   .pinned-strip-inner { padding: 0 0 12px; }

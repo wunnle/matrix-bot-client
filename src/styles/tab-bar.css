@@ -68,7 +68,7 @@
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: var(--text);
+  color: rgba(235, 235, 245, 0.55);
   font: inherit;
   font-size: 10px;
   font-weight: 600;

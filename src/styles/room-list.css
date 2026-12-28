@@ -21,12 +21,84 @@
   flex-direction: column;
 }
 
+.room-list-content {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
 .room-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
   padding: 12px;
 }
+
+/* Small screens (ONE_COLUMN_QUERY). */
+@media (max-width: 700px) {
+  /* Search sits above the rooms until you pull down (useTuckedSearch). A short
+     list still needs the room to scroll past it, and a half pull settles one
+     way or the other. */
+  .room-list-body { scroll-snap-type: y proximity; }
+  .room-list-content {
+    min-height: calc(100% + 10px);
+    padding-top: 6px;
+    scroll-snap-align: start;
+  }
+  .room-list-body > .room-search { scroll-snap-align: start; scroll-margin-top: 14px; }
+}
+
+/* Small or short screens (ROOMS_IN_A_ROW_QUERY), an iPad mini on its side
+   included: one row that scrolls sideways, so the agents below start near the
+   top. The width leaves part of the next tile showing on a phone. */
+@media (max-width: 700px), (max-height: 800px) {
+  .room-grid {
+    display: flex;
+    gap: 2px;
+    padding: 8px 10px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    flex-shrink: 0;
+  }
+  .room-grid::-webkit-scrollbar { display: none; }
+  .room-grid > * { flex: 0 0 68px; width: 68px; }
+  .room-grid .room-card { gap: 5px; padding: 6px 2px; }
+  .room-grid .room-card-avatar { width: 54px; height: 54px; }
+  .room-grid .room-card-avatar, .room-grid .room-card-avatar img { border-radius: 16px; }
+  .room-grid .room-card-name { font-size: 11.5px; }
+}
+
+/* Around the tiles, for the arrows pointing at badges scrolled out of sight
+   (RoomStrip). Centred on the avatars: 8px row + 6px tile padding + half of 54. */
+.room-strip { position: relative; flex-shrink: 0; min-width: 0; }
+.room-strip-arrow {
+  position: absolute;
+  top: 24px;
+  z-index: 2;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  /* A step above the letter tiles it floats over. */
+  background: color-mix(in srgb, var(--bg-active) 86%, #fff);
+  box-shadow: 0 0 0 1px var(--border), 0 2px 10px rgba(0, 0, 0, 0.55);
+  color: var(--text-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+/* A finger's worth of target around the small disc. */
+.room-strip-arrow::after { content: ''; position: absolute; inset: -5px; }
+.room-strip-arrow:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.room-strip-arrow--left { left: 6px; }
+.room-strip-arrow--right { right: 6px; }
+.room-strip-arrow .room-card-badge { top: -9px; }
+.room-strip-arrow .room-card-badge--unread { top: -2px; right: -2px; }
+.room-strip-arrow--left .room-card-badge { right: auto; left: -5px; }
+.room-strip-arrow--left .room-card-badge--unread { left: -2px; }
 
 /* An invite is the room tile it will become, faded until accepted. */
 .room-card--invite { opacity: 0.45; }
@@ -49,8 +121,6 @@
 .room-card--spawn .room-card-avatar {
   border: 1px dashed var(--text-faint);
   background: transparent;
-  /* Nothing to drag here, so let a touch on it scroll the grid. */
-  touch-action: auto;
 }
 
 @media (hover: hover) {
@@ -96,10 +166,8 @@
   font-weight: 700;
   color: var(--text-muted);
   overflow: visible;
-  /* drag handle: touch-action:none lets @dnd-kit capture the touch
-     before the browser steals it for scrolling. Applied here only
-     so the card-name area can still initiate list scrolling. */
-  touch-action: none;
+  /* Scrolls like the rest of the list; holding still picks it up. */
+  touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
   /* iOS otherwise offers its image callout ("Zoom in on image", save, copy)
@@ -130,7 +198,7 @@
 .room-card.active .room-card-avatar:has(img) { background: transparent; }
 
 /* The tile's one badge, iOS-style: cut out of the icon by a ring of the grid's
-   background. A bare dot for unread; a glyph on a state colour for the agent. */
+   background. A bare dot for unread; a coloured icon for anything more specific. */
 .room-card-badge {
   --badge-color: var(--accent);
   position: absolute;
@@ -140,11 +208,11 @@
   height: 22px;
   border-radius: 50%;
   background: var(--badge-color);
-  box-shadow: 0 0 0 2.5px var(--bg-surface);
+  box-shadow: 0 0 0 2.5px var(--bg-sidebar);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--badge-ink, #fff);
 }
 .room-card-badge--unread {
   top: -3px;
@@ -152,19 +220,27 @@
   width: 12px;
   height: 12px;
 }
-.room-card-badge .material-symbols-outlined {
-  font-size: 15px;
-  line-height: 1;
-  font-variation-settings: 'opsz' 20, 'wght' 400, 'FILL' 1, 'GRAD' 0;
+.room-card-badge svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.room-card-badge--working { --badge-color: var(--agent-working); }
-.room-card-badge--approval { --badge-color: var(--agent-approval); }
-.room-card-badge--question { --badge-color: var(--agent-question); }
-.room-card-badge--blocked { --badge-color: var(--agent-blocked); }
+/* A light disc tinted with the state's colour, the icon in the colour itself:
+   solid discs fought with the avatars. */
+.room-card-badge--working { --badge-color: #d3e6ff; --badge-ink: #0a62c4; }
+.room-card-badge--approval { --badge-color: #ffe3c2; --badge-ink: #a34f00; }
+.room-card-badge--question { --badge-color: #d0f2da; --badge-ink: #11713a; }
+.room-card-badge--blocked,
+.room-card-badge--important { --badge-color: #ffd9d6; --badge-ink: #c02626; }
+.room-card-badge--update { --badge-color: #e2e2ee; --badge-ink: #55556f; }
 .room-card-badge-spinner {
   width: 12px;
   height: 12px;
-  border: 2px solid #fff;
+  border: 2px solid currentColor;
   border-top-color: transparent;
   border-radius: 50%;
   animation: room-card-badge-spin 0.9s linear infinite;
@@ -205,6 +281,48 @@
   text-transform: uppercase;
   color: var(--text-muted);
 }
+/* "Agents" with its scope tabs (Personal | Colonist) on the same line. */
+.room-rows-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.agent-scope-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--bg-hover);
+}
+.agent-scope-tab {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-muted);
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.agent-scope-tab:hover { color: var(--text); }
+.agent-scope-tab.is-active {
+  background: var(--bg-input);
+  color: var(--text-strong);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+/* An agent out of sight (the other tab, another room) is paused on you. */
+.needs-you-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--agent-approval);
+}
+.needs-you-dot--question { background: var(--agent-question); }
+.agent-scope-tab .needs-you-dot {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: 1px;
+}
 .room-rows-toggle {
   display: flex;
   align-items: center;
@@ -229,7 +347,12 @@
   border-radius: 16px;
   text-align: left;
   transition: background 0.1s;
+  /* Holding a row picks it up, so it must not select its text instead. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
+.room-row--lifted { opacity: 0.5; }
 /* Child agent tree lines. A row's avatar centre sits 28px in (8px padding +
    half the 40px avatar), so a parent's line runs down x = 28px of its row,
    which is one indent left of that inside its child's row. Every segment

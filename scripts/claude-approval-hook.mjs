@@ -10,8 +10,8 @@ import * as fs from 'node:fs'
 import * as http from 'node:http'
 import * as path from 'node:path'
 import {
-  AUTO_ALLOW, PATH_SCOPED, SAFE_SKILLS, artifactIsSafe, bashIsSafe, commandWords, isPreapprovedWrite,
-  isSandboxPath, linksToSecret, stripHeredocs, toolReadsSecret,
+  AUTO_ALLOW, PATH_SCOPED, SAFE_SKILLS, agentIsSafe, artifactIsSafe, bashIsSafe, commandWords, isPreapprovedWrite,
+  isSandboxPath, linksToSecret, mcpIsReadOnly, stripHeredocs, toolReadsSecret,
 } from './approval-rules.mjs'
 
 const BROKER_URL = process.env.AGENT_APPROVAL_URL ?? 'http://127.0.0.1:8787/approve'
@@ -125,12 +125,20 @@ if (AUTO_ALLOW.has(toolName) && !toolReadsSecret(toolName, toolInput, cwd) && !l
   decide('allow', 'Read-only tool.')
 }
 
+if (mcpIsReadOnly(toolName)) {
+  decide('allow', 'Read-only MCP tool of an isolated scope.')
+}
+
 if (toolName === 'Artifact' && artifactIsSafe(toolInput, cwd)) {
   decide('allow', 'Artifact publish to the user\'s own claude.ai, private by default.')
 }
 
 if (toolName === 'Skill' && SAFE_SKILLS.has(toolInput.skill)) {
   decide('allow', `Pre-approved skill: ${toolInput.skill}.`)
+}
+
+if (toolName === 'Agent' && agentIsSafe(toolInput)) {
+  decide('allow', `Read-only subagent: ${toolInput.subagent_type}.`)
 }
 
 const writeTarget = PATH_SCOPED.has(toolName)
@@ -195,7 +203,17 @@ try {
       target: writeTarget,
       // Set only when a subagent made the call, so the card can say whose it is.
       agentType: typeof payload.agent_type === 'string' ? payload.agent_type : undefined,
-  }), TIMEOUT_MS)
+      // Bash calls carry the model's own one-line account of the command; the
+      // card leads with it so a long command can be skimmed. A label, not proof:
+      // the command itself is still what gets approved and still on the card.
+      description: toolName === 'Bash' && typeof toolInput.description === 'string'
+        ? toolInput.description
+        : undefined,
+  // The broker always answers itself ("Timed out waiting for approval." after
+  // TIMEOUT_MS on screen), so this socket deadline only guards against a dead
+  // broker. It covers a full queue of cards ahead of this one and stays under
+  // the hook timeout set in providers/claude.mjs.
+  }), TIMEOUT_MS * 7)
 } catch (e) {
   decide('deny', `Could not reach the approval broker (${e.message}). Denied by default.`)
 }

@@ -59,7 +59,7 @@
   margin-right: auto;
 }
 
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .chat-footer > * {
     max-width: var(--chat-desktop-width);
   }
@@ -174,7 +174,7 @@
   border: none;
   border-radius: 8px;
   background: var(--accent);
-  color: var(--bg);
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;

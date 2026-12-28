@@ -28,17 +28,39 @@ import { spawn } from 'node:child_process'
 
 // Short names accepted in !spawn / !model, mapped to the exact CLI model ids.
 const MODELS = {
-  opus: 'claude-opus-5-5',
+  opus: 'claude-opus-5-6',
   sonnet: 'claude-sonnet-5',
   haiku: 'claude-haiku-4-5',
   fable: 'claude-fable-5-1',
 }
 
 const HOOK_PATH = path.join(import.meta.dirname, '..', 'claude-approval-hook.mjs')
+// Claude Code kills a hook after 600 s by default, which was exactly the
+// approval timeout. On that kill it falls back to its own permission check and
+// hands the agent *that* check's reason ("Tilde in assignment value"), so the
+// agent rewrote the command to dodge a problem that wasn't there and asked
+// again. The hook must outlive the broker: up to five queued cards ahead of
+// this one, each with its own clock, plus a minute of slack.
+const APPROVAL_MS = Number(process.env.AGENT_APPROVAL_TIMEOUT_MS ?? 10 * 60 * 1000)
+export const HOOK_TIMEOUT_S = Math.ceil((APPROVAL_MS * 7 + 120_000) / 1000)
+// A repo with a `.construct-scope` file is an isolated scope (BEN-389).
+export function isIsolatedScope(cwd) {
+  try { return !!cwd && fs.existsSync(path.join(cwd, '.construct-scope')) } catch { return false }
+}
+// The scope's id is the file's first line ("colonist"); Construct files the
+// room under a tab of that name. Null for a personal room.
+export function scopeOf(cwd) {
+  if (!isIsolatedScope(cwd)) return null
+  try {
+    const id = fs.readFileSync(path.join(cwd, '.construct-scope'), 'utf8').split('\n')[0].trim().toLowerCase()
+    return /^[a-z0-9-]{1,32}$/.test(id) ? id : null
+  } catch { return null }
+}
+
 const APPROVAL_SETTINGS = JSON.stringify({
   hooks: {
     PreToolUse: [
-      { matcher: '*', hooks: [{ type: 'command', command: `node ${HOOK_PATH}` }] },
+      { matcher: '*', hooks: [{ type: 'command', command: `node ${HOOK_PATH}`, timeout: HOOK_TIMEOUT_S }] },
     ],
   },
   // Every listed skill's description rides along in each room session. These
@@ -395,6 +417,10 @@ export const claude = {
       '--settings', APPROVAL_SETTINGS,
     ]
     if (family) args.push('--mcp-config', JSON.stringify({mcpServers:{agent_rooms:{command:process.execPath,args:[path.join(import.meta.dirname, '..', 'agent-family-mcp.mjs')]}}}))
+    // An isolated scope gets none of ~/.claude: no global CLAUDE.md, skills,
+    // hooks or allow rules. The approval hook still applies, since it comes in
+    // through --settings, and so do the room instructions.
+    if (isIsolatedScope(cwd)) args.push('--setting-sources', 'project,local')
     if (sessionId) args.push('--resume', sessionId)
     // One combined flag: repeating --append-system-prompt only keeps the last.
     if (instructions.length) args.push('--append-system-prompt', instructions.join('\n\n'))

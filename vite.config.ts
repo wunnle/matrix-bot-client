@@ -29,6 +29,7 @@ export default defineConfig({
     exclude: ['@matrix-org/matrix-sdk-crypto-wasm'],
   },
   server: {
+    allowedHosts: ['.ts.net'],
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',
       'Cross-Origin-Embedder-Policy': 'require-corp',

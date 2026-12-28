@@ -28,7 +28,7 @@ globalThis.fetch = async (url, init = {}) => {
   throw new Error('offline in tests')
 }
 
-const { apnsPayloadFor, webPushPayloadFor, suppressReason, stripMarkdown, parseActions, deliver } =
+const { apnsPayloadFor, webPushPayloadFor, suppressReason, stripMarkdown, parseActions, deliver, noticeFor } =
   await import('../api/_push.js')
 const { mutedByRules } = await import('../api/_bot-push.js')
 const { default: gateway } = await import('../api/matrix-push.js')
@@ -60,8 +60,29 @@ assert.equal(human.aps.alert.subtitle, 'Colonist Bot')
 assert.deepEqual(webPushPayloadFor(n, null), {
   title: 'Colonist Bot', body: 'Deploy is green for snake_case_id.\n\nShip it?', roomId: '!r:matrix.org', icon: null, unread: null,
 })
+// A reply in a thread says which, so a tap opens it; other messages, replies
+// included, carry nothing new.
+{
+  const inThread = { ...n, content: { ...content, 'm.relates_to': { rel_type: 'm.thread', event_id: '$card', is_falling_back: true, 'm.in_reply_to': { event_id: '$card' } } } }
+  assert.equal(apnsPayloadFor(inThread, null).threadId, '$card')
+  assert.equal(webPushPayloadFor(inThread, null).threadId, '$card')
+  const reply = { ...n, content: { ...content, 'm.relates_to': { 'm.in_reply_to': { event_id: '$card' } } } }
+  assert.ok(!('threadId' in apnsPayloadFor(reply, null)) && !('threadId' in p))
+}
 assert.equal(stripMarkdown('5 * 3 = 15 and 2 * 4'), '5 * 3 = 15 and 2 * 4')
 assert.deepEqual(parseActions('see [[label]]').actions, [])
+
+// ── The "What's new" widget's badge ───────────────────────────────────────
+assert.ok(!('notice' in p), 'agent rooms stay off the widget')
+assert.equal(human.notice, 'question')
+assert.equal(human.noticeOpen, undefined, 'quick answers clear once read')
+assert.deepEqual(noticeFor({ body: 'Backup failed', 'com.construct.notice': 'important' }), { notice: 'important' })
+assert.deepEqual(noticeFor({ body: 'Friday?', 'com.construct.notice': 'question' }), { notice: 'question', noticeOpen: true })
+assert.deepEqual(noticeFor({ body: 'Hi', 'com.construct.notice': 'urgent' }), { notice: 'unread' })
+assert.deepEqual(noticeFor({ body: 'Pick a model [[!model]]' }), { notice: 'unread' })
+assert.deepEqual(noticeFor({ body: 'See [[Colonist]] for more.' }), { notice: 'unread' })
+assert.deepEqual(noticeFor({ body: '```form\n{"question":"Which?","options":["A","B"]}\n```' }),
+  { notice: 'question', noticeOpen: true, noticeText: 'Which?' })
 
 // ── What never notifies ───────────────────────────────────────────────────
 assert.equal(suppressReason(content), null)
@@ -142,5 +163,55 @@ fake.rules.global.override = []
 
 fake.pushers = []
 assert.equal((await bot('$enc')).body.reason, 'no devices')
+
+// Lobby experts' pushes show their own room's picture, not the shared room's.
+{
+  const { senderAvatarRooms, resolveRoomAvatarMxc } = await import('../api/_push.js')
+  assert.deepEqual([...senderAvatarRooms(' @a:hs=!ra:hs , junk,@b:hs=!rb:hs')], [['@a:hs', '!ra:hs'], ['@b:hs', '!rb:hs']])
+  assert.equal(senderAvatarRooms('').size, 0)
+  const avatars = { '!lobby:hs': 'mxc://hs/lobby', '!data:hs': 'mxc://hs/data' }
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const m = new URL(url).pathname.match(/\/rooms\/([^/]+)\/state\/m\.room\.avatar\//)
+    const mxc = m && avatars[decodeURIComponent(m[1])]
+    return { ok: !!mxc, status: mxc ? 200 : 404, json: async () => ({ url: mxc }) }
+  }
+  process.env.SENDER_AVATAR_ROOMS = '@data:hs=!data:hs,@ghost:hs=!noavatar:hs'
+  assert.equal(await resolveRoomAvatarMxc('!lobby:hs', '@data:hs'), 'mxc://hs/data', 'expert shows own room picture')
+  assert.equal(await resolveRoomAvatarMxc('!lobby:hs', '@wunnle:hs'), 'mxc://hs/lobby', 'others keep the room picture')
+  assert.equal(await resolveRoomAvatarMxc('!lobby:hs', '@ghost:hs'), 'mxc://hs/lobby', 'own room without a picture falls back')
+  delete process.env.SENDER_AVATAR_ROOMS
+  globalThis.fetch = realFetch
+}
+
+// An answer tapped in a notification goes to the thread the message was in.
+{
+  const { default: sendMessage } = await import('../api/send-message.js')
+  const realFetch = globalThis.fetch
+  let sent
+  globalThis.fetch = async (_url, init) => {
+    sent = JSON.parse(init.body)
+    return { ok: true, status: 200, json: async () => ({}) }
+  }
+  const send = (extra) => new Promise((resolve) => {
+    const res = {
+      setHeader() {},
+      status(c) { this.statusCode = c; return this },
+      json() { resolve(this.statusCode) },
+      end() { resolve(this.statusCode) },
+    }
+    sendMessage({ method: 'POST', headers: { 'x-intent-secret': 'test-secret' }, body: { room, text: 'Ship it', source: 'notification', ...extra } }, res)
+  })
+  assert.equal(await send({ threadId: '$card' }), 200)
+  assert.deepEqual(sent['m.relates_to'], {
+    rel_type: 'm.thread', event_id: '$card', is_falling_back: true, 'm.in_reply_to': { event_id: '$card' },
+  })
+  assert.equal(sent.body, 'Ship it')
+  for (const extra of [{}, { threadId: '' }, { threadId: 'junk' }, { threadId: { a: 1 } }]) {
+    assert.equal(await send(extra), 200)
+    assert.ok(!('m.relates_to' in sent), 'no usable thread → main chat')
+  }
+  globalThis.fetch = realFetch
+}
 
 console.log('push format: ok')

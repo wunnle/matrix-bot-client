@@ -10,13 +10,12 @@ import { toggleDebug } from '../lib/debug'
 import { apiUrl } from '../lib/apiUrl'
 import { getConnectionLog } from '../lib/connectionLog'
 import { getHangReport } from '../lib/hangRecorder'
+import { THEMES, getTheme, setTheme, type Theme } from '../lib/theme'
 import { copyTextToClipboard } from '../lib/clipboard'
 
 interface Props {
   auth: AuthState
   clientReady: boolean
-  dictationAutoSend: boolean
-  onDictationAutoSendChange: (value: boolean) => void
   onSignOut: () => void
 }
 
@@ -45,7 +44,7 @@ async function debugNotifications() {
     }),
     await line('Shell cache', async () => {
       if (!('caches' in window)) return 'unsupported'
-      const keys = await (await caches.open('construct-shell-v1')).keys()
+      const keys = await (await caches.open('construct-shell-v2')).keys()
       return keys.length ? `${keys.length} entries` : 'empty'
     }),
     // Absent in WKWebView — the native app is pushed via APNs.
@@ -113,7 +112,7 @@ const APP_ICONS: { name: string | null; label: string; preview: string }[] = [
   { name: 'AppIcon-Bender', label: 'Bender', preview: '/app-icons/bender.png' },
 ]
 
-export default function Settings({ auth, clientReady, dictationAutoSend, onDictationAutoSendChange, onSignOut }: Props) {
+export default function Settings({ auth, clientReady, onSignOut }: Props) {
   // Pending invites can't be share targets — you haven't joined them yet.
   // Agent rooms are left out entirely rather than listed and switched off:
   // showing a toggle would promise a choice that isShareableRoom overrides.
@@ -121,6 +120,7 @@ export default function Settings({ auth, clientReady, dictationAutoSend, onDicta
     () => (getCachedRooms(auth.userId) ?? []).filter((r) => !isInvite(r) && isShareableRoom(r.roomId)),
     [auth.userId],
   )
+  const [theme, setThemeState] = useState(getTheme)
   const [disabled, setDisabled] = useState<Set<string>>(() => getDisabledShareRooms(auth.userId))
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean | null>(null)
@@ -207,6 +207,11 @@ export default function Settings({ auth, clientReady, dictationAutoSend, onDicta
 
   const shortId = auth.userId.replace(/^@/, '').split(':')[0]
 
+  function chooseTheme(next: Theme) {
+    setTheme(next)
+    setThemeState(next)
+  }
+
   return (
     <div className="settings-screen">
       <h1 className="settings-title">Settings</h1>
@@ -223,15 +228,6 @@ export default function Settings({ auth, clientReady, dictationAutoSend, onDicta
 
       <section className="settings-section">
         <label className="settings-row">
-          <span className="settings-row-label">Auto-send when done talking</span>
-          <input
-            type="checkbox"
-            className="settings-row-toggle"
-            checked={dictationAutoSend}
-            onChange={(e) => onDictationAutoSendChange(e.target.checked)}
-          />
-        </label>
-        <label className="settings-row">
           <span className="settings-row-label">Notifications</span>
           <input
             type="checkbox"
@@ -241,6 +237,24 @@ export default function Settings({ auth, clientReady, dictationAutoSend, onDicta
             onChange={toggleNotifications}
           />
         </label>
+      </section>
+
+      <section className="settings-section">
+        <h2 className="settings-section-title">Theme</h2>
+        <div className="app-icon-picker">
+          {THEMES.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              className={`theme-option${theme === id ? ' theme-option--selected' : ''}`}
+              onClick={() => chooseTheme(id)}
+              aria-pressed={theme === id}
+            >
+              <span className={`theme-swatch theme-swatch--${id}`} aria-hidden><i /><i /></span>
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
       </section>
 
       {appIcon && (

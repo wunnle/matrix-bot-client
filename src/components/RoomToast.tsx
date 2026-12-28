@@ -39,7 +39,7 @@ const DECLINE = /^(deny|no|cancel|reject|decline|skip|ignore|dismiss|stop)\b/i
 interface ToastCardProps {
   notification: RoomNotification
   onDismiss: (roomId: string) => void
-  onNavigate: (roomId: string, roomName: string) => void
+  onNavigate: (roomId: string, roomName: string, eventId?: string) => void
   onHold: (roomId: string, held: boolean) => void
   onRespond: (roomId: string, label: string) => Promise<void>
 }
@@ -102,7 +102,8 @@ function ToastCard({ notification, onDismiss, onNavigate, onHold, onRespond }: T
   }, [notification.roomId, onDismiss])
 
   const handleClick = () => {
-    onNavigate(notification.roomId, notification.roomName)
+    // In a thread: ?event= opens it.
+    onNavigate(notification.roomId, notification.roomName, notification.threadId && notification.eventId)
     animateOut()
   }
 
@@ -204,7 +205,7 @@ function ToastCard({ notification, onDismiss, onNavigate, onHold, onRespond }: T
 interface Props {
   toasts: RoomNotification[]
   onDismiss: (roomId: string) => void
-  onNavigate: (roomId: string, roomName: string) => void
+  onNavigate: (roomId: string, roomName: string, eventId?: string) => void
   onHold: (roomId: string, held: boolean) => void
   onRespond: (roomId: string, label: string) => Promise<void>
 }

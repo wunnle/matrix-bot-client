@@ -1,5 +1,6 @@
 import type { EncryptedFile } from '../lib/attachmentCrypto.js'
 import type { ConstructBrowserPage } from '../lib/browser'
+import type { ConstructAlerts } from '../lib/alerts'
 
 export interface RoomConfig {
   label?: string
@@ -99,6 +100,8 @@ export interface Message {
   formattedBody?: string
   imageUrl?: string
   imageMxc?: string
+  imageWidth?: number
+  imageHeight?: number
   fileMxc?: string
   // Set when the attachment is encrypted (content.file): imageMxc/fileMxc is
   // then its ciphertext, and this holds the key to decrypt it.
@@ -120,7 +123,12 @@ export interface Message {
   artifact?: ConstructArtifact
   // A page an agent opened in the sidebar's Browser tab (com.construct.browser).
   browser?: ConstructBrowserPage
+  // A pipeline's alerts or digest as rows (com.construct.alerts, lib/alerts.ts).
+  alerts?: ConstructAlerts
   timestamp: number
+  // Set when this message is a reply (m.in_reply_to); body has the quote
+  // fallback already stripped. See lib/reply.ts.
+  replyTo?: { eventId: string, sender?: string, text?: string }
   isOwnMessage: boolean
   // A third sender class beside you and the room's bot: another member making
   // requests in a room you share. Rendered attributed so their messages don't

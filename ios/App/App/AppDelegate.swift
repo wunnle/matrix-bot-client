@@ -49,6 +49,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         if userInfo["construct"] as? String == "clear", let roomId = userInfo["roomId"] as? String {
+            InboxStore.remove(roomId: roomId, answered: false)
             let center = UNUserNotificationCenter.current()
             center.getDeliveredNotifications { delivered in
                 let ids = delivered
@@ -215,7 +216,10 @@ final class NotificationActionRouter: NSObject, UNUserNotificationCenterDelegate
             return
         }
 
-        let room = response.notification.request.content.userInfo["roomId"] as? String
+        let info = response.notification.request.content.userInfo
+        let room = info["roomId"] as? String
+        // Set when the message was in a thread (threadIdOf in api/_push.js).
+        let threadId = info["threadId"] as? String
         let text = textResponse.userText
 
         // The action handler gets a limited window; keep the app alive across
@@ -227,7 +231,7 @@ final class NotificationActionRouter: NSObject, UNUserNotificationCenterDelegate
         }
 
         Task {
-            await Self.sendReply(text: text, room: room)
+            await Self.sendReply(text: text, room: room, threadId: threadId)
             if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
             await MainActor.run {
                 self.forward(center, didReceive: response, completionHandler: completionHandler)
@@ -243,6 +247,18 @@ final class NotificationActionRouter: NSObject, UNUserNotificationCenterDelegate
         let room = notification.request.content.threadIdentifier
         if MainActor.assumeIsolated({ LobbyVoice.takePush(room: room) }) {
             completionHandler([])
+            return
+        }
+        // On a Mac the app counts as "in the foreground" whenever its window is
+        // open, even behind other apps, and the default here (the Capacitor
+        // plugin's, with no presentationOptions set) is to show nothing. So
+        // every push that arrived while Construct was open somewhere on screen
+        // vanished. The gateway already skips the push when you're actually
+        // reading the room here (api/_push.js), so whatever arrives should show.
+        // The iPhone keeps the old behaviour: foreground there means you're
+        // looking at the app, which toasts other rooms itself.
+        if ProcessInfo.processInfo.isiOSAppOnMac {
+            completionHandler([.banner, .list, .sound])
             return
         }
         guard let chained,
@@ -266,14 +282,17 @@ final class NotificationActionRouter: NSObject, UNUserNotificationCenterDelegate
 
     /// Same route the Shortcut path uses — `IntentConfig` values the app
     /// persisted to UserDefaults, posted with the intent secret.
-    private static func sendReply(text: String, room: String?) async {
+    private static func sendReply(text: String, room: String?, threadId: String?) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let d = IntentConfig.defaults
         // Only set once the app has run; a reply before first launch is dropped.
         guard let secret = d.string(forKey: IntentConfig.secret), !secret.isEmpty else { return }
         let target = room ?? d.string(forKey: IntentConfig.room) ?? "!DpRWqhWOHJAxyvjOGI:matrix.org"
-        await sendRoomText(room: target, text: trimmed, source: "notification", secret: secret)
+        // A thread only exists in its own room, never in the default one.
+        await sendRoomText(room: target, text: trimmed, source: "notification",
+                           threadId: room == nil ? nil : threadId, secret: secret)
+        InboxStore.remove(roomId: target, answered: true)
     }
 }
 
@@ -317,11 +336,12 @@ private func configureWebKeyboardOnce() {
     guard isPad || isMac else { return }   // iPhone unaffected
     didConfigureWebKeyboard = true
 
-    // An empty zero-size view is more reliable than nil: returning nil lets iOS
-    // fall back to the default assistant bar on a fresh input session (e.g.
-    // after switching rooms), whereas an empty view stays empty.
-    let emptyAccessory = UIView(frame: .zero)
-    let accessoryBlock: @convention(block) (AnyObject) -> UIView? = { _ in emptyAccessory }
+    // On iPad this must be nil: any accessory view, even an empty one, makes
+    // iPadOS draw the split keyboard's background across the gap between its
+    // halves, hiding the chat. The shortcuts bar stays away because the
+    // inputAssistantItem is emptied below. The Mac keeps the empty view.
+    let macAccessory = isMac ? UIView(frame: .zero) : nil
+    let accessoryBlock: @convention(block) (AnyObject) -> UIView? = { _ in macAccessory }
     let accessorySel = NSSelectorFromString("inputAccessoryView")
     if let m = class_getInstanceMethod(cls, accessorySel) {
         method_setImplementation(m, imp_implementationWithBlock(accessoryBlock))
@@ -827,7 +847,7 @@ private func matrixServerName(_ id: String) -> String? {
 /// Lobby voice overlay waits for replies after it), nil otherwise.
 @discardableResult
 func sendRoomText(room rawRoom: String, text: String, source: String,
-                  activityId: String? = nil, secret: String) async -> String? {
+                  activityId: String? = nil, threadId: String? = nil, secret: String) async -> String? {
     let d = IntentConfig.defaults
     let room = rawRoom.removingPercentEncoding ?? rawRoom
     let activity = activityId.flatMap { !$0.isEmpty && $0.count <= 64 ? $0 : nil }
@@ -849,6 +869,15 @@ func sendRoomText(room rawRoom: String, text: String, source: String,
             "com.construct.source": source,
         ]
         if let activity { event["com.construct.activity_id"] = activity }
+        if let threadId, !threadId.isEmpty {
+            let relation: [String: Any] = [
+                "rel_type": "m.thread",
+                "event_id": threadId,
+                "is_falling_back": true,
+                "m.in_reply_to": ["event_id": threadId],
+            ]
+            event["m.relates_to"] = relation
+        }
         let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         let base = homeserver.hasSuffix("/") ? String(homeserver.dropLast()) : homeserver
         guard let encRoom = room.addingPercentEncoding(withAllowedCharacters: unreserved),
@@ -869,6 +898,7 @@ func sendRoomText(room rawRoom: String, text: String, source: String,
     let apiBase = d.string(forKey: IntentConfig.apiBase) ?? "https://construct.kafagoz.com"
     var body: [String: Any] = ["room": room, "text": text, "source": source]
     if let activity { body["activityId"] = activity }
+    if let threadId, !threadId.isEmpty { body["threadId"] = threadId }
     _ = await intentPost("\(apiBase)/api/send-message", secret: secret, body: body)
     return nil
 }
@@ -1066,25 +1096,33 @@ struct SendToLobbyIntent: AppIntent {
     }
 }
 
-/// Opens Construct over a Siri-style listening overlay (LobbyVoice.swift):
-/// talk, it sends to the Lobby on a pause, then shows and reads the expert's
-/// answer. Use this on the Action Button for one press → talking. Before the
-/// app has a homeserver session saved it falls back to the in-chat dictation
-/// (the same construct://listen path as the Control Center "Listen" control).
+/// Opens voice mode (src/components/VoiceMode.tsx) in Jane's room: the URL
+/// still names the Lobby, but the web side sends every construct://voice link
+/// to Jane's room (BEN-396, RoomsLayout.tsx). The type keeps its old name so an
+/// Action Button already set to it keeps working. A real
+/// conversation with Jane through xAI's realtime API, with
+/// barge-in, rather than the one-shot dictate-and-read overlay this used to
+/// present (LobbyVoice.swift, now unused). Use it on the Action Button for one
+/// press → talking.
+///
+/// The mic is opened here, before the WebView exists, because the web side
+/// needs a WebView, a Matrix client, a token and a socket before it can
+/// listen; voice mode collects what this heard meanwhile (VoicePreroll.swift).
 @available(iOS 17.0, *)
 struct ListenInLobbyIntent: AppIntent {
-    static let title: LocalizedStringResource = "Listen in Lobby"
-    static let description = IntentDescription("Open the Lobby and start dictating a message.")
+    static let title: LocalizedStringResource = "Talk to Jane"
+    static let description = IntentDescription("Open voice mode and talk to Jane.")
     static let openAppWhenRun = true
 
     init() {}
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        if LobbyVoice.canRun {
-            LobbyVoice.present()
-        } else if let url = LobbyVoice.lobbyURL("listen") {
+        VoicePreroll.shared.start()
+        if let url = LobbyVoice.lobbyURL("voice") {
             await UIApplication.shared.open(url)
+        } else {
+            VoicePreroll.shared.stop(releaseSession: true)
         }
         return .result()
     }
@@ -1108,10 +1146,10 @@ struct ConstructShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: ListenInLobbyIntent(),
             phrases: [
-                "Listen in Lobby with \(.applicationName)",
-                "Open the Lobby in \(.applicationName)",
+                "Talk to Jane in \(.applicationName)",
+                "Catch me up in \(.applicationName)",
             ],
-            shortTitle: "Listen in Lobby",
+            shortTitle: "Talk to Jane",
             systemImageName: "waveform"
         )
     }
@@ -1134,6 +1172,10 @@ class MainViewController: CAPBridgeViewController {
         // text-size-adjust: none, which index.css sets for .mac-app.
         if ProcessInfo.processInfo.isiOSAppOnMac {
             webView?.pageZoom = MacZoom.current
+            // The same for pages framed in the side panel, whose styles the
+            // app's own page can't set.
+            webView?.configuration.userContentController.addUserScript(WKUserScript(
+                source: MacZoom.frameTextScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
             // Under that zoom the WebView's own scroll view still thinks the page
             // is a little larger than the window, so a trackpad swipe dragged the
             // whole app past its edges. The layout is fixed and every list scrolls
@@ -1141,6 +1183,35 @@ class MainViewController: CAPBridgeViewController {
             webView?.scrollView.isScrollEnabled = false
             webView?.scrollView.bounces = false
         }
+        // Styles set on the page die with it, so set them again after each load.
+        loadObservation = webView?.observe(\.isLoading) { [weak self] webView, _ in
+            if !webView.isLoading { self?.publishWindowControlInsets() }
+        }
+    }
+
+    private var loadObservation: NSKeyValueObservation?
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        publishWindowControlInsets()
+    }
+
+    /// In an iPadOS window the close/minimise/resize buttons float over the
+    /// top-left corner, on top of whatever the page draws there, and CSS
+    /// safe-area insets don't count them. Tell the page how far to stay clear:
+    /// from the left for a bar beside them, from the top for content below them.
+    /// Both are 0 when the buttons aren't showing.
+    private func publishWindowControlInsets() {
+        guard #available(iOS 26.0, *), !ProcessInfo.processInfo.isiOSAppOnMac else { return }
+        let plain = view.safeAreaInsets
+        let beside = view.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal)).left
+        let below = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
+        let left = beside > plain.left ? beside : 0
+        let top = below > plain.top ? below : 0
+        webView?.evaluateJavaScript("""
+        document.documentElement.style.setProperty('--window-controls-left', '\(left)px');
+        document.documentElement.style.setProperty('--window-controls-top', '\(top)px');
+        """)
     }
 }
 
@@ -1151,6 +1222,33 @@ class MainViewController: CAPBridgeViewController {
 enum MacZoom {
     private static let key = "macPageZoom"
     static let standard = 1.3
+
+    /// Lets a framed page's text follow the zoom. The same script as
+    /// src/lib/frameTextZoom.ts, which explains it; keep them in step.
+    static let frameTextScript = """
+    if (window.top !== window) {
+    (function(){
+    var P="-webkit-text-size-adjust",R=document.documentElement;
+    function put(v){[R,document.body].forEach(function(e){if(e)v?e.style.setProperty(P,v,"important"):e.style.removeProperty(P)})}
+    function fit(){
+    if(!document.body)return;
+    var c=document.createElement("canvas").getContext("2d");if(!c)return;
+    c.font="100px Helvetica";var want=c.measureText("Hamburgefonstiv").width;if(!want)return;
+    var s=document.createElement("span");s.textContent="Hamburgefonstiv";
+    s.style.cssText="all:initial;position:absolute;visibility:hidden;white-space:nowrap;font:100px Helvetica";
+    s.style.setProperty(P,"inherit");document.body.appendChild(s);
+    function got(){return s.getBoundingClientRect().width/want}
+    put("");var r=got();
+    if(Math.abs(r-1)>.03){
+    var t=["none","auto",Math.round(100/r)+"%"],ok=false;
+    for(var i=0;i<t.length&&!ok;i++){put(t[i]);ok=Math.abs(got()-1)<=.03}
+    if(!ok)put("")}
+    s.remove()}
+    if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",fit);else fit();
+    var w;addEventListener("resize",function(){clearTimeout(w);w=setTimeout(fit,150)})
+    })()
+    }
+    """
 
     static var current: Double {
         let saved = UserDefaults.standard.double(forKey: key)
@@ -1395,6 +1493,7 @@ public class LiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "saveIntentConfig", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "donateShareTargets", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cacheRoomAvatars", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setInbox", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "isMacApp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "macZoom", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appIcon", returnType: CAPPluginReturnPromise),
@@ -1505,6 +1604,21 @@ public class LiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.global(qos: .utility).async {
             for (roomId, data) in items { AvatarCache.write(data, roomId: roomId) }
         }
+    }
+
+    /// The "What's new" widget's list, whole. No `items` forgets it (signed out).
+    @objc func setInbox(_ call: CAPPluginCall) {
+        let rows = call.getArray("items", JSObject.self)
+        InboxStore.replace(rows?.compactMap { row in
+            guard let roomId = row["roomId"] as? String, !roomId.isEmpty,
+                  let name = row["name"] as? String,
+                  let kind = (row["kind"] as? String).flatMap(InboxItem.Kind.init(rawValue:)) else { return nil }
+            return InboxItem(roomId: roomId, name: name, kind: kind,
+                             text: row["text"] as? String ?? "",
+                             ts: ((row["ts"] as? NSNumber)?.doubleValue ?? 0) / 1000,
+                             open: row["open"] as? Bool ?? false)
+        })
+        call.resolve()
     }
 
     /// Donate an INSendMessageIntent per room so iOS surfaces the rooms as

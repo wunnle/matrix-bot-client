@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
+import type { RoomNotice } from './roomNotice'
 import { getClient, matrixAccessToken } from './matrix'
 import { deviceToken } from './deviceToken'
 import { resolveMediaBase64 } from './mediaUrl'
@@ -57,6 +58,8 @@ interface LiveActivityPlugin {
   // Separate from the donation above: the Live Activity needs an avatar on disk
   // for *every* room, not just the ones enabled for sharing.
   cacheRoomAvatars(options: { rooms: { roomId: string; avatar: string }[] }): Promise<void>
+  // Native builds before the "What's new" widget don't have it.
+  setInbox(options: { items?: InboxItem[] }): Promise<void>
   isMacApp(): Promise<{ value: boolean }>
   macZoom(options: { step?: number }): Promise<{ zoom: number }>
   appIcon(): Promise<{ supported: boolean; name: string | null }>
@@ -66,6 +69,17 @@ interface LiveActivityPlugin {
   lobbyVoices(): Promise<{ languages: LobbyVoiceLanguage[] }>
   setLobbyVoice(options: { language: string; id: string | null }): Promise<void>
   previewLobbyVoice(options: { language: string; id?: string | null }): Promise<void>
+}
+
+/** One room on the "What's new" widget (InboxStore.swift). */
+export interface InboxItem {
+  roomId: string
+  name: string
+  kind: RoomNotice | 'unread'
+  text: string
+  /** Milliseconds. */
+  ts: number
+  open: boolean
 }
 
 export interface LobbyVoice {
@@ -132,6 +146,12 @@ export async function saveIntentConfig(room: string): Promise<void> {
     try { localStorage.setItem(NATIVE_SPLIT_KEY, '1') } catch { /* storage unavailable */ }
     if (device) await plugin.saveIntentConfig({ ...base, secret: device }).catch(() => {})
   }
+}
+
+/** Hand the "What's new" widget its list; null forgets it (signed out). */
+export async function setInbox(items: InboxItem[] | null): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return
+  await plugin.setInbox(items ? { items } : {}).catch(() => {})
 }
 
 /**

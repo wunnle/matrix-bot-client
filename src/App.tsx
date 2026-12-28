@@ -8,9 +8,11 @@ import MicDemo from './components/MicDemo'
 import RoomsLayout from './components/RoomsLayout'
 import DebugOverlay from './components/DebugOverlay'
 import { Keyboard } from '@capacitor/keyboard'
+import { notificationUrl } from './lib/notificationTap'
 import { usePushNotifications } from './hooks/usePushNotifications'
-import { saveIntentConfig, isMacApp, macZoom } from './lib/liveActivity'
+import { saveIntentConfig, setInbox, isMacApp, macZoom } from './lib/liveActivity'
 import { refreshDeviceToken, clearDeviceToken } from './lib/deviceToken'
+import { setPlatform as setPerfPlatform } from './lib/perf'
 import './App.css'
 
 // Default room the "Ask Construct" Shortcut targets (Bender).
@@ -21,8 +23,8 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const navigate = useNavigate()
 
-  const openNotificationRoom = useCallback((roomId: string) => {
-    navigate(`/rooms/${encodeURIComponent(roomId)}`)
+  const openNotificationRoom = useCallback((roomId: string, threadId?: unknown) => {
+    navigate(notificationUrl(roomId, threadId))
   }, [navigate])
 
   usePushNotifications(!!auth, openNotificationRoom)
@@ -37,6 +39,7 @@ export default function App() {
     // phantom software keyboard's accessory bar from popping up over inputs.
     void isMacApp().then(mac => {
       if (!mac) return
+      setPerfPlatform('mac')
       document.documentElement.classList.add('mac-app')
       // The WebView's pageZoom (set natively on Mac) leaves dvh and the box
       // fixed elements size against at their unzoomed size, so the layout ran
@@ -74,6 +77,7 @@ export default function App() {
     destroyAndWipeStores(userId).catch(() => {})
     clearAuth()
     clearDeviceToken()
+    void setInbox(null)
     setAuth(null)
     navigate('/')
   }

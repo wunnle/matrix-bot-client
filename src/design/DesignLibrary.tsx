@@ -9,8 +9,9 @@ import type { LinearInfo } from '../lib/linearInfo'
 import { MessageRow, type MessageRowProps } from '../components/chat/MessageRow'
 import ApprovalBar from '../components/ApprovalBar'
 import { AgentActivityBar } from '../components/AgentActivityBar'
+import RoomDetails from '../components/RoomDetails'
 import RoomSidebar, { type RoomOverview } from '../components/RoomSidebar'
-import { AgentRoomRow, InviteTile, SortableRoomCard, SpawnTile } from '../components/RoomList'
+import { AgentRoomRow, InviteTile, RoomStrip, SortableRoomCard, SpawnTile } from '../components/RoomList'
 import { agentTree } from '../lib/agentTree'
 import { AVATAR_BG, CANDIDATES, SHADES, SPRITES, spriteSvg } from './sprites'
 import './design.css'
@@ -61,6 +62,8 @@ const rowDefaults: Omit<MessageRowProps, 'msg'> = {
   onCopy: noop,
   onTogglePin: noop,
   onInspect: noop,
+  onReply: noop,
+  onJumpTo: noop,
 }
 const Row = (props: Partial<MessageRowProps> & { msg: Message }) => <MessageRow {...rowDefaults} {...props} />
 
@@ -108,6 +111,37 @@ const MESSAGES = {
   subagent: bot('🤖 agent: Survey room list rendering (Explore) — working', {
     machine: { kind: 'notification', source: 'claude-subagent' },
     subagent: { id: 't1', description: 'Survey room list rendering', agentType: 'Explore', status: 'running', lines: [{ emoji: '📖', tool: 'read', content: 'src/components/RoomList.tsx' }], toolUses: 7, durationMs: 42000 },
+  }),
+  alertsDigest: bot('🗂️ Colonist digest · 2 items', {
+    authorName: 'Colonist',
+    alerts: {
+      title: 'Colonist digest',
+      items: [
+        { level: 'info', source: 'Sentry', context: 'react-native-general', title: 'ApplicationNotResponding: ANR for at least 5000 ms.', text: 'New production issue', meta: 'REACT-NATIVE-GENERAL-247 · 1 event · 1 user', url: 'https://sentry.io/issues/1/' },
+        { level: 'info', source: 'Discord', context: '#team-engineering', title: 'William - Dec 20 - Jan 02 - Holiday vacation', text: "William: @Team Engineering Hey guys, I'm spending the holidays in the countryside. I'll still be somewhat working and reachable, but signal tends to go down sometimes. 🟡 Dec 20 - Jan 02 -> Available if urgent (have computer & ca", url: 'https://discord.com/channels/1/2/3' },
+        { level: 'warning', source: 'New Relic', context: 'production', title: 'High memory usage', text: 'on game-server', meta: 'warning', url: 'https://one.newrelic.com/' },
+      ],
+    },
+  }),
+  alertUrgent: bot('🚨 **Linear · Urgent** · COL-512 Checkout fails on iOS 18\n\n[[Explain COL-512]] [[Mute Linear 1h]]', {
+    authorName: 'Colonist',
+    alerts: { items: [{ level: 'urgent', source: 'Linear', context: 'Urgent', title: 'COL-512 Checkout fails on iOS 18', meta: 'In Progress · Dang', url: 'https://linear.app/' }] },
+  }),
+  alertReview: bot('👀 **PR waiting on you** · katan#8123 Fix trade panel overlap', {
+    authorName: 'Colonist',
+    alerts: { items: [{ level: 'info', source: 'GitHub', context: 'katan#8123', title: 'Fix trade panel overlap on small screens', text: 'Waiting on your review', meta: 'dang · asked 5m ago · +120/-34 in 6 files', url: 'https://github.com/' }] },
+  }),
+  alertIncident: bot('🚨 New Relic', {
+    authorName: 'Colonist',
+    alerts: { items: [
+      { level: 'urgent', source: 'New Relic', context: 'production', title: 'Active games dropped', text: 'on matchmaker', meta: 'critical', url: 'https://one.newrelic.com/' },
+      { level: 'urgent', source: 'Sentry', context: 'web', title: 'TypeError: cannot read properties of undefined', text: 'New loud production error', meta: 'WEB-91 · 212 events · 80 users', url: 'https://sentry.io/issues/2/' },
+      { level: 'urgent', source: 'Discord', context: '#oh-shit-urgent', title: 'Ben in #oh-shit-urgent', text: 'Ben: login is down', url: 'https://discord.com/channels/1/2/3' },
+    ] },
+  }),
+  alertResolved: bot('✅ cleared', {
+    authorName: 'Colonist',
+    alerts: { items: [{ level: 'resolved', source: 'New Relic', context: 'production', title: 'Active games dropped', text: 'on matchmaker', meta: 'cleared after 12m' }] },
   }),
   threads: bot('threads', {
     threads: [
@@ -195,7 +229,11 @@ const OVERVIEW_SAMPLES: RoomOverview[] = [
 
 const room = (name: string, extra: Partial<RoomSummary> = {}): RoomSummary =>
   ({ roomId: `!${name}`, name, unreadCount: 0, membership: 'join', ...extra })
-const TILES = [room('Hermes'), room('Spotify', { unreadCount: 2 }), room('Day'), room('Watchlist')]
+const TILES = [
+  room('Data', { unreadCount: 1, notice: 'important' }), room('Scruffy', { unreadCount: 1, notice: 'update' }),
+  room('Kleiner', { notice: 'question' }), room('Finances', { unreadCount: 2 }), room('Jane'),
+  room('Conrad'), room('Home', { unreadCount: 1 }), room('Matine', { notice: 'question' }),
+]
 const AGENTS: { room: RoomSummary; avatar: string; agent?: RoomAgentState; active?: boolean }[] = [
   { room: room('Discord Digest', { lastMessage: 'Approve: git push origin main' }), avatar: avatar('invader', 'brick'), agent: { kind: 'approval' } },
   { room: room('Grok Bot Lessons', { lastMessage: 'Agreed. For agent rooms the avatar is just…' }), avatar: avatar('saucer', 'amber'), active: true },
@@ -265,16 +303,16 @@ export default function DesignLibrary() {
         </div>
       </Section>
 
-      <Section title="Room list" note="Tiles for Hermes rooms, rows for agent rooms. Badges: approval, working, question, usage limit, unread.">
+      <Section title="Room list" note="Tiles for Hermes rooms, rows for agent rooms. Tile badges: important, update, question, unread. Row badges: approval, working, question, usage limit, unread.">
         <Frame className="dl-roomlist">
           <DndContext>
             <SortableContext items={TILES.map((r) => r.roomId)}>
-              <div className="room-grid">
+              <RoomStrip>
                 {TILES.map((r) => (
                   <SortableRoomCard key={r.roomId} room={r} isActive={false} hasNotification={false} onSelect={noop} />
                 ))}
                 <InviteTile room={room('Invite')} busy={false} onAccept={noop} />
-              </div>
+              </RoomStrip>
             </SortableContext>
           </DndContext>
           <section className="room-rows">
@@ -299,6 +337,15 @@ export default function DesignLibrary() {
             <Row msg={MESSAGES.place} />
             <Row msg={MESSAGES.tool} isTool toolSummary="Bash ×3 · Edit ×2" />
           </div>
+        </Frame>
+      </Section>
+
+      <Section title="Replies" note="A reply quotes the message it answers above the bubble; tapping the quote scrolls to it.">
+        <Frame>
+          <Row msg={{ ...own('Is this one fixed now, or still happening?'), replyTo: { eventId: '$alert' } }}
+            replyAuthor="Colonist" replyText={'🚨 Sentry: TypeError in board.ts\nhttps://sentry.io/issues/123\nLinear: BEN-412'} />
+          <Row msg={{ ...bot('Fixed in 1.4.2 — the last event was before the deploy.'), replyTo: { eventId: '$q' } }}
+            replyAuthor="You" replyText="Which version had the fix?" />
         </Frame>
       </Section>
 
@@ -339,6 +386,14 @@ export default function DesignLibrary() {
         <Frame className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.cards} /></div></Frame>
       </Section>
 
+      <Section title="Alerts" note="com.construct.alerts: a pipeline's digest or a single alert as rows; the icon's shape is the kind (from the source), its colour the level. [[…]] buttons in the body still show.">
+        <Frame label="Digest" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertsDigest} /></div></Frame>
+        <Frame label="Instant" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertUrgent} choiceOpen /></div></Frame>
+        <Frame label="Review request" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertReview} /></div></Frame>
+        <Frame label="Urgent, by kind" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertIncident} /></div></Frame>
+        <Frame label="Resolved" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertResolved} /></div></Frame>
+      </Section>
+
       <Section title="Accordion" note="com.construct.threads: a title and summary that open into the full text.">
         <Frame className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.threads} /></div></Frame>
       </Section>
@@ -366,12 +421,12 @@ export default function DesignLibrary() {
       <Section title="Approval bar" note="Stands in for the pills while an agent waits on a tool approval.">
         <Frame className="dl-footer">
           <ApprovalBar
-            card={{ tool: 'Bash', target: 'git push origin main', reason: 'Pushes to the shared main branch' }}
+            card={{ tool: 'Bash', target: 'git push origin main', reason: 'Pushes to the shared main branch', explanation: 'Push the merged fix to main and wait for the deploy' }}
             approve="Approve"
             deny="Deny"
             always="Always allow"
             auto="Approve + auto"
-            onAnswer={noop}
+            onAnswer={async () => true}
             onView={noop}
           />
         </Frame>
@@ -389,7 +444,7 @@ export default function DesignLibrary() {
         </Frame>
       </Section>
 
-      <Section title="Room panel" note="The side panel's first tab: an alert when the agent needs you (an approval, a usage-limit pause), its plan (construct-plan), the issue it is working on, and the newest things it made. An approval mid-plan, a longer plan with the issue read from the room name, a pause, and an empty room.">
+      <Section title="Room panel" note="The side panel's first tab: an alert when the agent needs you (an approval, a usage-limit pause), the model and the topic, its plan (construct-plan), the issue it is working on, and the newest things it made. An approval mid-plan, a longer plan with the issue read from the room name, a pause, and an empty room.">
         {OVERVIEW_SAMPLES.map((overview, i) => (
           <Frame key={i} className="dl-shared">
             <RoomSidebar
@@ -409,6 +464,7 @@ export default function DesignLibrary() {
               onBrowserUrl={noop}
               linearSample={LINEAR_SAMPLE}
               overview={overview}
+              details={i < 2 && <RoomDetails model="claude-opus-5-5" topic="agent/room-status" onModel={noop} />}
             />
           </Frame>
         ))}

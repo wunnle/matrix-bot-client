@@ -4,10 +4,13 @@ import { getRoomOwners } from './roomOwners'
 import type { EncryptedFile } from './attachmentCrypto.js'
 import { parseArtifact } from './artifact'
 import { parseBrowserPage } from './browser'
+import { parseAlerts } from './alerts'
+import { approvalExplanation } from './approval'
 import { extractFormBlock, formResponseFromContent } from './form'
 import { extractLocationBlocks, locationFromContent } from './location'
 import { sanitizeHtml } from './sanitizeHtml'
 import { shortUserId } from './chatFormat'
+import { inReplyToId, splitReplyFallback, stripReplyHtml, type ReplyRef } from './reply'
 
 export function getMaxReadTs(room: sdk.Room, userId: string): number {
   let max = 0
@@ -57,10 +60,22 @@ export function eventToMessage(
     body = content.body ?? ''
   }
 
+  // A reply: the relation names the message, and the body's "> " fallback is
+  // for clients that can't show it. Show the quote ourselves, not those lines.
+  // The relation lives on the original event, not in an edit's m.new_content.
+  const replyId = isFailure ? undefined : inReplyToId(rawContent)
+  let replyTo: ReplyRef | undefined
+  if (replyId) {
+    const split = splitReplyFallback(String(body))
+    body = split.body
+    replyTo = { eventId: replyId, sender: split.quote?.sender, text: split.quote?.text || undefined }
+  }
+
   // An agent's ```location blocks become map cards; the text around them stays.
-  const rawHtml = !isFailure && content?.format === 'org.matrix.custom.html' && typeof content?.formatted_body === 'string'
+  let rawHtml = !isFailure && content?.format === 'org.matrix.custom.html' && typeof content?.formatted_body === 'string'
     ? content.formatted_body as string
     : undefined
+  if (replyId && rawHtml) rawHtml = stripReplyHtml(rawHtml)
   const placed = isFailure ? undefined : extractLocationBlocks(String(body), rawHtml)
   if (placed?.locations.length) body = placed.body
   let html = placed?.locations.length ? placed.html : rawHtml
@@ -89,6 +104,9 @@ export function eventToMessage(
   const mediaFile = !content?.url && typeof content?.file?.url === 'string' ? content.file as EncryptedFile : undefined
   const mediaMxc: string | undefined = content?.url || mediaFile?.url || undefined
   const imageMxc = content?.msgtype === 'm.image' ? mediaMxc : undefined
+  // Known before the picture loads, so its row can be the right height at once.
+  const imageWidth = imageMxc && content?.info?.w > 0 ? Number(content.info.w) : undefined
+  const imageHeight = imageMxc && content?.info?.h > 0 ? Number(content.info.h) : undefined
   const fileMxc = content?.msgtype === 'm.file' ? mediaMxc : undefined
   // With a caption, body is the caption and filename the original name;
   // without one, body is the name.
@@ -147,10 +165,13 @@ export function eventToMessage(
   const subagent = parseSubagent(content?.['com.construct.subagent'])
   const artifact = parseArtifact(content?.['com.construct.artifact'])
   const browser = parseBrowserPage(content?.['com.construct.browser'])
+  const alerts = parseAlerts(content?.['com.construct.alerts'])
 
+  // Voice mode's relayed requests (BEN-390) carry com.construct.voice; they
+  // get the same mic mark as dictated messages.
   const source = typeof content?.['com.construct.source'] === 'string'
     ? String(content['com.construct.source'])
-    : undefined
+    : content?.['com.construct.voice'] === true ? 'voice' : undefined
 
   const rawMachine = content?.['com.construct.machine']
   const machine = rawMachine && typeof rawMachine === 'object'
@@ -161,12 +182,14 @@ export function eventToMessage(
     : rawMachine === true ? {} : undefined
 
   const rawApproval = content?.['com.construct.approval']
+  // The dialog opens over the card, so it repeats the card's explanation above the code.
+  const explanation = rawApproval ? approvalExplanation(String(body)) : undefined
   const approval = rawApproval && typeof rawApproval === 'object'
     && typeof rawApproval.body === 'string' && typeof rawApproval.title === 'string'
     ? {
         title: String(rawApproval.title),
         lines: Number(rawApproval.lines) || String(rawApproval.body).split('\n').length,
-        body: String(rawApproval.body),
+        body: `${explanation ? `> ${explanation}\n\n` : ''}${rawApproval.body}`,
       }
     : undefined
 
@@ -177,6 +200,8 @@ export function eventToMessage(
     formattedBody,
     imageUrl,
     imageMxc,
+    imageWidth,
+    imageHeight,
     fileMxc,
     mediaFile,
     fileName,
@@ -193,7 +218,9 @@ export function eventToMessage(
     subagent,
     artifact,
     browser,
+    alerts,
     timestamp: event.getTs(),
+    replyTo,
     isOwnMessage,
     isPeerMessage,
     senderName,

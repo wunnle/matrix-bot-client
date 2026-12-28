@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { addressToUrl, checkFrameable, openOutside, reachOf, storedHistory, storeHistory } from '../lib/browser'
 import type { BrowserHistory } from '../lib/browser'
+import { useFramesParked } from '../lib/frameHandoff'
 
 // How long a page may take before the bar offers to open it outside. A
 // refused frame often looks like a page that never finishes.
 const SLOW_MS = 10_000
 
-type View = 'checking' | 'frame' | 'refused' | 'local' | 'insecure'
+type View = 'frame' | 'refused' | 'local' | 'insecure'
 
 /**
  * The sidebar's Browser tab: an address bar and one page, framed. Back walks
@@ -24,6 +25,7 @@ export default function BrowserPanel({ url, onUrl, roomId }: {
 }) {
   const [history, setHistory] = useState<BrowserHistory>(() => (roomId ? storedHistory(roomId) : { stack: [], at: -1 }))
   const current = history.stack[history.at] ?? null
+  const parked = useFramesParked()
   // A page arriving from outside (an agent's card, another room's memory).
   if (url && url !== current) {
     setHistory((h) => ({ stack: [...h.stack.slice(0, h.at + 1), url], at: h.at + 1 }))
@@ -37,7 +39,10 @@ export default function BrowserPanel({ url, onUrl, roomId }: {
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState(false)
 
-  // Ordinary web pages are asked about first; the answer is kept by URL.
+  // Whether an ordinary web page refuses to be framed is asked while it loads,
+  // never before: the server can't reach a page on the tailnet behind a public
+  // name (home.wunnle.com), and waiting for it to give up held those back for
+  // seconds on every open. A refusal replaces the blank frame when it comes.
   const reach = current ? reachOf(current) : null
   const [refusal, setRefusal] = useState<{ url: string; refused: boolean } | null>(null)
   useEffect(() => {
@@ -56,8 +61,7 @@ export default function BrowserPanel({ url, onUrl, roomId }: {
   const view: View = reach === 'local' && triedLocal === current ? 'frame'
     : reach === 'local' || reach === 'insecure' ? reach
     : reach !== 'web' ? 'frame'
-    : refusal?.url !== current ? 'checking'
-    : refusal.refused ? 'refused' : 'frame'
+    : refusal?.url === current && refusal.refused ? 'refused' : 'frame'
 
   // Each load of a page, reloads included, has its own key; `loadedKey` and
   // `slowKey` say which load finished, or took too long.
@@ -184,8 +188,6 @@ export default function BrowserPanel({ url, onUrl, roomId }: {
           <p><strong>{new URL(current).hostname}</strong> doesn't allow being shown inside other apps.</p>
           {outside}
         </div>
-      ) : view === 'checking' ? (
-        <div className="artifact-preview-loading" aria-label="Loading" />
       ) : (
         <>
           {slow && (
@@ -198,7 +200,8 @@ export default function BrowserPanel({ url, onUrl, roomId }: {
               {outside}
             </div>
           )}
-          <iframe
+          {!parked && loadedKey !== frameKey && <div className="browser-loading" role="progressbar" aria-label="Loading" />}
+          {parked ? <div className="artifact-frame-parked" /> : <iframe
             key={frameKey}
             className="artifact-frame"
             title={new URL(current).hostname}
@@ -210,7 +213,7 @@ export default function BrowserPanel({ url, onUrl, roomId }: {
             allow="clipboard-write; fullscreen"
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
             onLoad={() => setLoadedKey(frameKey)}
-          />
+          />}
         </>
       )}
     </div>

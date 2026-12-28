@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict'
-import { browserContent, browserUrl } from './browser-cards.mjs'
+import { BROWSER_HOME_EVENT, browserContent, browserHomeContent, browserUrl } from './browser-cards.mjs'
 import { verdict } from '../api/frameable.js'
+import { BROWSER_HOME_EVENT as CLIENT_HOME_EVENT, parseBrowserPage, roomEntry } from '../src/lib/browserPage.ts'
+
+// A room's home page: what construct-browse --default writes, the client reads.
+assert.equal(BROWSER_HOME_EVENT, CLIENT_HOME_EVENT, 'script and client agree on the event type')
+assert.deepEqual(browserHomeContent({ url: 'https://home.wunnle.com/finances/', title: 'Finances' }), { url: 'https://home.wunnle.com/finances/', title: 'Finances' })
+assert.deepEqual(browserHomeContent({ url: 'https://home.wunnle.com/finances/', title: '' }), { url: 'https://home.wunnle.com/finances/' })
+assert.deepEqual(browserHomeContent({ url: null }), {}, '--clear writes empty content')
+assert.deepEqual(parseBrowserPage(browserHomeContent({ url: 'https://home.wunnle.com/finances/', title: 'Finances' })), { url: 'https://home.wunnle.com/finances/', title: 'Finances' }, 'round trip')
+assert.equal(parseBrowserPage({}), undefined, 'cleared: no home page')
+assert.equal(parseBrowserPage(null), undefined)
+assert.equal(parseBrowserPage({ url: 'javascript:alert(1)' }), undefined, 'only http(s)')
+assert.equal(parseBrowserPage({ url: 42 }), undefined)
+assert.deepEqual(parseBrowserPage({ url: 'https://a.com', title: '  ' }), { url: 'https://a.com/', title: undefined }, 'normalised, blank title dropped')
+
+// Which tab and page a room opens with.
+const home = { url: 'https://home.wunnle.com/finances/' }
+assert.deepEqual(roomEntry(home, null, true), { tab: 'browser', page: home.url, open: true }, 'wide: panel open on the home page')
+assert.deepEqual(roomEntry(home, null, false), { tab: 'browser', page: home.url }, 'phone: Browser is the default tab, sheet left closed')
+assert.deepEqual(roomEntry(home, 'https://elsewhere.com/', true), { tab: 'browser', page: home.url, open: true }, 'the home page wins over where this device last was')
+assert.deepEqual(roomEntry(undefined, 'https://elsewhere.com/', true), { tab: 'room', page: 'https://elsewhere.com/' }, 'no home page: as before')
+assert.deepEqual(roomEntry(undefined, null, false), { tab: 'room', page: null })
 
 // The card.
 const c = browserContent({ url: 'https://example.com/a?b=<c>', title: 'Docs <x>' })

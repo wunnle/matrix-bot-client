@@ -1,11 +1,19 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type * as React from 'react'
 import { isEmptyRoomMedia, type RoomLink, type RoomMedia, type RoomProject, type RoomRef } from '../lib/roomMedia'
 import { useLinearInfo, type LinearInfo, type LinearState } from '../lib/linearInfo'
 import { mapsUrl, formatCoords } from '../lib/location'
 import type { PlanStep } from '../lib/roomStatus'
+import type { PinnedDoc } from '../hooks/usePinnedDoc'
+import { threadMd } from '../lib/threadMarkdown'
+import { sanitizeHtml } from '../lib/sanitizeHtml'
+import { getClient } from '../lib/matrix'
+import { resolveMediaUrl } from '../lib/mediaUrl'
 import ArtifactPreview from './ArtifactPreview'
+import NeedsYouSection from './NeedsYouSection'
 import BrowserPanel from './BrowserPanel'
+import { useSwipe } from '../hooks/useSwipe'
+import { PANEL_BESIDE_QUERY } from '../lib/layoutWidths'
 
 // Brand marks (Simple Icons), drawn in the text colour.
 const LINEAR_PATH = 'M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z'
@@ -54,6 +62,31 @@ function OverviewStatus({ overview, onJump }: { overview: RoomOverview; onJump: 
   )
 }
 
+/** A Markdown file pinned to the room, read-only: just the text, with when
+ *  it last changed underneath. A "Needs you" list is drawn as one, with any
+ *  text that came along below it. */
+function PinnedSection({ doc }: { doc: PinnedDoc }) {
+  const text = doc.needs ? doc.needs.rest ?? '' : doc.markdown
+  const html = useMemo(() => sanitizeHtml(threadMd.parse(text, { async: false }) as string), [text])
+  const age = ago(new Date(doc.updated).toISOString())
+  const updated = `Updated ${age === 'now' ? 'just now' : /\d$/.test(age) ? age : `${age} ago`}`
+  const body = text && <div className="room-overview-pinned-body rich-html bot-text" dangerouslySetInnerHTML={{ __html: html }} />
+  if (doc.needs) {
+    return (
+      <>
+        <NeedsYouSection needs={doc.needs} updated={updated} ago={ago} />
+        {body && <section className="room-sidebar-section" aria-label="Pinned notes">{body}</section>}
+      </>
+    )
+  }
+  return (
+    <section className="room-sidebar-section room-overview-pinned" aria-label={doc.title}>
+      {body}
+      <p className="room-overview-pinned-updated">{updated}</p>
+    </section>
+  )
+}
+
 /** A project's progress as Linear draws it: a ring in its status colour. */
 function ProgressRing({ percent, color }: { percent: number; color: string }) {
   const r = 6.5
@@ -73,8 +106,8 @@ function ProgressRing({ percent, color }: { percent: number; color: string }) {
 /**
  * A room's side panel: what was shared in it (issues and PRs, Obsidian notes,
  * links, images, files, places), collected from the loaded
- * messages. A column beside the chat on wide screens, a full sheet on the
- * phone. A row opens its thing; "In chat" under it finds the message it came from.
+ * messages. A column beside the chat on wide screens, floating over it on
+ * narrower ones, a full sheet on the phone. A row opens its thing; "In chat" under it finds the message it came from.
  * When agents published pages to claude.ai, an Artifacts tab shows them, one
  * at a time, from the copy the bot keeps (claude.ai itself can't be framed).
  * The Browser tab opens any page beside the chat (BrowserPanel).
@@ -96,32 +129,58 @@ export interface RoomOverview {
   issues: string[]
   /** 'agent' when it said so (construct-issue), 'name' when read from the room name. */
   issuesFrom: 'agent' | 'name' | null
+  /** A Markdown file pinned to the room (construct-pin), shown read-only. */
+  pinned?: PinnedDoc | null
 }
 
-// The panel's width on wide screens, dragged by its left edge and remembered.
-// A page and a list want different widths, so each keeps its own; unset, the
+// The panel's width on wide screens, dragged by its left edge and remembered
+// per room. A page and a list want different widths, so each keeps its own. A
+// room not resized yet takes the width last dragged in any room; unset, the
 // stylesheet's default applies.
 type WidthMode = 'list' | 'page'
 const WIDTH_KEY: Record<WidthMode, string> = { list: 'room-sidebar-width', page: 'room-sidebar-page-width' }
 const MIN_WIDTH = 260
 // The chat keeps at least this much of the row.
 const CHAT_MIN = 360
+// Floating over the chat, it leaves a strip of it to tap (as in the stylesheet).
+const FLOATING_MARGIN = 56
 
-function storedWidth(mode: WidthMode): number | undefined {
+function roomWidthKey(mode: WidthMode, roomId: string): string {
+  return `${WIDTH_KEY[mode]}:${roomId}`
+}
+
+function readWidth(key: string): number | undefined {
   try {
-    const n = Number(localStorage.getItem(WIDTH_KEY[mode]))
+    const n = Number(localStorage.getItem(key))
     return Number.isFinite(n) && n >= MIN_WIDTH ? n : undefined
   } catch { return undefined }
 }
 
-function clampWidth(w: number): number {
-  return Math.round(Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - CHAT_MIN)))
+function storedWidth(mode: WidthMode, roomId: string | undefined): number | undefined {
+  const roomWidth = roomId ? readWidth(roomWidthKey(mode, roomId)) : undefined
+  return roomWidth ?? readWidth(WIDTH_KEY[mode])
 }
 
-export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, onLoadMore, onJump, onOpenImage, onClose, motion, onMotionEnd, tab, onTab, openArtifact, onOpenArtifact, browserUrl, onBrowserUrl, roomId, linearSample, overview }: {
+function storeWidth(key: string, w: number | undefined) {
+  if (w === undefined) localStorage.removeItem(key)
+  else localStorage.setItem(key, String(w))
+}
+
+function clampWidth(w: number): number {
+  const kept = window.matchMedia(PANEL_BESIDE_QUERY).matches ? CHAT_MIN : FLOATING_MARGIN
+  return Math.round(Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - kept)))
+}
+
+export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, onLoadMore, onJump, onOpenImage, onClose, motion, onMotionEnd, tab, onTab, openArtifact, onOpenArtifact, browserUrl, onBrowserUrl, roomId, linearSample, overview, details, active = true }: {
   media: RoomMedia
+  /** False while the room is open but not on screen (another room is). The
+   * artifact's page isn't kept running there: each copy can be most of a
+   * megabyte, and rooms stay mounted once visited. */
+  active?: boolean
   /** The Room tab's contents; without it there is no Room tab. */
   overview?: RoomOverview
+  /** Shown in the Room tab under its alert: the model picker and the topic. */
+  details?: ReactNode
   /** Resolved image/file URLs by event id. */
   mediaUrls: Record<string, string>
   hasMore: boolean
@@ -143,9 +202,18 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
   onBrowserUrl: (url: string | null) => void
   /** Linear details to show instead of fetching them (the design page). */
   linearSample?: LinearInfo
-  /** Keeps the Browser tab's history for this room on this device. */
+  /** Keeps the Browser tab's history and the panel's width for this room on this device. */
   roomId?: string
 }) {
+  // Fetch the newest artifact's copy while the panel is open, so its tab opens
+  // on the page. resolveMediaUrl keeps it for ArtifactPreview.
+  const newest = media.artifacts[0]?.snapshot
+  useEffect(() => {
+    if (!active || !newest) return
+    const encrypted = newest.file ? { file: newest.file, mimetype: 'text/html' } : undefined
+    void resolveMediaUrl(getClient(), newest.mxc, undefined, undefined, undefined, encrypted)
+  }, [active, newest])
+
   // No artifacts, no Artifacts tab.
   const hasArtifacts = media.artifacts.length > 0
   const current: SidebarTab = tab === 'browser' ? 'browser'
@@ -157,7 +225,7 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
     : null
 
   const mode: WidthMode = shown || current === 'browser' ? 'page' : 'list'
-  const [widths, setWidths] = useState<Partial<Record<WidthMode, number>>>(() => ({ list: storedWidth('list'), page: storedWidth('page') }))
+  const [widths, setWidths] = useState<Partial<Record<WidthMode, number>>>(() => ({ list: storedWidth('list', roomId), page: storedWidth('page', roomId) }))
   const [resizing, setResizing] = useState(false)
   const asideRef = useRef<HTMLElement>(null)
   const dragRef = useRef<{ x: number; width: number } | null>(null)
@@ -165,8 +233,8 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
     setWidths((prev) => ({ ...prev, [mode]: w }))
     if (!persist) return
     try {
-      if (w === undefined) localStorage.removeItem(WIDTH_KEY[mode])
-      else localStorage.setItem(WIDTH_KEY[mode], String(w))
+      storeWidth(WIDTH_KEY[mode], w)
+      if (roomId) storeWidth(roomWidthKey(mode, roomId), w)
     } catch { /* private mode: the width just isn't remembered */ }
   }
   const onResizeDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -195,20 +263,9 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
     if (e.key === 'ArrowRight') { e.preventDefault(); setWidth(clampWidth(current - step), true) }
   }
 
-  // On the phone the panel is a sheet: a swipe to the right puts it away.
-  // Not from inside a page, which keeps its own touches.
-  const swipeRef = useRef<{ x: number; y: number } | null>(null)
-  const onSwipeStart = (e: React.TouchEvent) => {
-    swipeRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
-  }
-  const onSwipeEnd = (e: React.TouchEvent) => {
-    const start = swipeRef.current
-    swipeRef.current = null
-    if (!start || window.matchMedia('(min-width: 641px)').matches) return
-    const dx = e.changedTouches[0].clientX - start.x
-    const dy = Math.abs(e.changedTouches[0].clientY - start.y)
-    if (dx > 80 && dy < 60) onClose()
-  }
+  // A swipe to the right puts it away. Not from inside a page, which keeps its
+  // own touches.
+  const swipeAway = useSwipe((direction) => { if (direction === 'right') onClose() })
   // Links by site, sites in order of their newest link.
   const linkGroups = useMemo(() => {
     const groups = new Map<string, RoomLink[]>()
@@ -345,14 +402,15 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
   ] as const).filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`)
 
   return (
+    <>
+    <div className={`room-sidebar-backdrop${motion === 'out' ? ' room-sidebar-backdrop--out' : ''}`} onClick={onClose} aria-hidden="true" />
     <aside
       ref={asideRef}
       className={`room-sidebar${mode === 'page' ? ' room-sidebar--wide' : ''}${resizing ? ' room-sidebar--resizing' : ''}${motion ? ` room-sidebar--${motion}` : ''}`}
       style={widths[mode] ? ({ '--room-sidebar-width': `${widths[mode]}px` } as React.CSSProperties) : undefined}
       aria-label="Shared in this room"
       aria-hidden={motion === 'out' || undefined}
-      onTouchStart={onSwipeStart}
-      onTouchEnd={onSwipeEnd}
+      {...swipeAway}
       // Its own slide only, not one bubbling up from inside.
       onAnimationEnd={(e) => { if (e.target === e.currentTarget) onMotionEnd?.() }}
     >
@@ -411,6 +469,10 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
       {current === 'room' && overview ? (
         <div className="room-sidebar-body room-overview">
           <OverviewStatus overview={overview} onJump={onJump} />
+
+          {details}
+
+          {overview.pinned && <PinnedSection doc={overview.pinned} />}
 
           {overview.plan && (
             <section className="room-sidebar-section">
@@ -512,7 +574,7 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
             </a>
           </div>
           {shown.snapshot
-            ? <ArtifactPreview key={shown.snapshot.mxc} snapshot={shown.snapshot} title={shown.title ?? 'Artifact'} />
+            ? active && <ArtifactPreview key={shown.snapshot.mxc} snapshot={shown.snapshot} title={shown.title ?? 'Artifact'} />
             : <p className="artifact-preview-note">There's no in-app copy of this page: it was published with supporting files, its upload failed, or it was posted as a plain link. Open it on claude.ai.</p>}
         </div>
       ) : current === 'artifacts' ? (
@@ -620,5 +682,6 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
       </div>
       )}
     </aside>
+    </>
   )
 }

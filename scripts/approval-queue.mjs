@@ -1,5 +1,18 @@
 // One approval question per room, with the rest waiting behind it.
 //
+// An answer from Construct names its card (src/lib/approval.ts), because
+// "Approve" alone does not: a slow or retried one could arrive once the next
+// card is up and approve a call nobody looked at.
+const ANSWER_KEY = 'com.construct.approval_answer'
+
+/** Whether a message answers a card other than the one waiting (`current`, whose
+ *  `cardId` is set once it is posted). Typed answers name none: never stale. */
+export function isStaleAnswer(content, current) {
+  const id = content?.[ANSWER_KEY]?.event_id
+  return typeof id === 'string' && id !== current?.cardId
+}
+
+//
 // Split out of claude-code-bot.mjs so it can be tested without logging into
 // Matrix: everything here is bookkeeping, and the two things that touch the
 // world — putting a card up, saying a question expired — are passed in.

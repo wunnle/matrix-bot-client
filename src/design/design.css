@@ -36,7 +36,8 @@
 /* The pill row hides itself outside the composer's footer; here it just shows. */
 .dl-footer .pills { position: static; opacity: 1; visibility: visible; transform: none; pointer-events: auto; }
 .dl-shared { height: 560px; display: flex; max-width: 360px; }
-.dl-shared .room-sidebar { position: static; z-index: auto; flex: 1; width: auto; border: none; padding-top: 0; }
+.dl-shared .room-sidebar { position: static; z-index: auto; flex: 1; width: auto; max-width: none; border: none; box-shadow: none; padding-top: 0; }
+.dl-shared .room-sidebar-backdrop { display: none; }
 
 .dl-sprites { display: flex; flex-wrap: wrap; gap: 16px; }
 .dl-sprite { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }

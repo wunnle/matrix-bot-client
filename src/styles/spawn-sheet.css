@@ -61,9 +61,33 @@
 .spawn-sheet-composer-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
   padding: 0 8px 8px 16px;
 }
+/* The hint or dictation status takes the slack; mic and Start sit at the right. */
+.spawn-sheet-composer-bar > :first-child { flex: 1; min-width: 0; }
+.spawn-sheet-voice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.spawn-sheet-mic {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: var(--text-muted);
+  transition: background 0.15s, color 0.15s;
+}
+.spawn-sheet-mic .material-icons { font-size: 22px; }
+.spawn-sheet-mic:hover { background: var(--bg-hover); color: var(--text); }
+.spawn-sheet-mic.is-on,
+.spawn-sheet-mic.is-on:hover { background: var(--accent-dim); color: var(--accent); }
 .spawn-sheet-keys {
   display: flex;
   align-items: center;
@@ -80,6 +104,31 @@
   border-radius: 6px;
   font: 11px/18px system-ui, -apple-system, sans-serif;
   text-align: center;
+}
+/* Personal / Colonist: a segmented control under the title (Claude only). */
+.spawn-sheet-scopes {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  margin-top: 14px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--bg-hover);
+}
+.spawn-sheet-scope {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-muted);
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.spawn-sheet-scope:hover { color: var(--text); }
+.spawn-sheet-scope.is-active {
+  background: var(--bg-input);
+  color: var(--text-strong);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
 }
 /* No keyboard shortcut to advertise on a touch screen. */
 @media (hover: none) { .spawn-sheet-keys { visibility: hidden; } }
@@ -101,7 +150,7 @@
   padding: 0 12px 0 16px;
   border-radius: 10px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 14px;
   font-weight: 550;
   transition: background 0.15s, opacity 0.15s;
@@ -112,7 +161,7 @@
 /* On desktop the tiles live in the sidebar, so a bottom sheet over the chat
    pane opened far from the click with a drag handle nothing can drag. There it
    is a centered dialog over the whole window instead. */
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .spawn-sheet-overlay { left: 0; align-items: center; padding: 24px; }
   .spawn-sheet {
     max-width: 520px;

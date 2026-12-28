@@ -75,6 +75,10 @@ const CASES = [
   ['construct-activity end --id deploy --tone success', 'allow'],
   ['/tmp/construct-activity start --id x --title y', 'deny'],             // not the PATH one
   ['construct-browse https://example.com --title Docs', 'allow'],
+  ['construct-browse https://example.com --default --title Docs', 'allow'],  // through the bot, its own rooms
+  ['construct-browse --default --clear', 'allow'],
+  ['construct-browse https://example.com --default --account ~/projects/selfhost-matrix/accounts/accountant.json', 'deny'],
+  ['construct-browse --default --clear --as accounts/sinan.json', 'deny'],
   ['construct-rename "BEN-359 Scruffy captures"', 'allow'],
   ['construct-issue BEN-359 BEN-364', 'allow'],
   ['construct-issue --clear', 'allow'],
@@ -206,7 +210,15 @@ const CASES = [
   // script there must not inherit the real one's trust.
   ['python3 /tmp/ha_helper.py', 'deny'],
   ['node /tmp/room-rename.mjs "X"', 'deny'],
-  ['node ~/.claude-bot-worktrees/matrix-pwa-BenderDev-6/scripts/room-rename.mjs "X"', 'deny'],
+  // A worktree's own scripts run like its npm test does (approval audit, 2026-12).
+  ['node ~/.claude-bot-worktrees/matrix-pwa-BenderDev-6/scripts/room-rename.mjs "X"', 'allow'],
+  ['node --test scripts/x.test.mjs', 'allow'],
+  ['node ~/projects/bender-sandbox/scripts/istanbul-scrape.mjs --dry', 'allow'],
+  ['python3 ~/projects/foo/run.py', 'allow'],
+  ['node /tmp/x.mjs', 'deny'],
+  ['node --import=/tmp/evil.mjs scripts/x.mjs', 'deny'],
+  ['node -e "1" scripts/x.mjs', 'deny'],
+  ['node ~/matrix-pwa/scripts/claude-code-bot.mjs', 'deny'],
   // An interpreter is only trusted with one of those files, never inline code.
   ['python3 -c "import os; os.system(\'id\')"', 'deny'],
   ['python3', 'deny'],
@@ -218,7 +230,71 @@ const CASES = [
   ["awk '{print $1/1000}' /sys/class/thermal/thermal_zone0/temp", 'allow'],
   ['awk \'{print > "/etc/passwd"}\' f', 'deny'],
   ['timeout 180 node --check scripts/claude-code-bot.mjs', 'allow'],
-  ['timeout 180 node scripts/codex-app-server-spike.mjs', 'deny'],
+  ['timeout 180 node scripts/codex-app-server-spike.mjs', 'allow'],
+  // cd ~ is what hermes chat needs; agents carry it onto everything else.
+  ['cd ~ && hermes status 2>&1 | head -20', 'allow'],
+  ['cd ~ && hermes --version', 'allow'],
+  ['cd ~ && git -C ~/matrix-pwa log --oneline -5', 'allow'],
+  ['cd ~ && systemctl --user --failed', 'allow'],
+  ['cd ~ && cat .env', 'deny'],
+  ['cd ~ && grep -r TOKEN', 'deny'],
+  ['cd ~ && hermes status < .env', 'deny'],
+  ['cd ~ && node x.mjs', 'deny'],
+  // A quoted regex is not a glob over .env.
+  ['adb -s 192.168.1.122:5555 shell dumpsys window | grep "mCurrentFocus=.*"', 'allow'],
+  ["sed -n '264s/.*/x/p' scripts/foo.mjs", 'allow'],
+  ['grep ".env" .env', 'deny'],
+  ['cat ~/.*', 'deny'],
+  // git listings with flags; creating, deleting and tagging still ask.
+  ['git branch --show-current', 'allow'],
+  ['git branch -a -v', 'allow'],
+  ['git branch --list "agent/*"', 'allow'],
+  ['git branch --contains HEAD', 'allow'],
+  ['git branch foo', 'deny'],
+  ['git branch -D foo', 'deny'],
+  ['git remote -v', 'allow'],
+  ['git remote get-url origin', 'allow'],
+  ['git remote add x y', 'deny'],
+  ['git tag -l "v*"', 'allow'],
+  ['cd ~/matrix-pwa && git tag v1', 'deny'],
+  ['cd ~/matrix-pwa && git tag -a v1 -m x', 'deny'],
+  ['cd ~/matrix-pwa && git tag -l', 'allow'],
+  ['cd ~/matrix-pwa && git branch -v', 'allow'],
+  ['cd ~/matrix-pwa && git branch -d x', 'deny'],
+  ['git ls-tree HEAD scripts', 'allow'],
+  ['git merge-base main HEAD', 'allow'],
+  ['systemctl --failed', 'allow'],
+  ['loginctl show-session 2 -p Type', 'allow'],
+  ['loginctl terminate-session 2', 'deny'],
+  ['ddcutil detect', 'allow'],
+  ['ddcutil --bus 3 getvcp 10', 'allow'],
+  ['ddcutil setvcp 10 50', 'deny'],
+  ['vercel-wait abc123', 'allow'],
+  ['wa status', 'allow'],
+  ['approval-audit 7d --why', 'allow'],
+  // the speed test signs in by itself; a login file handed to a script still asks
+  ['construct-bench run --port 4179,4180 --runs 3 --stream', 'allow'],
+  ['construct-bench login && page shot http://localhost:4179/rooms', 'allow'],
+  ['/tmp/construct-bench run', 'deny'],
+  ['node bench.mjs /tmp/x/auth.json', 'deny'],
+  ['cat ~/.local/state/construct-bench/auth.json', 'deny'],
+  // the self-hosted Matrix logins and the registration token
+  ['jq . ~/projects/selfhost-matrix/accounts/sinan.json', 'deny'],
+  ['cd ~/projects/selfhost-matrix/accounts && jq -r .password benchbot.json', 'deny'],
+  ['cat ~/projects/selfhost-matrix/accounts/*.json', 'deny'],
+  ['grep -r token ~/projects/selfhost-matrix/accounts', 'deny'],
+  ['cat ~/projects/selfhost-matrix/reg_token', 'deny'],
+  ['grep -n port ~/projects/selfhost-matrix/tuwunel.toml', 'allow'],
+  ['/tmp/vercel-wait', 'deny'],
+  ['ffprobe -v error clip.mp4', 'allow'],
+  ['ffmpeg -y -i in.mp4 -vf scale=640:-1 /tmp/out.mp4', 'allow'],
+  ['ffmpeg -y -i in.mp4 /home/wunnle/.bashrc', 'deny'],
+  ['ffmpeg -i in.mp4 /home/wunnle/x.mp4 /tmp/out.mp4', 'deny'],
+  ['systemctl --user restart whatsapp-collector', 'allow'],
+  ['systemctl --user restart launcher-items.service', 'allow'],
+  ['systemctl --user restart hermes-gateway', 'deny'],
+  ['systemctl restart whatsapp-collector', 'deny'],
+  ['systemctl --user restart whatsapp-collector hermes-gateway', 'deny'],
   ['npx tsc -b --noEmit', 'allow'],
   ['for i in 120 121; do linear get CLA-$i; done', 'allow'],
   ['for i in 1 2; do rm -rf /tmp/$i; done', 'deny'],
@@ -245,6 +321,19 @@ const CASES = [
   ['git branch -D agent/benderdev-99', 'deny'],
   ['git worktree list', 'allow'],
   ['git worktree prune', 'deny'],
+  // Opening and closing a task's own checkout (approval audit, 2026-12).
+  ['cd ~/matrix-pwa && git worktree add -b agent/x ~/.claude-bot-worktrees/matrix-pwa-x', 'allow'],
+  ['git -C /home/wunnle/matrix-pwa worktree add -q -b agent/x .claude/worktrees/x', 'allow'],
+  ['cd ~/matrix-pwa && git worktree remove /home/wunnle/.claude-bot-worktrees/matrix-pwa-x', 'allow'],
+  ['cd ~/matrix-pwa && git worktree remove --force ~/.claude-bot-worktrees/matrix-pwa-x', 'deny'],
+  ['cd ~/matrix-pwa && git worktree remove -f ~/.claude-bot-worktrees/matrix-pwa-x', 'deny'],
+  ['cd ~/matrix-pwa && git worktree add -B main ~/.claude-bot-worktrees/x', 'deny'],
+  ['cd ~/matrix-pwa && git worktree add -b x /home/wunnle/x', 'deny'],
+  ['cd ~/matrix-pwa && git worktree add -b x ~/.claude-bot-worktrees', 'deny'],
+  ['cd ~/matrix-pwa && git worktree add -b x ~/.claude-bot-worktrees/../.ssh', 'deny'],
+  ['cd ~/matrix-pwa && git worktree add -b x $HOME/.claude-bot-worktrees/$X', 'deny'],
+  ['cd ~/matrix-pwa && git worktree add -b x ~/.claude/worktrees/x', 'deny'],
+  ['cd ~/matrix-pwa && git worktree move a b', 'deny'],
   ['git -C /home/wunnle/matrix-pwa merge --ff-only agent/benderdev-6', 'deny'],
   // …and not from the parent checkout, where main lives.
   ['git commit -am wip', 'deny', path.join(os.homedir(), 'matrix-pwa')],
@@ -398,7 +487,15 @@ const CASES = [
   ['adb -s 192.168.1.122:5555 shell logcat', 'deny'],
   ['adb -s 192.168.1.122:5555 shell settings put secure x 1', 'deny'],
   ['adb -s 192.168.1.122:5555 shell dumpsys battery set level 5', 'deny'],
-  ['adb -s 192.168.1.122:5555 shell input keyevent 3', 'deny'],
+  // The TV box's UI may be driven; another device, or other verbs, still ask.
+  ['adb -s 192.168.1.122:5555 shell input keyevent 3', 'allow'],
+  ['adb -s 192.168.1.122:5555 shell am start -n com.x/.Main', 'allow'],
+  ['adb -s 192.168.1.122:5555 shell uiautomator dump /sdcard/ui.xml', 'allow'],
+  ['adb connect 192.168.1.122:5555', 'allow'],
+  ['adb shell input keyevent 3', 'deny'],
+  ['adb -s 192.168.1.50:5555 shell input keyevent 3', 'deny'],
+  ['adb -s 192.168.1.122:5555 shell am force-stop com.x', 'deny'],
+  ['adb -s 192.168.1.122:5555 shell input text "a;reboot"', 'deny'],
   ['adb -s 192.168.1.122:5555 shell wm size 1080x1920', 'deny'],
   ['adb -s 192.168.1.122:5555 shell "dumpsys x; reboot"', 'deny'],
   ['adb -s 192.168.1.122:5555 shell dumpsys\\;reboot', 'deny'],
@@ -424,6 +521,7 @@ console.log(`${CASES.length - failed}/${CASES.length} rule assertions passed`)
 // the same auto-allow list.
 for (const [tool, input, expected, why] of [
   ['Read', { file_path: '/home/wunnle/.codex/auth.json' }, 'deny', 'codex tokens'],
+  ['Read', { file_path: '/home/wunnle/projects/selfhost-matrix/accounts/sinan.json' }, 'deny', 'matrix login'],
   ['Read', { file_path: '/home/wunnle/.claude/.credentials.json' }, 'deny', "Claude's own OAuth"],
   ['Read', { file_path: '/home/wunnle/matrix-pwa/scripts/.env' }, 'deny', 'bot password'],
   ['Read', { file_path: '/home/wunnle/.ssh/id_ed25519' }, 'deny', 'ssh key'],
@@ -507,6 +605,11 @@ for (const [file, expected] of [
   ['/home/wunnle/.hermes/scripts/event_notes.py', 'allow'],
   ['/home/wunnle/.hermes/rooms.yaml', 'allow'],
   ['/home/wunnle/.claude/projects/-home-wunnle-matrix-pwa/memory/MEMORY.md', 'allow'],
+  ['/home/wunnle/.hermes/plugins/platforms/construct-matrix/adapter.py', 'allow'],
+  ['/home/wunnle/.hermes/plugins/fast-commands/jev_router.py', 'allow'],
+  ['/home/wunnle/.hermes/plugins/holographic/__init__.py', 'deny'],   // installed, not in git
+  ['/home/wunnle/.hermes/plugins/fast-commands/../../config.yaml', 'deny'],
+  ['/home/wunnle/.hermes/plugins/fast-commands/.env', 'deny'],
   ['/home/wunnle/.hermes/config.yaml', 'deny'],
   ['/home/wunnle/.hermes/profiles/colonist/SOUL.md', 'deny'],
   ['/home/wunnle/.hermes/skills/x/.env', 'deny'],
@@ -584,9 +687,12 @@ if (process.argv.includes('--replay')) {
 // wait as long as its own timeout says — fetch used to give up at five minutes
 // whatever that was. APPROVAL_HOOK_SLOW_MS=310000 proves the long case; the
 // default only proves the plumbing.
-async function viaBroker(delayMs, timeoutMs) {
+let lastBrokerBody
+async function viaBroker(delayMs, timeoutMs, toolInput = { command: 'git push' }) {
   const server = http.createServer((req, res) => {
-    req.resume()
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => { lastBrokerBody = body })
     setTimeout(() => res.end('{"decision":"allow","reason":"answered"}'), delayMs)
   })
   server.headersTimeout = 0
@@ -596,7 +702,7 @@ async function viaBroker(delayMs, timeoutMs) {
     const child = execFile('node', [HOOK], {
       env: { ...process.env, AGENT_APPROVAL_URL: `http://127.0.0.1:${server.address().port}/approve`, AGENT_APPROVAL_TIMEOUT_MS: String(timeoutMs) },
     }, (_err, stdout) => resolve(stdout))
-    child.stdin.end(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git push' }, cwd: WORKTREE, session_id: 'test' }))
+    child.stdin.end(JSON.stringify({ tool_name: 'Bash', tool_input: toolInput, cwd: WORKTREE, session_id: 'test' }))
   })
   server.close()
   return JSON.parse(out).hookSpecificOutput.permissionDecision
@@ -604,11 +710,17 @@ async function viaBroker(delayMs, timeoutMs) {
 const slow = Number(process.env.APPROVAL_HOOK_SLOW_MS ?? 300)
 for (const [delay, timeout, expected, why] of [
   [slow, slow + 5000, 'allow', `broker answers after ${Math.round(slow / 1000)}s`],
-  [3000, 500, 'deny', 'broker slower than the hook timeout'],
+  [5000, 500, 'deny', 'broker slower than the hook timeout'],
 ]) {
   const got = await viaBroker(delay, timeout)
   if (got !== expected) { failed++; console.log(`FAIL  ${why}: want ${expected}, got ${got}`) }
   else console.log(`ok    ${why}: ${got}`)
 }
+
+// The Bash description rides along to the broker so the card can lead with it.
+await viaBroker(0, 5000, { command: 'git push', description: 'Push the branch' })
+const sentDescription = JSON.parse(lastBrokerBody ?? '{}').description
+if (sentDescription !== 'Push the branch') { failed++; console.log(`FAIL  Bash description reaches the broker: got ${sentDescription}`) }
+else console.log('ok    Bash description reaches the broker')
 
 process.exit(failed ? 1 : 0)

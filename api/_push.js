@@ -12,7 +12,8 @@
  * code path. Underscore prefix keeps Vercel from routing this as an endpoint.
  */
 import webpush from "web-push";
-import { apnsSend, apnsConfigured, isEnvMismatch } from "./_apns.js";
+import { apnsSendWithFallback, apnsConfigured } from "./_apns.js";
+import { isRetryable, retryLater } from "./_push-retry.js";
 import { recordNotify, recordAlerted, activeClients, seenEventBefore } from "./live-activity.js";
 import { signedMediaUrl } from "./_media-sig.js";
 
@@ -31,6 +32,27 @@ export const AGENT_BOT_IDS = new Set(
 const avatarCache = new Map(); // roomId -> { mxc, ts }
 const AVATAR_TTL_MS = 10 * 60 * 1000;
 
+/** First 8 characters of a pushkey: enough to tell devices apart in a log. */
+function shortKey(pushkey) {
+  return String(pushkey).slice(0, 8);
+}
+
+/** One line per push, saying what happened to it on each device, so a missed
+    notification can be explained afterwards (journalctl -u construct-api on
+    the Pi, Vercel's function logs otherwise). Grep for "push ". */
+function logPush(source, roomId, eventId, outcome) {
+  console.log(`push ${source} ${roomId ?? "-"} ${eventId ?? "-"}: ${outcome}`);
+}
+
+/** What Apple said, for the log line. */
+function apnsOutcome(r) {
+  return r.status === 200 ? "sent" : `apns:${r.status} ${String(r.body ?? "").slice(0, 80)}`.trim();
+}
+
+// The newest unread count sent to each device, so an alert retried minutes
+// later doesn't put an old number back on the icon.
+const lastBadge = new Map(); // pushkey -> unread
+
 export async function roomStateEvent(roomId, type, stateKey = "") {
   if (!ACCESS_TOKEN) return null;
   const url = `${HOMESERVER}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/${type}/${encodeURIComponent(stateKey)}`;
@@ -43,19 +65,37 @@ export async function roomStateEvent(roomId, type, stateKey = "") {
   }
 }
 
-// The room's own avatar, falling back to the sender's (covers DM-style rooms
-// with no explicit m.room.avatar). null → the notification stays a plain banner.
-async function resolveRoomAvatarMxc(roomId, sender) {
-  const hit = avatarCache.get(roomId);
+// SENDER_AVATAR_ROOMS ("@user:hs=!room:hs,…"): bots that also have a room of
+// their own. Their pushes show that room's picture, so in a shared room like
+// the Lobby the banner shows who is talking rather than the shared room.
+export function senderAvatarRooms(raw = process.env.SENDER_AVATAR_ROOMS || "") {
+  const map = new Map();
+  for (const pair of raw.split(",")) {
+    const i = pair.indexOf("=");
+    if (i > 0) map.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
+  }
+  return map;
+}
+
+// The sender's own room avatar when configured, else the room's own avatar,
+// falling back to the sender's (covers DM-style rooms with no explicit
+// m.room.avatar). null → the notification stays a plain banner.
+export async function resolveRoomAvatarMxc(roomId, sender) {
+  const ownRoom = sender ? senderAvatarRooms().get(sender) : undefined;
+  const key = ownRoom ? `${roomId}|${sender}` : roomId;
+  const hit = avatarCache.get(key);
   if (hit && Date.now() - hit.ts < AVATAR_TTL_MS) return hit.mxc;
   let mxc = null;
-  const roomAvatar = await roomStateEvent(roomId, "m.room.avatar");
-  if (roomAvatar?.url) mxc = roomAvatar.url;
-  else if (sender) {
-    const member = await roomStateEvent(roomId, "m.room.member", sender);
-    if (member?.avatar_url) mxc = member.avatar_url;
+  if (ownRoom) mxc = (await roomStateEvent(ownRoom, "m.room.avatar"))?.url ?? null;
+  if (!mxc) {
+    const roomAvatar = await roomStateEvent(roomId, "m.room.avatar");
+    if (roomAvatar?.url) mxc = roomAvatar.url;
+    else if (sender) {
+      const member = await roomStateEvent(roomId, "m.room.member", sender);
+      if (member?.avatar_url) mxc = member.avatar_url;
+    }
   }
-  avatarCache.set(roomId, { mxc, ts: Date.now() });
+  avatarCache.set(key, { mxc, ts: Date.now() });
   return mxc;
 }
 
@@ -152,6 +192,41 @@ export function suppressReason(content) {
   return null;
 }
 
+// The run of [[quick answers]] a message ends with, and one of them.
+const TRAILING_ACTIONS = /(?:\s*\[\[[^\]\n]{1,80}\]\])+\s*$/;
+const ACTION = /\[\[([^\]\n]{1,80})\]\]/g;
+const FORM_BLOCK = /```form[ \t]*\r?\n([\s\S]*?)```/;
+
+/**
+ * What the phone's "What's new" widget badges this message as, by the same
+ * rules as the room tiles (src/lib/roomNotice.ts). `noticeOpen` marks a
+ * question asked outright, which outlives being read. A message nothing marks
+ * is a plain "unread": only the app can tell an update from a reply.
+ */
+export function noticeFor(content) {
+  const tag = content["com.construct.notice"];
+  let form = null;
+  const block = FORM_BLOCK.exec(content.body);
+  if (block) try { form = JSON.parse(block[1]); } catch { /* not a form */ }
+  const isForm = Array.isArray(form?.options);
+  const question = isForm && typeof form.question === "string" ? { noticeText: form.question.trim().slice(0, 200) } : {};
+  if (["important", "question", "update"].includes(tag)) {
+    return { notice: tag, ...(tag === "question" ? { noticeOpen: true } : {}), ...question };
+  }
+  if (isForm) return { notice: "question", noticeOpen: true, ...question };
+  const run = TRAILING_ACTIONS.exec(content.body)?.[0] ?? "";
+  const answers = [...run.matchAll(ACTION)].map((m) => m[1].trim());
+  // Bot commands (!model, /luna) are pills, not answers.
+  const choices = answers.length > 0 && !answers.some((a) => /^[!/]/.test(a));
+  return { notice: choices ? "question" : "unread" };
+}
+
+/** The thread a message is in (its root's id), so a tap can open it there. */
+function threadIdOf(content) {
+  const rel = content["m.relates_to"];
+  return rel?.rel_type === "m.thread" && typeof rel.event_id === "string" ? { threadId: rel.event_id } : {};
+}
+
 /** The APNs alert payload for a message. Pure, so it can be tested. */
 export function apnsPayloadFor({ room_id, room_name, content, sender, sender_display_name, counts }, avatarUrl) {
   const title = room_name || "Hermes";
@@ -191,6 +266,7 @@ export function apnsPayloadFor({ room_id, room_name, content, sender, sender_dis
       ...(counts?.unread != null ? { badge: counts.unread } : {}),
     },
     roomId: room_id,
+    ...threadIdOf(content),
     // Proxy (https) URL of the room avatar for the service extension to
     // download and hang on the communication-notification intent. null when
     // the room has no resolvable avatar — the extension falls back to the
@@ -207,6 +283,8 @@ export function apnsPayloadFor({ room_id, room_name, content, sender, sender_dis
     // Activity's; only present when bender suggested any.
     ...(actions.length ? { actions: actions.slice(0, 3) } : {}),
     sender: sender_display_name || null,
+    // Agent rooms have their own states, which a widget can't keep up with.
+    ...(AGENT_BOT_IDS.has(sender) ? {} : noticeFor(content)),
   };
 }
 
@@ -217,6 +295,7 @@ export function webPushPayloadFor({ room_id, room_name, content, counts }, avata
     title: room_name || "Hermes",
     body,
     roomId: room_id || null,
+    ...threadIdOf(content),
     icon: avatarUrl,
     unread: counts?.unread ?? null,
   };
@@ -234,7 +313,10 @@ export function webPushPayloadFor({ room_id, room_name, content, counts }, avata
 export async function deliver(notification, { dedupeKey = notification.event_id, source = "homeserver" } = {}) {
   const { room_id, content, event_id, sender, devices = [] } = notification;
   const reason = suppressReason(content);
-  if (!room_id || reason) return { rejected: [], suppressed: reason ?? "no room" };
+  if (!room_id || reason) {
+    logPush(source, room_id, event_id, `suppressed:${reason ?? "no room"}`);
+    return { rejected: [], suppressed: reason ?? "no room" };
+  }
 
   const rejected = [];
   // APNs devices that now show an alert for this room.
@@ -258,6 +340,7 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
   // slow run comes back as the same event twice and notifies twice. Recognise
   // the repeat and acknowledge it without acting again.
   if (await seenEventBefore(dedupeKey, 5 * 60 * 1000)) {
+    logPush(source, room_id, event_id, "duplicate");
     return { rejected: [], duplicate: true };
   }
 
@@ -279,8 +362,19 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
   // idle, see presence.ts.)
   //
   // Empty on any error, so an unreadable heartbeat notifies rather than mutes.
+  //
+  // Native clients beat every 15s (presence.ts) and count only while their
+  // last beat is under 25s old. With the 75s window, backgrounding the app
+  // muted its room for up to 75s whenever the "going hidden" beat didn't land,
+  // which iOS often doesn't let it: the WebView freezes first, or another
+  // device's beat, read before it, writes the old visible entry back. That
+  // resurrected entry keeps its old ts, so the short window also expires it.
+  // Erring towards a notification you didn't need beats missing one.
   const ENGAGED_MS = 90 * 1000;
-  const visible = (await activePromise).filter((c) => c.visible);
+  const NATIVE_FRESH_MS = 25 * 1000;
+  const visible = (await activePromise).filter(
+    (c) => c.visible && (!c.native || startedAt - c.ts < NATIVE_FRESH_MS)
+  );
   const active = visible.filter(
     (c) => c.lastInputAt != null && startedAt - c.lastInputAt < ENGAGED_MS
   );
@@ -288,13 +382,15 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
     devices.map((d) => d.pushkey).filter((k) => k && !parseWebPushKey(k))
   );
   const isNativeClient = (c) => c.native || nativePushkeys.has(c.pushkey);
+  // On screen in that client: its room, or either pane of a split view.
+  const shows = (c) => c.roomId === room_id || (Array.isArray(c.roomIds) && c.roomIds.includes(room_id));
   const showingRoom = (pushkey) =>
-    visible.some((c) => c.pushkey === pushkey && c.roomId === room_id);
+    visible.some((c) => c.pushkey === pushkey && shows(c));
   const inForeground = (pushkey) => active.some((c) => c.pushkey === pushkey);
   // This room is open, and in use, on another device: you're chatting there,
   // so don't buzz this one.
   const chattingElsewhere = (pushkey) =>
-    active.some((c) => c.pushkey !== pushkey && c.roomId === room_id);
+    active.some((c) => c.pushkey !== pushkey && shows(c));
   // You're working on another device: its window is focused and had input in
   // the last few minutes. Quiet for every room, not just the open one: that
   // device shows (or toasts) them itself. The 90s rule alone buzzed the phone
@@ -314,8 +410,29 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
   // to its pushkey. It is assumed to be the phone, so the room on its screen
   // stays quiet during the seconds between app launch and registration.
   const unregisteredNativeHere = active.some(
-    (c) => !c.pushkey && isNativeClient(c) && c.roomId === room_id
+    (c) => !c.pushkey && isNativeClient(c) && shows(c)
   );
+
+  // Why a device is kept quiet, naming the client responsible, or null to
+  // notify it. Same rules as the checks above; the reason goes into the
+  // per-push log line so a missed notification can be explained afterwards.
+  const who = (c) => (c?.pushkey ? shortKey(c.pushkey) : c?.clientId ?? "?");
+  const quietReason = (pushkey, native) => {
+    if (native && showingRoom(pushkey)) return "showing-room";
+    if (native && unregisteredNativeHere) {
+      return `unregistered-native(${who(active.find((c) => !c.pushkey && isNativeClient(c) && shows(c)))})`;
+    }
+    if (!native && inForeground(pushkey)) return "foreground";
+    if (chattingElsewhere(pushkey)) {
+      return `chatting-on(${who(active.find((c) => c.pushkey !== pushkey && shows(c)))})`;
+    }
+    if (workingElsewhere(pushkey)) {
+      return `working-on(${who(working.find((c) => c.pushkey !== pushkey))})`;
+    }
+    return null;
+  };
+  // One entry per device: "<key> sent", "<key> skip:<reason>", "<key> apns:<status> <body>".
+  const decisions = [];
 
   // Shared by the APNs payload (service extension) and the Web Push icon.
   const avatarUrl = signedMediaUrl(await avatarPromise);
@@ -332,44 +449,55 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
         if (!apnsConfigured()) {
           return; // APNs not configured — don't reject, token may be valid later
         }
-        if (
-          showingRoom(pushkey) ||
-          unregisteredNativeHere ||
-          chattingElsewhere(pushkey) ||
-          workingElsewhere(pushkey)
-        ) {
+        const quiet = quietReason(pushkey, true);
+        if (quiet) {
           presenceSkipped += 1;
+          decisions.push(`${shortKey(pushkey)} skip:${quiet}`);
           return;
         }
         const apnsPayload = apnsPayloadFor(notification, avatarUrl);
-        // Dev builds register sandbox tokens; production/TestFlight builds
-        // register production ones. Try production first, fall back to sandbox
-        // on either mismatch Apple reports:
-        //   BadDeviceToken          — production key, but a sandbox token
-        //   BadEnvironmentKeyInToken — sandbox-only auth key hitting production
-        let r = await apnsSend("api.push.apple.com", pushkey, apnsPayload);
-        if (isEnvMismatch(r)) {
-          r = await apnsSend("api.sandbox.push.apple.com", pushkey, apnsPayload);
-        }
+        if (apnsPayload.aps.badge != null) lastBadge.set(pushkey, apnsPayload.aps.badge);
+        // A timeout doesn't say whether Apple got it, so every attempt carries
+        // the event id: a retry replaces the first alert, never doubles it.
+        const send = () => {
+          if (apnsPayload.aps.badge != null) apnsPayload.aps.badge = lastBadge.get(pushkey);
+          return apnsSendWithFallback(pushkey, apnsPayload, { collapseId: event_id });
+        };
+        const r = await send();
         if (r.status === 410 || (r.status === 400 && r.body.includes("BadDeviceToken"))) {
           rejected.push(pushkey);
         }
         if (r.status === 200) alerted.push(pushkey);
+        const willRetry = isRetryable(r) && retryLater({
+          roomId: room_id,
+          pushkey,
+          at: startedAt,
+          send,
+          onDone: async (last, attempts) => {
+            logPush(`${source}-retry`, room_id, event_id, `${shortKey(pushkey)} ${apnsOutcome(last)} (retry ${attempts})`);
+            if (last.status === 200) await recordAlerted(room_id, [pushkey]);
+          },
+        });
+        decisions.push(`${shortKey(pushkey)} ${apnsOutcome(r)}${willRetry ? " (will retry)" : ""}`);
         return;
       }
 
       // Skipped here rather than in the service worker: on iOS a push that
       // shows nothing counts as silent, and Safari revokes the subscription
       // for those. Not sending it at all is safe.
-      if (inForeground(pushkey) || chattingElsewhere(pushkey) || workingElsewhere(pushkey)) {
+      const quiet = quietReason(pushkey, false);
+      if (quiet) {
         presenceSkipped += 1;
+        decisions.push(`${shortKey(pushkey)} skip:${quiet}`);
         return;
       }
 
       try {
         ensureVapid();
         await webpush.sendNotification(subscription, JSON.stringify(webPushPayloadFor(notification, avatarUrl)));
+        decisions.push(`${shortKey(pushkey)} sent`);
       } catch (err) {
+        decisions.push(`${shortKey(pushkey)} webpush:${err.statusCode ?? "error"}`);
         if (err.statusCode === 410 || err.statusCode === 404) {
           rejected.push(pushkey);
         }
@@ -391,7 +519,9 @@ export async function deliver(notification, { dedupeKey = notification.event_id,
     devices: devices.length,
     activeClients: active.length,
     presenceSkipped,
+    decisions,
   });
+  logPush(source, room_id, event_id, decisions.join(", ") || "no devices");
 
   return { rejected };
 }
@@ -410,10 +540,8 @@ export async function deliverBadge({ counts, devices = [] }) {
   await Promise.all(
     devices.map(async ({ pushkey }) => {
       if (!pushkey || parseWebPushKey(pushkey)) return;
-      const payload = { aps: { badge: counts.unread } };
-      const opts = { priority: 5 };
-      let r = await apnsSend("api.push.apple.com", pushkey, payload, opts);
-      if (isEnvMismatch(r)) r = await apnsSend("api.sandbox.push.apple.com", pushkey, payload, opts);
+      lastBadge.set(pushkey, counts.unread);
+      const r = await apnsSendWithFallback(pushkey, { aps: { badge: counts.unread } }, { priority: 5 });
       if (r.status === 410 || (r.status === 400 && r.body.includes("BadDeviceToken"))) rejected.push(pushkey);
     })
   );

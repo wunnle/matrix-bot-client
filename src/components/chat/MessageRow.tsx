@@ -2,11 +2,15 @@ import React, { memo } from 'react'
 import type { Message, ConstructApproval, ConstructForm } from '../../types'
 import type { AgentRun } from '../../hooks/useAgentActivity'
 import { AgentActivityBar } from '../AgentActivityBar'
+import MessageImage from './MessageImage'
+import { imageBox } from '../../lib/imageBox'
 import { parseActions, stripActionMarkersInRichHtml } from '../../lib/actions'
 import { parseToolProgressMessage } from '../../lib/toolProgress'
 import { formatDate, formatSentAt } from '../../lib/chatFormat'
-import { ArtifactBlock, BrowserBlock, LocationLink, SubagentBlock, ThreadBlock } from './MessageCards'
+import { AlertBlock, ArtifactBlock, BrowserBlock, LocationLink, SubagentBlock, ThreadBlock } from './MessageCards'
 import { ChoiceList, FormCard } from './MessageChoices'
+import { RichHtml } from './RichHtml'
+import { ThreadRow } from './ThreadRow'
 
 export interface MessageRowProps {
   msg: Message
@@ -56,6 +60,28 @@ export interface MessageRowProps {
   onCopy: (body: string) => void
   onTogglePin: (eventId: string) => void
   onInspect: (eventId: string) => void
+  onReply: (eventId: string) => void
+  /** For a reply: who wrote the message it answers, and its text. Unset when
+   *  the parent decided the quote adds nothing (a bot answering your last turn). */
+  replyAuthor?: string
+  replyText?: string
+  onJumpTo: (eventId: string) => void
+  /** The thread under this message, when it has one. */
+  threadCount?: number
+  threadAt?: number
+  threadUnread?: boolean
+  threadVerdict?: string
+  /** Unset inside a thread. */
+  onOpenThread?: (eventId: string) => void
+}
+
+function ReplyQuote({ eventId, author, text, onJumpTo }: { eventId: string, author?: string, text: string, onJumpTo: (eventId: string) => void }) {
+  return (
+    <button type="button" className="reply-quote" onClick={(e) => { e.stopPropagation(); onJumpTo(eventId) }}>
+      {author && <span className="reply-quote-author">{author}</span>}
+      <span className="reply-quote-text">{text}</span>
+    </button>
+  )
 }
 
 /**
@@ -105,7 +131,20 @@ function MessageRowInner({
   onCopy,
   onTogglePin,
   onInspect,
+  onReply,
+  replyAuthor,
+  replyText,
+  onJumpTo,
+  threadCount,
+  threadAt,
+  threadUnread,
+  threadVerdict,
+  onOpenThread,
 }: MessageRowProps) {
+  const showsImage = !!imageUrl || !!imageBox(msg)
+  const quote = msg.replyTo && replyText !== undefined
+    ? <ReplyQuote eventId={msg.replyTo.eventId} author={replyAuthor} text={replyText} onJumpTo={onJumpTo} />
+    : null
   return (
               <div
                 data-event-id={msg.eventId}
@@ -136,12 +175,13 @@ function MessageRowInner({
                     {msg.isOwnMessage ? (
                       <>
                         <div className="message-pin-surface message-pin-surface--own">
-                          <div className={`bubble ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${imageUrl ? (msg.caption ? 'bubble-image-captioned' : 'bubble-image') : ''} ${msg.source === 'voice' ? 'bubble-voice' : ''}`}>
+                          {quote}
+                          <div className={`bubble ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${showsImage ? (msg.caption ? 'bubble-image-captioned' : 'bubble-image') : ''} ${msg.source === 'voice' ? 'bubble-voice' : ''}`}>
                             {msg.source === 'voice' && (
                               <span className="material-icons bubble-voice-icon" title="Voice input">mic</span>
                             )}
-                            {imageUrl
-                              ? <img src={imageUrl} alt={msg.body || 'image'} className="msg-image" onClick={e => { e.stopPropagation(); onOpenLightbox(imageUrl, msg.body || 'image') }} />
+                            {showsImage
+                              ? <MessageImage msg={msg} imageUrl={imageUrl} onOpenLightbox={onOpenLightbox} />
                               : msg.location
                               ? <LocationLink location={msg.location} />
                               : fileUrl
@@ -150,7 +190,7 @@ function MessageRowInner({
                                   ? <span className="msg-file msg-file-loading"><span className="material-icons msg-file-icon">insert_drive_file</span>{msg.fileName}</span>
                                   : msg.body}
                             {/* Until the image loads, the body fallback above is already the caption. */}
-                            {msg.caption && (imageUrl || msg.fileMxc) && <div className="msg-caption">{msg.caption}</div>}
+                            {msg.caption && (showsImage || msg.fileMxc) && <div className="msg-caption">{msg.caption}</div>}
                           </div>
                         </div>
                         <div className={`msg-status ${msg.isRead ? 'msg-status-read' : ''}`}>
@@ -225,8 +265,9 @@ function MessageRowInner({
                           return (
                             <>
                               <div className="message-pin-surface">
+                                {quote}
                                 <div
-                                  className={`bot-text ${cleanHtml ? 'bot-text-rich' : ''} ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${msg.machine && !msg.subagent && !msg.artifact && !msg.browser ? 'bot-text-machine' : ''}${msg.subagent || msg.artifact || msg.browser ? ' bot-text-card' : ''}`}
+                                  className={`bot-text ${cleanHtml ? 'bot-text-rich' : ''} ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${msg.machine && !msg.subagent && !msg.artifact && !msg.browser && !msg.alerts ? 'bot-text-machine' : ''}${msg.subagent || msg.artifact || msg.browser || msg.alerts ? ' bot-text-card' : ''}`}
                                   onClick={cleanHtml ? onRichClick : undefined}
                                   onPointerDown={cleanHtml ? onRichPointerDown : undefined}
                                   title={msg.machine?.source ? `Machine message from ${msg.machine.source}` : undefined}
@@ -237,6 +278,8 @@ function MessageRowInner({
                                     ? <ArtifactBlock artifact={msg.artifact} />
                                     : msg.browser
                                     ? <BrowserBlock page={msg.browser} />
+                                    : msg.alerts
+                                    ? <AlertBlock alerts={msg.alerts} />
                                     : msg.threads
                                     ? <div className="msg-threads">{msg.threads.map((t, i) => <ThreadBlock key={i} thread={t} />)}</div>
                                     : msg.cards
@@ -282,8 +325,8 @@ function MessageRowInner({
                                             : <div key={ci} className="msg-card">{inner}</div>
                                         })}
                                       </div>
-                                    : imageUrl
-                                    ? <img src={imageUrl} alt={msg.body || 'image'} className="msg-image" onClick={e => { e.stopPropagation(); onOpenLightbox(imageUrl, msg.body || 'image') }} />
+                                    : showsImage
+                                    ? <MessageImage msg={msg} imageUrl={imageUrl} onOpenLightbox={onOpenLightbox} />
                                     : msg.location
                                     ? <LocationLink location={msg.location} />
                                     : fileUrl
@@ -291,9 +334,9 @@ function MessageRowInner({
                                       : msg.fileMxc && !fileUrl
                                         ? <span className="msg-file msg-file-loading"><span className="material-icons msg-file-icon">insert_drive_file</span>{msg.fileName}</span>
                                         : cleanHtml
-                                          ? <div className="rich-html" dangerouslySetInnerHTML={{ __html: cleanHtml }} />
+                                          ? <RichHtml className="rich-html" html={cleanHtml} />
                                           : text}
-                                  {msg.caption && !msg.cards && !msg.threads && (imageUrl || msg.fileMxc) && <div className="msg-caption">{msg.caption}</div>}
+                                  {msg.caption && !msg.cards && !msg.threads && (showsImage || msg.fileMxc) && <div className="msg-caption">{msg.caption}</div>}
                                   {msg.places && (
                                     <div className="msg-places">
                                       {msg.places.map((place, pi) => <LocationLink key={pi} location={place} />)}
@@ -343,6 +386,15 @@ function MessageRowInner({
                         })()}
                       </>
                     )}
+                    {threadCount !== undefined && onOpenThread && (
+                      <ThreadRow
+                        count={threadCount}
+                        lastTs={threadAt ?? 0}
+                        unread={!!threadUnread}
+                        verdict={threadVerdict}
+                        onOpen={() => onOpenThread(msg.eventId)}
+                      />
+                    )}
                     {canPin && (
                       // Always rendered, only hidden: reserving the row's height
                       // keeps messages from jumping on hover, and the reserved
@@ -351,6 +403,24 @@ function MessageRowInner({
                       // actions in a sheet (see handleMessagesPointerDown).
                       <div className="message-meta">
                         <span className="message-meta-actions">
+                          <button
+                            type="button"
+                            className="message-meta-btn"
+                            aria-label="Reply"
+                            onClick={() => onReply(msg.eventId)}
+                          >
+                            <span className="material-symbols-outlined">reply</span>
+                          </button>
+                          {onOpenThread && (
+                            <button
+                              type="button"
+                              className="message-meta-btn"
+                              aria-label={threadCount === undefined ? 'Start thread' : 'Open thread'}
+                              onClick={() => onOpenThread(msg.eventId)}
+                            >
+                              <span className="material-symbols-outlined">forum</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="message-meta-btn"

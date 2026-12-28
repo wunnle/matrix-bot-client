@@ -7,19 +7,61 @@
   flex-direction: column;
   min-width: 0;
   background: var(--bg);
-  padding-top: env(safe-area-inset-top);
+  padding-top: max(env(safe-area-inset-top), var(--window-controls-top, 0px));
 }
-/* …a column beside the chat on wider screens, as wide as it was last dragged
-   (--room-sidebar-width, set by RoomSidebar). */
-@media (min-width: 641px) {
+/* …floating over the chat's right side where there is some chat left to see
+   beside it, as wide as it was last dragged (--room-sidebar-width, set by
+   RoomSidebar)… */
+@media (min-width: 561px) {
   .room-sidebar {
-    position: relative;
-    z-index: auto;
-    flex: none;
+    inset: 0 0 0 auto;
     width: var(--room-sidebar-width, 320px);
+    max-width: calc(100% - 56px);
     border-left: 1px solid var(--border);
+    box-shadow: -12px 0 40px rgba(0, 0, 0, 0.45);
+    padding-top: env(safe-area-inset-top);
   }
 }
+/* …and a column beside the chat once there is room for both (lib/layoutWidths). */
+@media (min-width: 1100px) {
+  .room-sidebar {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    flex: none;
+    max-width: none;
+    box-shadow: none;
+  }
+}
+/* Behind the floating panel: a tap on the chat puts the panel away. */
+.room-sidebar-backdrop { display: none; }
+@media (min-width: 561px) and (max-width: 1099.98px) {
+  .room-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 149;
+    background: rgba(0, 0, 0, 0.35);
+    animation: room-sidebar-backdrop-in 240ms ease-out;
+  }
+  .room-sidebar-backdrop--out { opacity: 0; transition: opacity 200ms ease-in; pointer-events: none; }
+}
+/* In a narrow pane of a split, the same within the pane. */
+.chat-shell--panel-floats > .room-sidebar {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 150;
+  max-width: calc(100% - 56px);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.45);
+}
+.chat-shell--panel-floats > .room-sidebar-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 149;
+  background: rgba(0, 0, 0, 0.35);
+}
+@keyframes room-sidebar-backdrop-in { from { opacity: 0; } }
 /* Opening and closing slide it in from the right and back out, the way the
    phone's swipes move it. On a wide screen the chat takes its new width at
    once, so its text rewraps a single time rather than on every frame: opening,
@@ -30,15 +72,15 @@
 .room-sidebar--out { animation: room-sidebar-out 200ms cubic-bezier(0.4, 0, 1, 1) forwards; pointer-events: none; }
 @keyframes room-sidebar-in { from { transform: translateX(100%); } }
 @keyframes room-sidebar-out { to { transform: translateX(100%); } }
-@media (min-width: 641px) {
+@media (min-width: 1100px) {
   .room-sidebar--out { position: absolute; inset: 0 0 0 auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .room-sidebar--in, .room-sidebar--out { animation: none; }
+  .room-sidebar--in, .room-sidebar--out, .room-sidebar-backdrop { animation: none; transition: none; }
 }
-/* The drag handle: a strip over the left border, wide screens only. */
+/* The drag handle: a strip over the left border, unless it is a full sheet. */
 .room-sidebar-resize { display: none; }
-@media (min-width: 641px) {
+@media (min-width: 561px) {
   .room-sidebar-resize {
     display: block;
     position: absolute;
@@ -64,6 +106,25 @@
   .room-sidebar-resize:focus-visible::after,
   .room-sidebar--resizing .room-sidebar-resize::after { background: var(--accent); }
   .room-sidebar-resize:focus-visible { outline: none; }
+  /* A finger needs a wider strip than a mouse, and with no hover to reveal it,
+     a grip that is always there. */
+  @media (pointer: coarse) {
+    .room-sidebar-resize { left: -12px; width: 24px; }
+    .room-sidebar-resize::after { left: 11px; }
+    .room-sidebar-resize::before {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 9px;
+      width: 6px;
+      height: 40px;
+      margin-top: -20px;
+      border-radius: 3px;
+      background: var(--text-faint);
+      transition: background 0.15s;
+    }
+    .room-sidebar--resizing .room-sidebar-resize::before { background: var(--accent); }
+  }
   /* A page under the pointer would swallow the drag. */
   .room-sidebar--resizing .artifact-frame { pointer-events: none; }
   .room-sidebar--resizing { user-select: none; }
@@ -96,7 +157,7 @@
 .room-sidebar-tab:hover { color: var(--text); }
 .room-sidebar-tab--on { background: var(--bg); color: var(--text-strong); }
 /* A page needs more room than a list; the chat column gives it up. */
-@media (min-width: 641px) {
+@media (min-width: 561px) {
   .room-sidebar.room-sidebar--wide { width: var(--room-sidebar-width, min(560px, 45vw)); }
 }
 .artifact-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -150,10 +211,13 @@
   width: 100%;
   border: 0;
   background: #fff;
-  padding-bottom: env(safe-area-inset-bottom);
+  /* No safe-area padding: it showed as a white strip under the page on the
+     iPhone and iPad. The page runs to the screen's edge, as in Safari. */
 }
 .artifact-preview-note { padding: 16px 20px; font-size: 14px; color: var(--text-muted); line-height: 1.5; }
 .artifact-preview-loading { flex: 1; background: var(--bg-active); animation: live-pulse 1.4s ease-in-out infinite; }
+/* Holds the frame's place while a link opens in the browser (frameHandoff.ts). */
+.artifact-frame-parked { flex: 1; min-height: 0; background: var(--bg-active); }
 /* The Browser tab: back, reload, the address, open outside. */
 .browser-bar {
   display: flex;
@@ -206,7 +270,7 @@
   font-size: 16px;
   text-overflow: ellipsis;
 }
-@media (min-width: 641px) { .browser-address { font-size: 13px; } }
+@media (min-width: 701px) { .browser-address { font-size: 13px; } }
 .browser-address:focus { outline: none; border-color: var(--accent); background: var(--bg); }
 .browser-note { padding: 16px 20px; font-size: 14px; color: var(--text-muted); line-height: 1.5; }
 .browser-note p { margin: 0 0 10px; }
@@ -226,6 +290,18 @@
 .browser-outside .material-icons { font-size: 15px; }
 .browser-note-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .browser-outside:hover { background: var(--bg-hover); }
+/* A page on its way: a line under the bar, over the frame so nothing shifts. */
+.browser-loading { position: relative; flex: none; height: 2px; margin-bottom: -2px; z-index: 1; overflow: hidden; pointer-events: none; }
+.browser-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: var(--accent);
+  animation: browser-loading 1.1s ease-in-out infinite;
+}
+@keyframes browser-loading { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .browser-loading::after { width: 100%; animation: none; } }
 /* A page that hasn't finished loading may be one that refused the frame. */
 .browser-slow {
   display: flex;
@@ -412,6 +488,20 @@ button.room-sidebar-link {
 
 /* The Room tab: the agent's state up top, then what it is working on. */
 .room-overview { padding-top: 12px; }
+.room-details { display: flex; flex-direction: column; gap: 10px; padding: 0 8px; }
+.room-details-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 13px; }
+.room-details-label { flex: none; color: var(--text-muted); }
+.room-details-value { min-width: 0; overflow-wrap: anywhere; text-align: right; color: var(--text); }
+.room-details-model {
+  display: flex; align-items: center; gap: 2px;
+  max-width: 100%; min-height: 32px; padding: 0 6px 0 10px;
+  border-radius: 8px; background: var(--bg-active); color: var(--text);
+  font-size: 13px; font-weight: 500;
+}
+.room-details-model-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.room-details-model .material-icons { flex: none; font-size: 16px; opacity: 0.7; }
+.room-details-model--open { background: var(--accent); color: var(--on-accent); }
+.room-details .model-menu-anchor { max-width: 70%; }
 .room-overview-status {
   --status: var(--text-muted);
   display: flex;
@@ -426,6 +516,87 @@ button.room-sidebar-link {
 .room-overview-status--approval { --status: var(--agent-approval); background: color-mix(in srgb, var(--agent-approval) 10%, transparent); }
 .room-overview-status--blocked { --status: var(--agent-blocked); background: color-mix(in srgb, var(--agent-blocked) 10%, transparent); }
 .room-overview-status-icon { flex: none; font-size: 20px; color: var(--status); }
+/* A Markdown file pinned to the room (construct-pin), read-only. */
+.room-overview-pinned-updated { margin: 10px 8px 0; font-size: 11.5px; color: var(--text-faint); }
+/* .bot-text keeps raw newlines for plain messages (pre-wrap); in parsed
+   Markdown those are just the gaps between tags and showed as blank lines.
+   Selectors carry .room-overview so they beat .bot-text and the panel's own
+   section h3 whatever order the stylesheets load in. */
+/* Light on purpose: no rules, no underlines, one weight step for headings. */
+.room-overview .room-overview-pinned-body {
+  white-space: normal; padding: 2px 8px 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+.room-overview .room-overview-pinned-body :is(h1, h2, h3, h4, h5, h6) {
+  padding: 0; border: 0; text-transform: none; letter-spacing: 0; line-height: 1.35;
+  font-weight: 500; color: var(--text);
+}
+.room-overview .room-overview-pinned-body h1 { font-size: 14px; margin: 14px 0 2px; }
+.room-overview .room-overview-pinned-body h2 { font-size: 13.5px; margin: 14px 0 2px; }
+.room-overview .room-overview-pinned-body h3 { font-size: 13px; margin: 12px 0 2px; }
+.room-overview .room-overview-pinned-body :is(strong, b) { font-weight: 500; color: var(--text); }
+.room-overview .room-overview-pinned-body hr { border: 0; height: 0; margin: 10px 0; }
+.room-overview .room-overview-pinned-body a { text-decoration: none; }
+.room-overview .room-overview-pinned-body a:hover { text-decoration: underline; }
+.room-overview .room-overview-pinned-body code { background: none; border: 0; padding: 0; }
+.room-overview .room-overview-pinned-body blockquote { border: 0; margin: 4px 0; padding: 0; font-style: italic; }
+.room-overview .room-overview-pinned-body :is(h4, h5, h6) { font-size: 12px; margin: 8px 0 2px; color: var(--text-muted); }
+.room-overview .room-overview-pinned-body > :first-child { margin-top: 0; }
+.room-overview .room-overview-pinned-body :is(ul, ol) { padding-left: 16px; margin: 2px 0 6px; }
+.room-overview .room-overview-pinned-body li { margin: 0 0 2px; }
+.room-overview .room-overview-pinned-body li > :is(ul, ol) { margin: 2px 0 0; }
+.room-overview .room-overview-pinned-body p { margin: 0 0 6px; }
+
+/* "Needs you": open items as rows, a card per source (NeedsYouSection). */
+.needs { padding-top: 14px; }
+.needs-head { display: flex; align-items: center; gap: 8px; padding: 0 8px 4px; }
+.needs-head .needs-title { margin: 0; padding: 0; font-size: 16px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text-strong); }
+.needs-total {
+  min-width: 22px; padding: 1px 7px; border-radius: 11px;
+  background: var(--accent); color: var(--on-accent);
+  font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums;
+}
+.needs-updated { margin-left: auto; font-size: 12px; color: var(--text-muted); }
+.needs-section { margin-top: 14px; }
+.needs-section-head { display: flex; align-items: center; gap: 7px; padding: 0 8px 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+.needs-section-icon { --tone: var(--text-muted); display: grid; place-items: center; width: 18px; color: var(--tone); }
+.needs-section-icon .material-symbols-outlined { font-size: 17px; font-variation-settings: 'FILL' 1; }
+.needs-section-icon--incident, .needs-section-icon--error { --tone: #e86060; }
+.needs-section-icon--review { --tone: #b18cff; }
+.needs-section-icon--message { --tone: #6ea8ff; }
+.needs-section-icon--issue { --tone: #e0a526; }
+.needs-count { font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.needs-card { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-surface); overflow: hidden; }
+.needs-row { display: flex; }
+.needs-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; color: var(--text); text-decoration: none; }
+.needs-row + .needs-row, .needs-more { border-top: 1px solid var(--border); }
+a.needs-row-main:hover, .needs-more:hover, .needs-tick:hover { background: var(--bg-hover); }
+a.needs-row-main:active, .needs-tick:active { background: var(--bg-active); }
+a.needs-row-main:focus-visible, .needs-more:focus-visible, .needs-tick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.needs-row-title {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 14px; line-height: 1.35; color: var(--text-strong); overflow-wrap: anywhere;
+}
+.needs-row-key { margin-right: 6px; font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.needs-row-meta { display: flex; gap: 10px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
+.needs-row-meta-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.needs-row-meta time { flex: none; font-variant-numeric: tabular-nums; }
+.needs-tick { flex: none; display: grid; place-items: center; width: 46px; min-height: 44px; padding: 0; border-left: 1px solid var(--border); color: var(--text-muted); }
+.needs-tick:hover { color: #4dbb7c; }
+.needs-tick .material-symbols-outlined { font-size: 21px; }
+/* Stays in view at the bottom of the panel while the list is on screen. */
+.needs-bar-slot { position: sticky; bottom: 10px; z-index: 1; }
+.needs-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 0 6px 0 14px; min-height: 46px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-surface); box-shadow: 0 6px 20px rgb(0 0 0 / .28); font-size: 13px; color: var(--text-strong); }
+.needs-bar-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.needs-bar--error { padding-right: 14px; border-color: #e0a526; }
+.needs-bar--error .needs-bar-text { padding: 8px 0; white-space: normal; }
+.needs-bar button { flex: none; min-height: 44px; padding: 0 12px; font-size: 13px; font-weight: 600; color: var(--accent); }
+.needs-more { width: 100%; min-height: 40px; padding: 8px 12px; font-size: 13px; font-weight: 500; text-align: left; color: var(--text-muted); }
+.needs-failed { margin: 0 8px 6px; font-size: 12px; color: #e0a526; }
+.needs-note { margin: 12px 8px 0; font-size: 12px; line-height: 1.45; color: var(--text-muted); }
+.needs-done { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 14px 12px; border: 1px solid var(--border); border-radius: 12px; font-size: 14px; font-weight: 500; color: var(--text-strong); }
+.needs-done .material-symbols-outlined { font-size: 22px; color: #4dbb7c; font-variation-settings: 'FILL' 1; }
+
 /* The agent's plan: done steps fade, the current one stands out. */
 .room-overview-plan { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .room-overview-step {

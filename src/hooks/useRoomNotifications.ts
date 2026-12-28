@@ -3,6 +3,8 @@ import * as sdk from 'matrix-js-sdk'
 import type { IRoomTimelineData } from 'matrix-js-sdk'
 import { getClient, getRoomUnreadCount, isThinkingMessage, recentEvents } from '../lib/matrix'
 import { parseActions } from '../lib/actions'
+import { approvalAnswer } from '../lib/approval'
+import { threadRelation } from '../lib/threads'
 
 // How long a toast stays up. One offering [[pills]] is waiting on an answer,
 // so it gets long enough to actually be answered. Approvals have no timer at
@@ -62,8 +64,10 @@ function toNotification(room: sdk.Room, event: sdk.MatrixEvent, receivedAt: numb
   if (!body || isThinkingMessage(body)) return null
   const sender = event.getSender() ?? ''
   const member = room.getMember(sender)
+  const rel = event.getRelation()
   return {
     roomId: room.roomId,
+    threadId: rel?.rel_type === 'm.thread' ? rel.event_id : undefined,
     eventId: event.getId() ?? `${room.roomId}-${receivedAt}`,
     roomName: room.name,
     senderName: member?.name ?? sender.split(':')[0].replace('@', ''),
@@ -85,6 +89,8 @@ function notifFromRoom(room: sdk.Room, userId: string): RoomNotification | null 
 
 export interface RoomNotification {
   roomId: string
+  /** Root of the thread the message is in, if it is in one. */
+  threadId?: string
   eventId: string
   roomName: string
   senderName: string
@@ -102,11 +108,14 @@ export interface RoomNotification {
   receivedAt: number
 }
 
-export function useRoomNotifications(activeRoomId: string | null, clientReady: boolean, userId: string) {
+/** activeRoomIds: every room on screen — one, or each pane of a split. */
+export function useRoomNotifications(activeRoomIds: string[], clientReady: boolean, userId: string) {
+  // A stable key, so a new array with the same rooms re-runs nothing.
+  const activeKey = activeRoomIds.join('\n')
   const [notifications, setNotifications] = useState<RoomNotification[]>([])
   const [toastRoomIds, setToastRoomIds] = useState<Set<string>>(new Set())
   const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-  const activeRoomIdRef = useRef(activeRoomId)
+  const activeRoomIdsRef = useRef(activeRoomIds)
   const notificationsRef = useRef(notifications)
   useEffect(() => { notificationsRef.current = notifications }, [notifications])
   // Rooms whose toast just sent an answer. Its echo must not clear the toast
@@ -115,7 +124,7 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
   const toastRoomIdsRef = useRef(toastRoomIds)
   useEffect(() => { toastRoomIdsRef.current = toastRoomIds }, [toastRoomIds])
 
-  useEffect(() => { activeRoomIdRef.current = activeRoomId }, [activeRoomId])
+  useEffect(() => { activeRoomIdsRef.current = activeKey ? activeKey.split('\n') : [] }, [activeKey])
 
   const clearTimer = useCallback((roomId: string) => {
     const t = toastTimers.current.get(roomId)
@@ -146,7 +155,7 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
 
     const initial: RoomNotification[] = []
     for (const room of client.getRooms()) {
-      if (room.roomId === activeRoomId) continue
+      if (activeRoomIdsRef.current.includes(room.roomId)) continue
       if (getRoomUnreadCount(room, userId) === 0) continue
       const n = notifFromRoom(room, userId)
       if (n) initial.push(n)
@@ -157,12 +166,13 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientReady])
 
-  // Clear notification when its room becomes active
+  // Clear notification when its room comes on screen
   useEffect(() => {
-    if (!activeRoomId) return
-    setNotifications(prev => prev.filter(n => n.roomId !== activeRoomId))
-    hideToast(activeRoomId)
-  }, [activeRoomId, hideToast])
+    if (!activeKey) return
+    const ids = activeKey.split('\n')
+    setNotifications(prev => prev.some(n => ids.includes(n.roomId)) ? prev.filter(n => !ids.includes(n.roomId)) : prev)
+    for (const id of ids) hideToast(id)
+  }, [activeKey, hideToast])
 
   // Dismiss = remove notification + send read receipt so badge clears too
   const dismiss = useCallback((roomId: string) => {
@@ -195,6 +205,8 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
   const respond = useCallback(async (roomId: string, label: string) => {
     const client = getClient()
     answeringRef.current.add(roomId)
+    // Asked in a thread, answered in it.
+    const asked = notificationsRef.current.find(n => n.roomId === roomId)
     // Same content as ChatView's sendMessage. The com.construct.* keys aren't
     // in the SDK's content type, hence the cast.
     await client.sendMessage(roomId, {
@@ -203,6 +215,8 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
       'com.construct.capabilities': ['actionable'],
       'com.construct.client': 'construct-web',
       'com.construct.version': __CONSTRUCT_VERSION__,
+      ...(asked?.approval ? approvalAnswer(asked.eventId) : {}),
+      ...(asked?.threadId ? { 'm.relates_to': threadRelation(asked.threadId, asked.eventId) } : {}),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any).catch((err) => { answeringRef.current.delete(roomId); throw err })
     // No timer may close it mid-checkmark; the card's own dismiss follows.
@@ -224,7 +238,7 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
     ) => {
       if (!data?.liveEvent) return
       if (!room) return
-      if (room.roomId === activeRoomIdRef.current) return
+      if (activeRoomIdsRef.current.includes(room.roomId)) return
       if (event.getType() !== 'm.room.message') return
       if (event.isDecryptionFailure()) return
 
@@ -249,7 +263,8 @@ export function useRoomNotifications(activeRoomId: string | null, clientReady: b
           type: 'm.room.message', sender: event.getSender(), event_id: target, content: newContent,
         })
         const updated = toNotification(room, fake, shown.receivedAt)
-        if (updated) setNotifications(prev => prev.map(n => (n.eventId === target ? updated : n)))
+        // An edit's new content doesn't repeat the thread.
+        if (updated) setNotifications(prev => prev.map(n => (n.eventId === target ? { ...updated, threadId: n.threadId } : n)))
         return
       }
 

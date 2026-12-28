@@ -1,6 +1,8 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { apiUrl } from './apiUrl'
 import { intentCredential } from './matrix'
+import { webUrl } from './browserPage'
+import { handOffOnMac } from './frameHandoff'
 
 /**
  * The room sidebar's Browser tab: a page open beside the chat. The user types
@@ -12,26 +14,7 @@ import { intentCredential } from './matrix'
  * (`tailscale serve`, see scripts/construct-preview.mjs), and pages that refuse
  * to be framed open outside instead.
  */
-export interface ConstructBrowserPage {
-  url: string
-  title?: string
-}
-
-/** com.construct.browser from message content, or undefined when it isn't a valid one. */
-export function parseBrowserPage(value: unknown): ConstructBrowserPage | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const raw = value as Record<string, unknown>
-  const url = typeof raw.url === 'string' ? webUrl(raw.url) : null
-  if (!url) return undefined
-  return { url, title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined }
-}
-
-function webUrl(s: string): string | null {
-  try {
-    const u = new URL(s)
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null
-  } catch { return null }
-}
+export { BROWSER_HOME_EVENT, parseBrowserPage, roomEntry, type ConstructBrowserPage, type RoomEntry } from './browserPage'
 
 /** What was typed in the address bar as a URL: https:// unless it says otherwise. */
 export function addressToUrl(input: string): string | null {
@@ -96,6 +79,7 @@ const nativeBrowser = registerPlugin<{ open(options: { url: string }): Promise<v
 export async function openOutside(url: string): Promise<void> {
   // On the web, open in the click itself: Safari blocks a window opened later.
   if (!Capacitor.isNativePlatform()) { window.open(url, '_blank', 'noopener,noreferrer'); return }
+  if (handOffOnMac(url)) return
   try {
     await nativeBrowser.open({ url })
   } catch {

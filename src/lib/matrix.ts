@@ -2,10 +2,18 @@ import * as sdk from 'matrix-js-sdk'
 import type { AuthState } from '../types'
 import { loadAuth } from './auth'
 import { deviceToken } from './deviceToken'
-import { AGENT_ROOM_TYPE, ARCHIVED_EVENT, isHiddenRoom, seedAgentPills } from './roomMeta'
+import { AGENT_ROOM_TYPE, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom, seedAgentPills } from './roomMeta'
 import { isBotAgentInvite } from './agentInvite'
-import { loggingFetch, startConnectionLog } from './connectionLog'
+import { logConnection, loggingFetch, startConnectionLog } from './connectionLog'
+import { withSendRetry } from './sendRetry'
 import { startHangRecorder } from './hangRecorder'
+import { mark, note, syncLanded } from './perf'
+import { withSavedVersions } from './serverVersions'
+import { clearDrafts } from './drafts'
+import { isChoiceList, parseActions } from './actions'
+import { extractFormBlock } from './form'
+import { getRoomOwners } from './roomOwners'
+import { NOTICE_KEY, parseNotice, pressingNotice, roomNotice, type NoticeMessage, type RoomNotice } from './roomNotice'
 
 // The Claude Code bot, whose agent-room invites are accepted without asking.
 // Pinned rather than inferred from rooms already joined: one manual Accept of a
@@ -70,10 +78,15 @@ export interface RoomSummary {
   name: string
   lastMessage?: string
   lastTs?: number
+  /** Newest event of any kind, so rooms whose recent history has no previewable
+   *  message (only tool progress, edits, state) still sort by when they were used. */
+  activeTs?: number
   /** A Claude Code / Codex agent room: listed as a chat row, not an app tile. */
   agent?: boolean
   /** Archived with !end: listed under "Archived" until a message brings it back. */
   archived?: boolean
+  /** The isolated scope an agent room works in ("colonist"); absent for personal. */
+  scope?: string
   parentAgentRoomId?: string
   parentAgentName?: string
   agentTreeDepth?: number
@@ -81,6 +94,8 @@ export interface RoomSummary {
   agentTreeHasChildren?: boolean
   agentTreeRails?: boolean[]
   unreadCount: number
+  /** What a Hermes room's agent left you, in place of the plain unread dot. */
+  notice?: RoomNotice
   avatarMxc?: string
   // Absent in caches written before invites were supported — treat as 'join'.
   membership?: 'join' | 'invite'
@@ -183,10 +198,15 @@ function countsAsUnread(event: sdk.MatrixEvent, userId: string): boolean {
 // Count unread messages using the local read receipt position rather than
 // the server-side notification count, which can stay stale across restarts.
 export function getRoomUnreadCount(room: sdk.Room, userId: string): number {
+  return unreadEvents(room, userId)?.length ?? room.getUnreadNotificationCount()
+}
+
+// Undefined when there is nothing local to count from.
+function unreadEvents(room: sdk.Room, userId: string): sdk.MatrixEvent[] | undefined {
   const timeline = recentEvents(room)
   const readUpTo = room.getEventReadUpTo(userId)
   if (!readUpTo) {
-    return timeline.filter(e => countsAsUnread(e, userId)).length
+    return timeline.filter(e => countsAsUnread(e, userId))
   }
   const readIdx = timeline.findIndex(e => e.getId() === readUpTo)
   if (readIdx === -1) {
@@ -195,10 +215,66 @@ export function getRoomUnreadCount(room: sdk.Room, userId: string): number {
     // Fall back to its timestamp so we still count from the right place instead
     // of trusting the server notification count, which counts the same noise.
     const readTs = room.getReadReceiptForUserId(userId)?.data?.ts
-    if (!readTs) return room.getUnreadNotificationCount()
-    return timeline.filter(e => e.getTs() > readTs && countsAsUnread(e, userId)).length
+    if (!readTs) return undefined
+    return timeline.filter(e => e.getTs() > readTs && countsAsUnread(e, userId))
   }
-  return timeline.slice(readIdx + 1).filter(e => countsAsUnread(e, userId)).length
+  return timeline.slice(readIdx + 1).filter(e => countsAsUnread(e, userId))
+}
+
+export function isAgentRoom(room: sdk.Room): boolean {
+  return room.currentState.getStateEvents('m.room.create', '')?.getContent()?.type === AGENT_ROOM_TYPE
+}
+
+/** The unread half of a RoomSummary. A room on screen counts as read. */
+export function roomUnread(room: sdk.Room, userId: string, onScreen = false): Pick<RoomSummary, 'unreadCount' | 'notice'> {
+  return {
+    unreadCount: onScreen ? 0 : getRoomUnreadCount(room, userId),
+    // Agent rooms have their own badges (roomAgentState).
+    notice: isAgentRoom(room) ? undefined : getRoomNotice(room, userId, onScreen),
+  }
+}
+
+function getRoomNotice(room: sdk.Room, userId: string, onScreen: boolean): RoomNotice | undefined {
+  return roomNotice(noticeMessages(room, userId, onScreen))
+}
+
+/** The message behind a room's badge, for the home-screen widget. */
+export function pressingMessage(room: sdk.Room, userId: string, onScreen: boolean): { body: string; ts: number; open: boolean } | undefined {
+  const messages = noticeMessages(room, userId, onScreen)
+  const notice = pressingNotice(messages)
+  if (!notice) return undefined
+  const { body = '', ts } = messages[notice.index]
+  return { body, ts, open: notice.open }
+}
+
+function noticeMessages(room: sdk.Room, userId: string, onScreen: boolean): (NoticeMessage & { body?: string })[] {
+  const unread = new Set(onScreen ? [] : unreadEvents(room, userId))
+  const owners = getRoomOwners(room)
+  const messages: (NoticeMessage & { body?: string })[] = []
+  for (const e of recentEvents(room)) {
+    if (e.getType() !== 'm.room.message' || e.isRedacted()) continue
+    const sender = e.getSender() ?? ''
+    if (sender === userId) {
+      if (e.getRelation()?.rel_type !== 'm.replace') messages.push({ own: true, ts: e.getTs(), unread: false })
+      continue
+    }
+    if (!countsAsUnread(e, userId)) continue
+    const content = e.replacingEvent()?.getContent()?.['m.new_content'] ?? e.getContent()
+    if (content['com.construct.tool_progress'] || content['com.construct.interim']) continue
+    const body = typeof content.body === 'string' ? content.body : ''
+    messages.push({
+      own: false,
+      ts: e.getTs(),
+      body,
+      unread: unread.has(e),
+      tag: parseNotice(content[NOTICE_KEY]),
+      form: !!extractFormBlock(body).form,
+      // Only counts while unread, so read history is spared the parse.
+      choices: unread.has(e) && isChoiceList(parseActions(body).actions),
+      peer: owners.size > 0 && !owners.has(sender),
+    })
+  }
+  return messages
 }
 
 function listedRooms(c: sdk.MatrixClient): sdk.Room[] {
@@ -246,6 +322,17 @@ export function lastPreviewMessage(room: sdk.Room): { body: string; ts: number }
   return undefined
 }
 
+export function lastActivityTs(room: sdk.Room): number | undefined {
+  const ts = room.getLastActiveTimestamp()
+  return ts > 0 ? ts : undefined
+}
+
+// Last used first. Falls back to the preview message's time for rooms that
+// have no live timeline loaded yet.
+export function byRecentActivity(a: RoomSummary, b: RoomSummary): number {
+  return (b.activeTs ?? b.lastTs ?? 0) - (a.activeTs ?? a.lastTs ?? 0)
+}
+
 export function toRoomSummary(room: sdk.Room, userId: string): RoomSummary {
   const invited = room.getMyMembership() === 'invite'
   const last = invited ? undefined : lastPreviewMessage(room)
@@ -257,11 +344,13 @@ export function toRoomSummary(room: sdk.Room, userId: string): RoomSummary {
     parentAgentRoomId: room.currentState.getStateEvents('com.construct.agent.lineage', '')?.getContent()?.parent_room_id ?? undefined,
     lastMessage: last?.body,
     lastTs: last?.ts,
-    agent: room.currentState.getStateEvents('m.room.create', '')?.getContent()?.type === AGENT_ROOM_TYPE,
+    activeTs: invited ? undefined : lastActivityTs(room),
+    agent: isAgentRoom(room),
     // The bot sets it on !end and empties it when the room is used again.
     archived: room.currentState.getStateEvents(ARCHIVED_EVENT, '')?.getContent()?.archived_at != null,
+    scope: room.currentState.getStateEvents(SCOPE_EVENT, '')?.getContent()?.scope || undefined,
     // An unjoined room has no readable timeline, so a count would be meaningless.
-    unreadCount: invited ? 0 : getRoomUnreadCount(room, userId),
+    ...(invited ? { unreadCount: 0 } : roomUnread(room, userId)),
     avatarMxc,
     membership: invited ? 'invite' : 'join',
     invitedBy: invited
@@ -330,6 +419,7 @@ export async function destroyAndWipeStores(userId: string) {
   writeCryptoOwner('stale')
   await wipeIndexedDbs((name) => name.includes('crypto') || name.startsWith(`construct:store:${userId}`))
   localStorage.removeItem(`construct:rooms:${userId}`)
+  clearDrafts(userId)
 }
 
 // iOS WebKit drops every IndexedDB connection the page holds when it kills its
@@ -349,6 +439,8 @@ export function isStorageLostError(e: unknown): boolean {
  */
 export function sendErrorMessage(e: unknown, fallback: string): string {
   if (isStorageLostError(e)) return 'The app lost its local storage in the background. Reload it (Settings → Reload app) and try again.'
+  // The SDK's bare "fetch failed", after sendRetry.ts has used up its attempts.
+  if (e instanceof sdk.ConnectionError) return "Couldn't reach the server, so this wasn't confirmed as sent. Try again."
   return (e as Error)?.message ?? fallback
 }
 
@@ -378,6 +470,7 @@ export function recoverFromLostStorage() {
 }
 
 async function doInit(auth: AuthState): Promise<RoomSummary[]> {
+  mark('init')
   // Persist room timeline to IndexedDB so subsequent loads skip the full sync wait
   let s: sdk.IndexedDBStore | null = null
   try {
@@ -386,15 +479,8 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
       dbName: `construct:store:${auth.userId}`,
       localStorage: window.localStorage,
     })
-    await s.startup()
-    // The sync store's connection dies at the same moment the crypto store's
-    // does, and unlike that one it says so.
-    s.on('closed', () => {
-      console.warn('IndexedDB connection lost, reloading')
-      recoverFromLostStorage()
-    })
   } catch (e) {
-    console.warn('IndexedDB store init failed, falling back to in-memory:', e)
+    console.warn('IndexedDB store unavailable, falling back to in-memory:', e)
     s = null
   }
   client = sdk.createClient({
@@ -404,12 +490,39 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
     deviceId: auth.deviceId,
     // Required for getEventTimeline (/context); defaults to false otherwise.
     timelineSupport: true,
-    fetchFn: loggingFetch,
+    fetchFn: withSavedVersions(withSendRetry(loggingFetch, { log: logConnection }), auth, () => note('versionsSaved', 1)),
     ...(s ? { store: s } : {}),
   })
   const c = client
   startConnectionLog(c)
   startHangRecorder(c)
+
+  // startClient waits on /versions before it replays the cached sync, so on a
+  // slow network the rooms couldn't open until that round trip finished. The
+  // answer saved by the last launch comes back at once (withSavedVersions); on
+  // a first launch, asking now at least overlaps with the stores opening. The
+  // SDK keeps the answer and reuses it.
+  c.getVersions().then(() => mark('versions'), () => {})
+
+  // Opening the sync store (which reads the whole saved sync back) and
+  // starting the crypto WASM don't depend on each other: run them together
+  // instead of one after the other.
+  const storeReady = (async () => {
+    if (!s) return
+    try {
+      await s.startup()
+      // The sync store's connection dies at the same moment the crypto store's
+      // does, and unlike that one it says so.
+      s.on('closed', () => {
+        console.warn('IndexedDB connection lost, reloading')
+        recoverFromLostStorage()
+      })
+    } catch (e) {
+      console.warn('IndexedDB store init failed, falling back to in-memory:', e)
+      c.store = new sdk.MemoryStore({ localStorage: window.localStorage })
+    }
+    mark('store')
+  })()
 
   const storageKey = getCryptoStorageKey(auth.userId, auth.deviceId)
 
@@ -443,12 +556,22 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
     }
   }
   writeCryptoOwner(owner)
+  mark('crypto')
+  await storeReady
+
+  // The first network sync after launch, and after every resume, for the
+  // field timings (perf.ts). Cheap: a flag check per sync.
+  c.on(sdk.ClientEvent.Sync, (state: string, _prev: string | null, data?: { fromCache?: boolean }) => {
+    if (state === 'SYNCING' && !data?.fromCache) syncLanded()
+  })
 
   return new Promise<RoomSummary[]>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Sync timed out')), 30000)
 
     const onSync = (state: string) => {
       if (state === 'PREPARED' || state === 'SYNCING') {
+        mark('prepared')
+        note('rooms', c.getRooms().length)
         clearTimeout(timeout)
         c.off(sdk.ClientEvent.Sync, onSync)
         c.getCrypto()?.checkKeyBackupAndEnable().catch(() => {})
@@ -541,8 +664,27 @@ export function getCachedRooms(userId: string): RoomSummary[] | null {
     the list as it looked at the previous launch's PREPARED — which comes from
     the persisted store, so invites and rooms created on another device stayed
     invisible on first paint until a sync landed. */
+// The live list changes on every streamed edit (the row preview follows the
+// reply), and writing the whole list to localStorage is synchronous on the
+// main thread. Keep the latest and write it at most every 2 s, and straight
+// away when the app goes to the background, which is what the next launch reads.
+let pendingRooms: { userId: string; rooms: RoomSummary[] } | null = null
+let pendingRoomsTimer: ReturnType<typeof setTimeout> | undefined
+function flushCachedRooms() {
+  clearTimeout(pendingRoomsTimer)
+  pendingRoomsTimer = undefined
+  if (!pendingRooms) return
+  setCachedRooms(pendingRooms.userId, pendingRooms.rooms)
+  pendingRooms = null
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushCachedRooms() })
+  window.addEventListener('pagehide', flushCachedRooms)
+}
+
 export function cacheRooms(userId: string, rooms: RoomSummary[]) {
-  setCachedRooms(userId, rooms)
+  pendingRooms = { userId, rooms }
+  pendingRoomsTimer ??= setTimeout(flushCachedRooms, 2000)
 }
 
 function setCachedRooms(userId: string, rooms: RoomSummary[]) {

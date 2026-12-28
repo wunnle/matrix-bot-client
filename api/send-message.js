@@ -1,4 +1,5 @@
-// POST /api/send-message { room, text } → sends message via Matrix HTTP API
+// POST /api/send-message { room, text, threadId? } → sends message via Matrix HTTP API
+// threadId is the thread's root event id; without it the message is in the main chat.
 // Auth: x-intent-secret header — never the URL or body. See _auth.js.
 import crypto from 'crypto'
 import { authorized } from './_auth.js'
@@ -14,7 +15,7 @@ export default async function handler(req, res) {
 
   if (!(await authorized(req))) return res.status(403).json({ error: 'forbidden' })
 
-  const { room, text, source, activityId } = req.body ?? {}
+  const { room, text, source, activityId, threadId } = req.body ?? {}
   if (!room || !text) return res.status(400).json({ error: 'missing room or text' })
   if (!ACCESS_TOKEN) return res.status(500).json({ error: 'server not configured' })
 
@@ -39,6 +40,15 @@ export default async function handler(req, res) {
   if (source) event['com.construct.source'] = source
   // Tells the bot which activity was answered.
   if (tappedActivity) event['com.construct.activity_id'] = tappedActivity
+  // Same shape as threadRelation in src/lib/threads.ts.
+  if (typeof threadId === 'string' && threadId.startsWith('$') && threadId.length <= 255) {
+    event['m.relates_to'] = {
+      rel_type: 'm.thread',
+      event_id: threadId,
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: threadId },
+    }
+  }
 
   const response = await fetch(url, {
     method: 'PUT',

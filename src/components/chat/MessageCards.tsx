@@ -5,6 +5,8 @@ import { threadMd } from '../../lib/threadMarkdown'
 import { formatDuration } from '../../lib/chatFormat'
 import { formatCoords, mapsUrl, mapTiles, MAP_ATTRIBUTION } from '../../lib/location'
 import { ArtifactOpenContext, BrowserOpenContext } from './openContexts'
+import AlertGlyph from '../AlertGlyph'
+import { alertKind, type AlertItem, type AlertKind, type ConstructAlerts } from '../../lib/alerts'
 
 export function ThreadBlock({ thread }: { thread: ConstructThread }) {
   const [expanded, setExpanded] = React.useState(false)
@@ -161,6 +163,67 @@ export function BrowserBlock({ page }: { page: NonNullable<Message['browser']> }
       </span>
       <span className="material-icons artifact-card-open" aria-hidden="true">chevron_right</span>
     </a>
+  )
+}
+
+const ALERT_KIND_LABEL: Record<AlertKind, string> = {
+  review: 'Pull request',
+  incident: 'Incident',
+  error: 'Error',
+  message: 'Message',
+  issue: 'Issue',
+  other: 'Alert',
+}
+
+// The shape says what it is, the colour how pressing: solid red is urgent,
+// amber a warning, a green check is over, anything else has its kind's colour.
+function AlertIcon({ item }: { item: AlertItem }) {
+  const kind = alertKind(item)
+  const className = `alert-row-icon alert-row-icon--${kind} alert-row-icon--${item.level}`
+  const label = `${ALERT_KIND_LABEL[kind]}, ${item.level}`
+  return (
+    <span className={className} role="img" aria-label={label}>
+      {item.level === 'resolved'
+        ? <span className="material-symbols-outlined" aria-hidden="true">check</span>
+        : <AlertGlyph kind={kind} />}
+    </span>
+  )
+}
+
+// A pipeline's alerts (com.construct.alerts): one row per alert, its kind and
+// level as the icon, the source and where it came from above the title, and the
+// whole row a link to the alert itself.
+export function AlertBlock({ alerts }: { alerts: ConstructAlerts }) {
+  const n = alerts.items.length
+  return (
+    <div className="alert-card">
+      {alerts.title && (
+        <div className="alert-card-header">
+          <span className="alert-card-title">{alerts.title}</span>
+          {n > 1 && <span className="alert-card-count">{n} items</span>}
+        </div>
+      )}
+      {alerts.items.map((a, i) => {
+        const inner = (
+          <>
+            <AlertIcon item={a} />
+            <span className="alert-row-text">
+              <span className="alert-row-source">
+                <span className="alert-row-source-name">{a.source}</span>
+                {a.context && <> · {a.context}</>}
+              </span>
+              <span className="alert-row-title">{a.title}</span>
+              {a.text && <span className="alert-row-body">{a.text}</span>}
+              {a.meta && <span className="alert-row-meta">{a.meta}</span>}
+            </span>
+            {a.url && <span className="material-icons alert-row-open" aria-hidden="true">open_in_new</span>}
+          </>
+        )
+        return a.url
+          ? <a key={i} className="alert-row" href={a.url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>{inner}</a>
+          : <div key={i} className="alert-row">{inner}</div>
+      })}
+    </div>
   )
 }
 

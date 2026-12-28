@@ -55,7 +55,7 @@
 /* The column is --chat-desktop-width of text where the chat has room for it,
    and keeps the phone's gutter where it doesn't (a side panel open beside it,
    a narrow window), as the composer below does, instead of meeting the edges. */
-@media (min-width: 641px) {
+@media (min-width: 701px) {
   .messages-inner {
     max-width: calc(var(--chat-desktop-width) + 32px);
   }
@@ -123,7 +123,7 @@
 .bot-text.bot-text-rich { white-space: normal; }
 
 .message.other:not(.peer) .bot-text:not(.bot-text-machine) {
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--other-bubble);
   border-radius: 12px;
   padding: 10px 14px;
 }
@@ -132,7 +132,7 @@
    avatar's hue (--agent-tint is "H S%", set per row), so who's talking reads
    from the bubble too, not only the avatar on the first row of a run. */
 .message.other.message--tinted:not(.peer) .bot-text:not(.bot-text-machine, .bot-text-card) {
-  background: hsl(var(--agent-tint) 55% / 0.11);
+  background: hsl(var(--agent-tint) 55% / var(--agent-tint-alpha));
 }
 .message--tinted .agent-sender { color: hsl(var(--agent-tint) 72%); }
 
@@ -208,4 +208,41 @@
 .bot-text.bot-text-machine code {
   background: transparent;
   padding: 0;
+}
+
+/* A reply's quote of the message it answers, above the bubble. Tapping it
+   scrolls to that message. The composer's "Replying to" preview shares the
+   author/text styles. */
+.reply-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-width: min(100%, 420px);
+  margin: 0 0 4px;
+  padding: 5px 10px;
+  border: none;
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.message.own .reply-quote { margin-left: auto; }
+.reply-quote:hover { background: rgba(255, 255, 255, 0.08); }
+.reply-quote-author {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.reply-quote-text {
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: pre-line;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getClient } from '../lib/matrix'
 import { resolveMediaUrl } from '../lib/mediaUrl'
 import type { ConstructArtifact } from '../types'
+import { FRAME_TEXT_ZOOM_SCRIPT, needsFrameTextZoom } from '../lib/frameTextZoom'
 import { FRAME_LINK_SCRIPT, injectsFrameLinks, useFramesParked } from '../lib/frameHandoff'
 
 // claude.ai serves a published page inside this skeleton, so a page written
@@ -17,7 +18,7 @@ const SKELETON_HEAD =
 function wrapArtifactPage(html: string): string {
   // On native, links go through the app's handoff (frameHandoff.ts) instead of
   // a popup from inside the frame.
-  const extra = injectsFrameLinks() ? FRAME_LINK_SCRIPT : ''
+  const extra = (injectsFrameLinks() ? FRAME_LINK_SCRIPT : '') + (needsFrameTextZoom() ? FRAME_TEXT_ZOOM_SCRIPT : '')
   if (/^\s*(<!doctype|<html)/i.test(html)) {
     // A full document: only make its links leave the frame.
     return /<head[^>]*>/i.test(html)

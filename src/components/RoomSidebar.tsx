@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type * as React from 'react'
 import { isEmptyRoomMedia, type RoomLink, type RoomMedia, type RoomProject, type RoomRef } from '../lib/roomMedia'
 import { useLinearInfo, type LinearInfo, type LinearState } from '../lib/linearInfo'
@@ -7,6 +7,8 @@ import type { PlanStep } from '../lib/roomStatus'
 import type { PinnedDoc } from '../hooks/usePinnedDoc'
 import { threadMd } from '../lib/threadMarkdown'
 import { sanitizeHtml } from '../lib/sanitizeHtml'
+import { getClient } from '../lib/matrix'
+import { resolveMediaUrl } from '../lib/mediaUrl'
 import ArtifactPreview from './ArtifactPreview'
 import NeedsYouSection from './NeedsYouSection'
 import BrowserPanel from './BrowserPanel'
@@ -203,6 +205,15 @@ export default function RoomSidebar({ media, mediaUrls, hasMore, loadingMore, on
   /** Keeps the Browser tab's history and the panel's width for this room on this device. */
   roomId?: string
 }) {
+  // Fetch the newest artifact's copy while the panel is open, so its tab opens
+  // on the page. resolveMediaUrl keeps it for ArtifactPreview.
+  const newest = media.artifacts[0]?.snapshot
+  useEffect(() => {
+    if (!active || !newest) return
+    const encrypted = newest.file ? { file: newest.file, mimetype: 'text/html' } : undefined
+    void resolveMediaUrl(getClient(), newest.mxc, undefined, undefined, undefined, encrypted)
+  }, [active, newest])
+
   // No artifacts, no Artifacts tab.
   const hasArtifacts = media.artifacts.length > 0
   const current: SidebarTab = tab === 'browser' ? 'browser'

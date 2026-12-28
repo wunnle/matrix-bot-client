@@ -211,7 +211,8 @@
   width: 100%;
   border: 0;
   background: #fff;
-  padding-bottom: env(safe-area-inset-bottom);
+  /* No safe-area padding: it showed as a white strip under the page on the
+     iPhone and iPad. The page runs to the screen's edge, as in Safari. */
 }
 .artifact-preview-note { padding: 16px 20px; font-size: 14px; color: var(--text-muted); line-height: 1.5; }
 .artifact-preview-loading { flex: 1; background: var(--bg-active); animation: live-pulse 1.4s ease-in-out infinite; }
@@ -289,6 +290,18 @@
 .browser-outside .material-icons { font-size: 15px; }
 .browser-note-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .browser-outside:hover { background: var(--bg-hover); }
+/* A page on its way: a line under the bar, over the frame so nothing shifts. */
+.browser-loading { position: relative; flex: none; height: 2px; margin-bottom: -2px; z-index: 1; overflow: hidden; pointer-events: none; }
+.browser-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: var(--accent);
+  animation: browser-loading 1.1s ease-in-out infinite;
+}
+@keyframes browser-loading { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .browser-loading::after { width: 100%; animation: none; } }
 /* A page that hasn't finished loading may be one that refused the frame. */
 .browser-slow {
   display: flex;

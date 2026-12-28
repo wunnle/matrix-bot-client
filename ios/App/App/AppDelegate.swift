@@ -1167,6 +1167,10 @@ class MainViewController: CAPBridgeViewController {
         // text-size-adjust: none, which index.css sets for .mac-app.
         if ProcessInfo.processInfo.isiOSAppOnMac {
             webView?.pageZoom = MacZoom.current
+            // The same for pages framed in the side panel, whose styles the
+            // app's own page can't set.
+            webView?.configuration.userContentController.addUserScript(WKUserScript(
+                source: MacZoom.frameTextScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
             // Under that zoom the WebView's own scroll view still thinks the page
             // is a little larger than the window, so a trackpad swipe dragged the
             // whole app past its edges. The layout is fixed and every list scrolls
@@ -1213,6 +1217,33 @@ class MainViewController: CAPBridgeViewController {
 enum MacZoom {
     private static let key = "macPageZoom"
     static let standard = 1.3
+
+    /// Lets a framed page's text follow the zoom. The same script as
+    /// src/lib/frameTextZoom.ts, which explains it; keep them in step.
+    static let frameTextScript = """
+    if (window.top !== window) {
+    (function(){
+    var P="-webkit-text-size-adjust",R=document.documentElement;
+    function put(v){[R,document.body].forEach(function(e){if(e)v?e.style.setProperty(P,v,"important"):e.style.removeProperty(P)})}
+    function fit(){
+    if(!document.body)return;
+    var c=document.createElement("canvas").getContext("2d");if(!c)return;
+    c.font="100px Helvetica";var want=c.measureText("Hamburgefonstiv").width;if(!want)return;
+    var s=document.createElement("span");s.textContent="Hamburgefonstiv";
+    s.style.cssText="all:initial;position:absolute;visibility:hidden;white-space:nowrap;font:100px Helvetica";
+    s.style.setProperty(P,"inherit");document.body.appendChild(s);
+    function got(){return s.getBoundingClientRect().width/want}
+    put("");var r=got();
+    if(Math.abs(r-1)>.03){
+    var t=["none","auto",Math.round(100/r)+"%"],ok=false;
+    for(var i=0;i<t.length&&!ok;i++){put(t[i]);ok=Math.abs(got()-1)<=.03}
+    if(!ok)put("")}
+    s.remove()}
+    if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",fit);else fit();
+    var w;addEventListener("resize",function(){clearTimeout(w);w=setTimeout(fit,150)})
+    })()
+    }
+    """
 
     static var current: Double {
         let saved = UserDefaults.standard.double(forKey: key)

@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { apiUrl } from './apiUrl'
 import { intentCredential } from './matrix'
 import { webUrl } from './browserPage'
+import { handOffOnMac } from './frameHandoff'
 
 /**
  * The room sidebar's Browser tab: a page open beside the chat. The user types
@@ -78,6 +79,7 @@ const nativeBrowser = registerPlugin<{ open(options: { url: string }): Promise<v
 export async function openOutside(url: string): Promise<void> {
   // On the web, open in the click itself: Safari blocks a window opened later.
   if (!Capacitor.isNativePlatform()) { window.open(url, '_blank', 'noopener,noreferrer'); return }
+  if (handOffOnMac(url)) return
   try {
     await nativeBrowser.open({ url })
   } catch {

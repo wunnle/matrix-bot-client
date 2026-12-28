@@ -5,11 +5,13 @@ import { Capacitor } from '@capacitor/core'
 import { Keyboard } from '@capacitor/keyboard'
 import './index.css'
 import App from './App.tsx'
+import { installBridgeGuard } from './lib/bridgeGuard'
 import { installFrameHandoff } from './lib/frameHandoff'
 import { loadAuth } from './lib/auth'
 import { startPerf } from './lib/perf'
 import { applyTheme, getTheme } from './lib/theme'
 
+installBridgeGuard()
 startPerf()
 applyTheme(getTheme())
 

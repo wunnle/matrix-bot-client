@@ -6,6 +6,7 @@ import { useVoiceSession, type VoiceStatus } from '../hooks/useVoiceSession'
 import { createVoiceAudioContext } from '../lib/voice/audio'
 import type { Preroll } from '../lib/voice/preroll'
 import { hapticTick } from '../lib/haptics'
+import { useReloadHold } from '../lib/reloadHold'
 import { STARTERS, starterView, type CardSection } from '../lib/voice/cards'
 
 /** Her line in a fixed-height box that keeps the newest words in view as it grows. */
@@ -64,6 +65,7 @@ export default function VoiceMode({ client, roomId, roomName, audioContext, onCl
   const {
     status, error, lines, elapsedMs, muted, setMuted, endReason, waitingSince, now, start, end, orbRef, sendText, cards,
   } = useVoiceSession({ client, roomId, roomName, getToken, idleMs, preroll, getSnapshot, getCards })
+  useReloadHold(status !== 'ended' && status !== 'error')
   const [typing, setTyping] = useState(false)
   const [draft, setDraft] = useState('')
   useEffect(() => { void start(audioContext) }, [start, audioContext])

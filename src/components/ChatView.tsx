@@ -101,6 +101,7 @@ import { fold } from '../lib/commandSearch'
 import { agentStatusLabel, type NeedsYou, type RoomAgentState } from '../lib/roomAgentState'
 import { MOD_KEY } from '../lib/paletteKeys'
 import { createDraftStore } from '../lib/drafts'
+import { useReloadHold } from '../lib/reloadHold'
 
 interface Props {
   roomId: string
@@ -1428,6 +1429,10 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     clearError: clearDictationError,
     supported: dictationSupported,
   } = useSpeechDictation(onDictationText)
+  // A picked file isn't saved anywhere. A send gets a limit: with the crypto
+  // store dead it never finishes, and only the reload helps.
+  useReloadHold(!!pending || dictating)
+  useReloadHold(sending, 120_000)
   // On a phone an empty composer shows only the mic; elsewhere Send is always there.
   const hidesEmptySend = useMemo(() => isMobileSafari() || Capacitor.isNativePlatform(), [])
   // Same as the new agent room sheet (SpawnSheet): the mic stays put while there

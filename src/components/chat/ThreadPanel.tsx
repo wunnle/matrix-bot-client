@@ -13,6 +13,7 @@ import { useSwipe } from '../../hooks/useSwipe'
 import { actionLabel, parseActions } from '../../lib/actions'
 import { formatSentAt } from '../../lib/chatFormat'
 import { createDraftStore } from '../../lib/drafts'
+import { useReloadHold } from '../../lib/reloadHold'
 import { eventsToMessages } from '../../lib/eventToMessage'
 import { formAnswerBody, FORM_RESPONSE_KEY } from '../../lib/form'
 import { hapticSend } from '../../lib/haptics'
@@ -165,6 +166,8 @@ export default function ThreadPanel({
     size()
   }, [draft])
   const { supported: canDictate, dictating, start: startDictation, stop: stopDictation } = useSpeechDictation(setInput)
+  useReloadHold(dictating)
+  useReloadHold(sending, 120_000)
 
   const byIdRef = useRef(byId)
   useEffect(() => { byIdRef.current = byId }, [byId])

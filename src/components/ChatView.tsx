@@ -416,7 +416,8 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     }
     apply()
     const observer = new ResizeObserver(apply)
-    observer.observe(footer)
+    // border-box: the keyboard raises the footer by its padding alone.
+    observer.observe(footer, { box: 'border-box' })
     return () => observer.disconnect()
   }, [])
   const [dragOver, setDragOver] = useState(false)
@@ -2495,7 +2496,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           className="scroll-down-btn"
           onClick={scrollToBottom}
           aria-label="Scroll to bottom"
-          style={{ bottom: (footerRef.current?.offsetHeight ?? 80) + 12 }}
+          style={{ bottom: 'calc(var(--footer-h, 80px) + 12px)' }}
         >↓</button>
       )}
 

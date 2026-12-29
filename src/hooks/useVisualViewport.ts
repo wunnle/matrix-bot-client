@@ -22,11 +22,24 @@ export function useVisualViewportVars() {
         root.style.removeProperty("--vv-top");
         root.style.removeProperty("--vv-height");
         root.style.removeProperty("--vv-safe-bottom");
+        root.style.removeProperty("--kb-inset");
+        root.classList.remove("kb-composer");
       };
+      // Typing in a chat's own composer raises just that bar over a layout
+      // that keeps its full height (.kb-composer, chat-footer.css). Any other
+      // field sits in the flow, so there the layout still shrinks to fit.
+      const pickMode = () => {
+        const keyboardUp = root.style.getPropertyValue("--kb-inset") !== "";
+        const inComposer = !!document.activeElement?.closest(".chat-view > .chat-footer");
+        root.classList.toggle("kb-composer", keyboardUp && inComposer);
+      };
+      document.addEventListener("focusin", pickMode);
       Keyboard.addListener("keyboardWillShow", (info) => {
         root.style.setProperty("--vv-top", "0px");
         root.style.setProperty("--vv-height", `${window.innerHeight - info.keyboardHeight}px`);
         root.style.setProperty("--vv-safe-bottom", "0px");
+        root.style.setProperty("--kb-inset", `${info.keyboardHeight}px`);
+        pickMode();
       }).then((h) => handles.push(h));
       Keyboard.addListener("keyboardWillHide", clear).then((h) => handles.push(h));
 
@@ -48,6 +61,7 @@ export function useVisualViewportVars() {
       return () => {
         handles.forEach((h) => h.remove());
         clearTimeout(blurTimer);
+        document.removeEventListener("focusin", pickMode);
         document.removeEventListener("focusout", onFocusOut);
         clear();
       };

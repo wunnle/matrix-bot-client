@@ -52,6 +52,15 @@
   padding: 0 16px max(20px, var(--vv-safe-bottom, env(safe-area-inset-bottom)));
 }
 
+/* Except in the native app while the keyboard is up for this very composer:
+   the layout keeps its height and the bar alone is raised, by padding, so
+   --footer-h grows with it and the list can still scroll clear of the
+   keyboard. Another pane's composer stays down. */
+.kb-composer .chat-view > .chat-footer { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
+.kb-composer .chat-view > .chat-footer:focus-within {
+  padding-bottom: max(var(--kb-inset, 0px) + 20px, env(safe-area-inset-bottom));
+}
+
 /* Inner wrapper centers footer content to match messages */
 .chat-footer > * {
   max-width: 760px;

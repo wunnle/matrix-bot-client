@@ -34,12 +34,12 @@
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   overflow-anchor: none;
-  /* Top: the long scroll fade, over the part the keyboard leaves. Bottom: a scroll-edge dim under the floating
-     footer, done just below where .messages-inner's end padding parks the last
-     message, so text passing behind the activity row and pills recedes instead
+  /* Top: the long scroll fade, sized by what the footer (and a keyboard under
+     it) leaves clear. Bottom: a scroll-edge dim under the floating footer, done
+     just below where .messages-inner's end padding parks the last message, so text passing behind the activity row and pills recedes instead
      of colliding with them. */
-  mask-image: linear-gradient(to bottom, transparent 0%, black calc((100% - var(--kb-inset, 0px)) * 0.3), black calc(100% - var(--footer-h, 0px) - 16px), rgba(0, 0, 0, 0.12) calc(100% - var(--footer-h, 0px) + 6px));
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black calc((100% - var(--kb-inset, 0px)) * 0.3), black calc(100% - var(--footer-h, 0px) - 16px), rgba(0, 0, 0, 0.12) calc(100% - var(--footer-h, 0px) + 6px));
+  mask-image: linear-gradient(to bottom, transparent 0%, black calc((100% - var(--footer-h, 0px)) * 0.33), black calc(100% - var(--footer-h, 0px) - 16px), rgba(0, 0, 0, 0.12) calc(100% - var(--footer-h, 0px) + 6px));
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black calc((100% - var(--footer-h, 0px)) * 0.33), black calc(100% - var(--footer-h, 0px) - 16px), rgba(0, 0, 0, 0.12) calc(100% - var(--footer-h, 0px) + 6px));
 }
 
 /* Centered content column */

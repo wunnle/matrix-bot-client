@@ -18,20 +18,32 @@ export function useVisualViewportVars() {
       // never reflects the keyboard — drive the vars from the native
       // keyboard events instead.
       const handles: PluginListenerHandle[] = [];
+      let raised: Element | null = null;
+      const raise = (footer: Element | null) => {
+        if (raised !== footer) raised?.classList.remove("chat-footer--raised");
+        footer?.classList.add("chat-footer--raised");
+        raised = footer;
+        root.classList.toggle("kb-composer", !!footer);
+      };
+      const mayType = (el: Element | null) =>
+        !!el && (/^(INPUT|TEXTAREA|IFRAME)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
       const clear = () => {
         root.style.removeProperty("--vv-top");
         root.style.removeProperty("--vv-height");
         root.style.removeProperty("--vv-safe-bottom");
         root.style.removeProperty("--kb-inset");
-        root.classList.remove("kb-composer");
+        raise(null);
       };
       // Typing in a chat's own composer raises just that bar over a layout
       // that keeps its full height (.kb-composer, chat-footer.css). Any other
       // field sits in the flow, so there the layout still shrinks to fit.
+      // The bar stays raised until the keyboard goes, not until the field
+      // blurs: tapping Send blurs it first, and a bar that dropped right then
+      // would slide out from under the tap.
       const pickMode = () => {
-        const keyboardUp = root.style.getPropertyValue("--kb-inset") !== "";
-        const inComposer = !!document.activeElement?.closest(".chat-view > .chat-footer");
-        root.classList.toggle("kb-composer", keyboardUp && inComposer);
+        const el = document.activeElement;
+        if (root.style.getPropertyValue("--kb-inset") === "" || !mayType(el)) return;
+        raise(el!.closest(".chat-view > .chat-footer"));
       };
       document.addEventListener("focusin", pickMode);
       Keyboard.addListener("keyboardWillShow", (info) => {
@@ -52,9 +64,7 @@ export function useVisualViewportVars() {
       const onFocusOut = () => {
         clearTimeout(blurTimer);
         blurTimer = setTimeout(() => {
-          const el = document.activeElement as HTMLElement | null;
-          const mayType = !!el && (/^(INPUT|TEXTAREA|IFRAME)$/.test(el.tagName) || el.isContentEditable);
-          if (!mayType) clear();
+          if (!mayType(document.activeElement)) clear();
         }, 300);
       };
       document.addEventListener("focusout", onFocusOut);

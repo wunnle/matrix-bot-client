@@ -57,8 +57,17 @@
    --footer-h grows with it and the list can still scroll clear of the
    keyboard. Another pane's composer stays down. */
 .kb-composer .chat-view > .chat-footer { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
-.kb-composer .chat-view > .chat-footer:focus-within {
+.kb-composer .chat-view > .chat-footer--raised {
   padding-bottom: max(var(--kb-inset, 0px) + 20px, env(safe-area-inset-bottom));
+}
+
+/* Rides with the keyboard, on roughly iOS's own curve. ChatView re-measures
+   --footer-h on every frame of it, so the list, its fades and the scroll-down
+   button move in step. Specific enough to beat .pane's opacity transition. */
+@media (prefers-reduced-motion: no-preference) {
+  .chat-shell > .chat-view > .chat-footer {
+    transition: padding-bottom 0.3s cubic-bezier(0.38, 0.7, 0.125, 1), opacity 0.2s ease;
+  }
 }
 
 /* Inner wrapper centers footer content to match messages */

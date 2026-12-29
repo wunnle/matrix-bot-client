@@ -115,6 +115,10 @@ export interface Message {
   places?: SharedLocation[]
   form?: ConstructForm
   formResponse?: ConstructFormResponse
+  // Why an agent wants this device's log (its ```log-request block).
+  logRequest?: string
+  // Your own message carrying one: shown folded.
+  sharedLog?: boolean
   cards?: ConstructCard[]
   threads?: ConstructThread[]
   approval?: ConstructApproval

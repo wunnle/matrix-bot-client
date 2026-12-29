@@ -100,6 +100,17 @@ a.msg-file:hover { text-decoration: underline; }
 .msg-form-submit:disabled { opacity: 0.4; cursor: default; }
 .msg-form-status { margin-left: 8px; font-size: 13px; color: var(--text-muted); }
 
+/* The log you shared: one line in your bubble, opening to the text. */
+.shared-log summary { cursor: pointer; font-weight: 600; }
+.shared-log pre {
+  margin: 8px 0 0;
+  max-height: 50vh;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* A bot's [[…]] answers: lettered options under the text. */
 .msg-choices {
   display: flex;

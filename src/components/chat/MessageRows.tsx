@@ -9,7 +9,7 @@ import { quoteAuthor, quoteText } from '../../lib/quote'
 import { isBotToolProgress, parseToolProgressMessage, summarizeToolLines } from '../../lib/toolProgress'
 import { MessageRow, type MessageRowProps } from './MessageRow'
 
-type RowCallbacks = Pick<MessageRowProps, 'onLiveChange' | 'onOpenLightbox' | 'onOpenApproval' | 'onSubmitForm' | 'onPickChoice'
+type RowCallbacks = Pick<MessageRowProps, 'onLiveChange' | 'onOpenLightbox' | 'onOpenApproval' | 'onSubmitForm' | 'onShareLog' | 'onPickChoice'
   | 'onRichClick' | 'onRichPointerDown' | 'onReact' | 'onCopy' | 'onTogglePin' | 'onInspect' | 'onReply' | 'onJumpTo' | 'onOpenThread'>
 
 interface Props extends RowCallbacks {
@@ -40,7 +40,7 @@ interface Props extends RowCallbacks {
 export function MessageRows({
   messages, after, messagesById, userId, roomAgents, imageUrls, pinnedIds, pinInFlight, selectingId, agentRun, botTyping,
   choiceLists, choiceReplies, formAnswers, onOpenTools, threadSummary, onLiveChange, onOpenLightbox, onOpenApproval,
-  onSubmitForm, onPickChoice, onRichClick, onRichPointerDown, onReact, onCopy, onTogglePin, onInspect, onReply, onJumpTo, onOpenThread,
+  onSubmitForm, onShareLog, onPickChoice, onRichClick, onRichPointerDown, onReact, onCopy, onTogglePin, onInspect, onReply, onJumpTo, onOpenThread,
 }: Props) {
   // Tool group IDs: each tool message maps to the eventId its group starts at,
   // and a group is "collapsible" once something non-tool follows it (i.e. the
@@ -164,13 +164,14 @@ export function MessageRows({
         onOpenToolDialog={openToolDialog}
         onOpenLightbox={onOpenLightbox}
         onOpenApproval={onOpenApproval}
-        formAnswer={msg.form ? formAnswers[msg.eventId] : undefined}
+        formAnswer={msg.form || msg.logRequest ? formAnswers[msg.eventId] : undefined}
         threadCount={thread?.count}
         threadAt={thread?.lastTs}
         threadUnread={thread?.unread}
         threadVerdict={thread?.verdict}
         onOpenThread={onOpenThread}
         onSubmitForm={onSubmitForm}
+        onShareLog={onShareLog}
         choiceOpen={choiceLists[msg.eventId]?.open}
         choicePicked={choiceLists[msg.eventId]?.picked}
         onPickChoice={onPickChoice}

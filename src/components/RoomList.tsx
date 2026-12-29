@@ -22,6 +22,7 @@ import { parseActions } from '../lib/actions'
 import { useRoomAgentStates } from '../hooks/useRoomAgentStates'
 import { noticeLabel, type RoomNotice } from '../lib/roomNotice'
 import { extractFormBlock } from '../lib/form'
+import { extractLogRequest } from '../lib/logRequest'
 import { Capacitor } from '@capacitor/core'
 import { agentStatusLabel, mostUrgent, needsYou, type NeedsYou, type RoomAgentState } from '../lib/roomAgentState'
 import type { RoomNotification } from '../hooks/useRoomNotifications'
@@ -224,7 +225,7 @@ function inboxItems(rooms: RoomSummary[], userId: string, onScreen: string[]): I
       roomId: r.roomId,
       name: r.name,
       kind: r.notice ?? 'unread',
-      text: (form?.question ?? previewLine(prose)).slice(0, 200),
+      text: (form?.question ?? (previewLine(prose) || extractLogRequest(body).reason || '')).slice(0, 200),
       ts: message?.ts ?? r.lastTs ?? 0,
       open: message?.open ?? false,
     }

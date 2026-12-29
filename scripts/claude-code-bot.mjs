@@ -1218,6 +1218,17 @@ const FORM_INSTRUCTION =
   '[[quick answers]] instead. Do not add quick answers to a message that has ' +
   'a form.'
 
+// Construct turns a ```log-request block into a card with a Share button
+// (src/lib/logRequest.ts); a tap sends the log back as an ordinary message.
+const LOG_REQUEST_INSTRUCTION =
+  'When the Construct app itself misbehaves (stuck, disconnected, slow, ' +
+  'messages missing), ask for its connection log instead of guessing: put a ' +
+  'fenced block with the language `log-request` at the end of your reply, ' +
+  'holding JSON like {"reason": "To see where updates stopped"}. Construct ' +
+  'renders a Share button, and one tap sends that device\'s log back as a ' +
+  'compact message. The log is of the device it is tapped on, so say which one ' +
+  'to use if it matters. No quick answers or form in the same message.'
+
 // The sidebar's Browser tab (src/components/BrowserPanel.tsx). Fixed text with
 // the room id spelled out, for the same reasons as the Live Activity one.
 const browserInstruction = (roomId) =>
@@ -1280,7 +1291,7 @@ function runTurn(roomId, prompt) {
 
   // Room policy, not provider policy: what the agent should be told about this
   // room. The adapter decides where these end up.
-  const instructions = [QUICK_ANSWER_INSTRUCTION, END_INSTRUCTION, liveActivityInstruction(roomId), LOCATION_INSTRUCTION, FORM_INSTRUCTION, browserInstruction(roomId), ROOM_NAME_INSTRUCTION, PLAN_INSTRUCTION]
+  const instructions = [QUICK_ANSWER_INSTRUCTION, END_INSTRUCTION, liveActivityInstruction(roomId), LOCATION_INSTRUCTION, FORM_INSTRUCTION, LOG_REQUEST_INSTRUCTION, browserInstruction(roomId), ROOM_NAME_INSTRUCTION, PLAN_INSTRUCTION]
   // Only Claude rooms have the tool; telling Codex about it would be a lie.
   if (provider.name === 'claude') instructions.push(ARTIFACT_INSTRUCTION, FAMILY_INSTRUCTION)
   // The rename nudge rides on the prompt, not the instructions: it drops out

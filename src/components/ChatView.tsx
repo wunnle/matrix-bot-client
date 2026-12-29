@@ -67,6 +67,8 @@ import { useRoomStatus } from '../hooks/useRoomStatus'
 import { usePinnedDoc } from '../hooks/usePinnedDoc'
 import { useRoomPlan } from '../hooks/useRoomPlan'
 import { formAnswerBody, FORM_RESPONSE_KEY } from '../lib/form'
+import { LOG_SHARED, SHARED_LOG_KEY } from '../lib/logRequest'
+import { sharedLogBody } from '../lib/shareLog'
 import { locationContent } from '../lib/location'
 import LocationPicker from './LocationPicker'
 import RoomViewToggle from './RoomViewToggle'
@@ -1621,6 +1623,14 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     })
   }, [sendMessage])
 
+  // The tap on an agent's log request: this device's log, read only now.
+  const shareLog = useCallback((eventId: string) => {
+    void sendMessage(sharedLogBody(), {
+      follow: false,
+      extra: { [SHARED_LOG_KEY]: true, [FORM_RESPONSE_KEY]: { event_id: eventId, picked: [LOG_SHARED] } },
+    })
+  }, [sendMessage])
+
   // Each answered form's picks, by the form's event id. Joined into one string
   // so the row gets a primitive prop (labels never hold a newline).
   const formAnswers = useMemo(() => {
@@ -2475,6 +2485,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
             onOpenLightbox={openLightbox}
             onOpenApproval={setApprovalDialog}
             onSubmitForm={submitForm}
+            onShareLog={shareLog}
             onPickChoice={pickChoice}
             onRichClick={onBotRichTextClick}
             onRichPointerDown={onBotRichTextPointerDown}

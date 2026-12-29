@@ -17,7 +17,7 @@ const TICK_MS = 3000
 const MAX_SNAPS = 40
 const MAX_TAPS = 12
 
-interface Snap {
+export interface Snap {
   t: string
   lag: number
   dom: number
@@ -29,7 +29,7 @@ interface Snap {
   over: string
 }
 
-interface Record_ {
+export interface Record_ {
   started: string
   version: string
   snaps: Snap[]
@@ -119,6 +119,14 @@ function format(label: string, raw: string | null): string {
   } catch {
     return `${label}: unreadable`
   }
+}
+
+/** Both sessions' records, for a shared log (lib/shareLog.ts). */
+export function getHangRecords(): { previous: Record_ | null; current: Record_ | null } {
+  const load = (key: string) => {
+    try { return JSON.parse(localStorage.getItem(key) ?? 'null') as Record_ | null } catch { return null }
+  }
+  return { previous: load(PREV_KEY), current: load(KEY) }
 }
 
 /** Both sessions' records as text, for the Settings copy button. */

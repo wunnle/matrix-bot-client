@@ -196,6 +196,7 @@ export function suppressReason(content) {
 const TRAILING_ACTIONS = /(?:\s*\[\[[^\]\n]{1,80}\]\])+\s*$/;
 const ACTION = /\[\[([^\]\n]{1,80})\]\]/g;
 const FORM_BLOCK = /```form[ \t]*\r?\n([\s\S]*?)```/;
+const LOG_REQUEST_BLOCK = /```log-request[ \t]*\r?\n([\s\S]*?)```/;
 
 /**
  * What the phone's "What's new" widget badges this message as, by the same
@@ -208,8 +209,14 @@ export function noticeFor(content) {
   let form = null;
   const block = FORM_BLOCK.exec(content.body);
   if (block) try { form = JSON.parse(block[1]); } catch { /* not a form */ }
-  const isForm = Array.isArray(form?.options);
-  const question = isForm && typeof form.question === "string" ? { noticeText: form.question.trim().slice(0, 200) } : {};
+  // Asking for the app's log (src/lib/logRequest.ts) is a question like a form.
+  const ask = LOG_REQUEST_BLOCK.exec(content.body);
+  let reason = null;
+  if (ask) try { reason = JSON.parse(ask[1])?.reason; } catch { /* not a request */ }
+  const isLogRequest = typeof reason === "string" && !!reason.trim();
+  const isForm = Array.isArray(form?.options) || isLogRequest;
+  const text = isLogRequest ? reason : form?.question;
+  const question = isForm && typeof text === "string" ? { noticeText: text.trim().slice(0, 200) } : {};
   if (["important", "question", "update"].includes(tag)) {
     return { notice: tag, ...(tag === "question" ? { noticeOpen: true } : {}), ...question };
   }

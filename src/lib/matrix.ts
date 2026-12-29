@@ -15,6 +15,7 @@ import { withSavedVersions } from './serverVersions'
 import { clearDrafts } from './drafts'
 import { isChoiceList, parseActions } from './actions'
 import { extractFormBlock } from './form'
+import { extractLogRequest } from './logRequest'
 import { getRoomOwners } from './roomOwners'
 import { NOTICE_KEY, parseNotice, pressingNotice, roomNotice, type NoticeMessage, type RoomNotice } from './roomNotice'
 
@@ -274,7 +275,7 @@ function noticeMessages(room: sdk.Room, userId: string, onScreen: boolean): (Not
       body,
       unread: unread.has(e),
       tag: parseNotice(content[NOTICE_KEY]),
-      form: !!extractFormBlock(body).form,
+      form: !!extractFormBlock(body).form || !!extractLogRequest(body).reason,
       // Only counts while unread, so read history is spared the parse.
       choices: unread.has(e) && isChoiceList(parseActions(body).actions),
       peer: owners.size > 0 && !owners.has(sender),

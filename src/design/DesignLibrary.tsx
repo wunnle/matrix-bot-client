@@ -30,8 +30,8 @@ const ME = '@sinan:matrix.org'
 let seq = 0
 const bot = (body: string, extra: Partial<Message> = {}): Message =>
   ({ eventId: `$demo${seq++}`, sender: '@bot:matrix.org', body, timestamp: NOW - 60_000, isOwnMessage: false, ...extra })
-const own = (body: string): Message =>
-  ({ eventId: `$demo${seq++}`, sender: ME, body, timestamp: NOW - 30_000, isOwnMessage: true, isRead: true })
+const own = (body: string, extra: Partial<Message> = {}): Message =>
+  ({ eventId: `$demo${seq++}`, sender: ME, body, timestamp: NOW - 30_000, isOwnMessage: true, isRead: true, ...extra })
 
 const rowDefaults: Omit<MessageRowProps, 'msg'> = {
   userId: ME,
@@ -55,6 +55,7 @@ const rowDefaults: Omit<MessageRowProps, 'msg'> = {
   onOpenLightbox: noop,
   onOpenApproval: noop,
   onSubmitForm: noop,
+  onShareLog: noop,
   onPickChoice: noop,
   onRichClick: noop,
   onRichPointerDown: noop,
@@ -81,6 +82,8 @@ const MESSAGES = {
   choicesFaded: bot(`Which should I build next?${CHOICES}`),
   formOpen: bot('Pick what applies.', { form: FORM }),
   formDone: bot('Pick what applies.', { form: FORM }),
+  logRequest: bot('The Pi looks fine from here, so I need the app\'s side of it.', { logRequest: 'To see where the iPad\'s updates stopped' }),
+  sharedLog: own('Construct log from ios 1180x820, v1.0.652\n\n--- connection ---\n# 2026-12-29\n09:00:12 sync SYNCING → RECONNECTING\n  ↑ 14× more, last at 09:02:31', { sharedLog: true }),
   card: bot('Here is the deploy.', {
     cards: [{ title: 'matrix-bot-client', subtitle: 'Production · 1.0.440', description: 'Built in 41s from 2c4cb6b.', fields: [{ label: 'Status', value: 'Ready' }, { label: 'Region', value: 'fra1' }], url: 'https://construct.kafagoz.com' }],
   }),
@@ -416,6 +419,11 @@ export default function DesignLibrary() {
       <Section title="Forms" note="```form blocks: pick any, then Submit. Same rows as the answer lists.">
         <Frame label="Open" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.formOpen} /></div></Frame>
         <Frame label="Answered" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.formDone} formAnswer={'Links\nPlaces'} /></div></Frame>
+      </Section>
+
+      <Section title="Log request" note="```log-request blocks: one tap sends this device's connection log, shown folded.">
+        <Frame label="Open" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.logRequest} /></div></Frame>
+        <Frame label="Shared" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.logRequest} formAnswer="Shared" /><Row msg={MESSAGES.sharedLog} /></div></Frame>
       </Section>
 
       <Section title="Approval bar" note="Stands in for the pills while an agent waits on a tool approval.">

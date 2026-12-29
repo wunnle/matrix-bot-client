@@ -7,6 +7,7 @@ import { parseBrowserPage } from './browser'
 import { parseAlerts } from './alerts'
 import { approvalExplanation } from './approval'
 import { extractFormBlock, formResponseFromContent } from './form'
+import { extractLogRequest, SHARED_LOG_KEY } from './logRequest'
 import { extractLocationBlocks, locationFromContent } from './location'
 import { sanitizeHtml } from './sanitizeHtml'
 import { shortUserId } from './chatFormat'
@@ -82,6 +83,9 @@ export function eventToMessage(
   // Same for a ```form block: it becomes a checklist under the text.
   const asked = isFailure ? undefined : extractFormBlock(String(body), html)
   if (asked?.form) ({ body, html } = asked)
+  // And a ```log-request block: a card with a Share button.
+  const wanted = isFailure ? undefined : extractLogRequest(String(body), html)
+  if (wanted?.reason) ({ body, html } = wanted)
 
   let formattedBody: string | undefined
   if (html) formattedBody = sanitizeHtml(html)
@@ -211,6 +215,8 @@ export function eventToMessage(
     places: placed?.locations.length ? placed.locations : undefined,
     form: asked?.form,
     formResponse: isOwnMessage ? formResponseFromContent(content) : undefined,
+    logRequest: isOwnMessage ? undefined : wanted?.reason,
+    sharedLog: isOwnMessage && content?.[SHARED_LOG_KEY] === true ? true : undefined,
     cards: cards && cards.length > 0 ? cards : undefined,
     threads: threads && threads.length > 0 ? threads : undefined,
     approval,

@@ -16,6 +16,8 @@ import { createDraftStore } from '../../lib/drafts'
 import { useReloadHold } from '../../lib/reloadHold'
 import { eventsToMessages } from '../../lib/eventToMessage'
 import { formAnswerBody, FORM_RESPONSE_KEY } from '../../lib/form'
+import { LOG_SHARED, SHARED_LOG_KEY } from '../../lib/logRequest'
+import { sharedLogBody } from '../../lib/shareLog'
 import { hapticSend } from '../../lib/haptics'
 import { sendErrorMessage } from '../../lib/matrix'
 import { quoteAuthor, quoteText } from '../../lib/quote'
@@ -221,6 +223,13 @@ export default function ThreadPanel({
     void send(formAnswerBody(form, picked), { extra: { [FORM_RESPONSE_KEY]: { event_id: eventId, picked } } })
   }, [send])
 
+  // The tap on an agent's log request: this device's log, read only now.
+  const shareLog = useCallback((eventId: string) => {
+    void send(sharedLogBody(), {
+      extra: { [SHARED_LOG_KEY]: true, [FORM_RESPONSE_KEY]: { event_id: eventId, picked: [LOG_SHARED] } },
+    })
+  }, [send])
+
   // --- Rows
   const [sheetId, setSheetId] = useState<string | null>(null)
   const longPress = useMessageLongPress(setSheetId)
@@ -236,7 +245,7 @@ export default function ThreadPanel({
 
   const rows = {
     messagesById: byId, userId, roomAgents, imageUrls, pinnedIds, pinInFlight, selectingId, botTyping, formAnswers,
-    onOpenTools, onLiveChange: noop, onOpenLightbox, onOpenApproval, onSubmitForm: submitForm, onPickChoice: pick,
+    onOpenTools, onLiveChange: noop, onOpenLightbox, onOpenApproval, onSubmitForm: submitForm, onShareLog: shareLog, onPickChoice: pick,
     onRichClick, onRichPointerDown, onReact, onCopy, onTogglePin, onInspect, onReply: startReply, onJumpTo: jumpTo,
   }
 

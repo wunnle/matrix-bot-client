@@ -9,6 +9,7 @@ import { parseToolProgressMessage } from '../../lib/toolProgress'
 import { formatDate, formatSentAt } from '../../lib/chatFormat'
 import { AlertBlock, ArtifactBlock, BrowserBlock, LocationLink, SubagentBlock, ThreadBlock } from './MessageCards'
 import { ChoiceList, FormCard } from './MessageChoices'
+import { LogRequestCard, SharedLog } from './LogRequest'
 import { RichHtml } from './RichHtml'
 import { ThreadRow } from './ThreadRow'
 
@@ -49,6 +50,8 @@ export interface MessageRowProps {
   /** The picks already sent for this row's form, newline-joined; undefined while it is open. */
   formAnswer?: string
   onSubmitForm: (eventId: string, form: ConstructForm, picked: string[]) => void
+  /** The tap on a log request: sends this device's log. */
+  onShareLog: (eventId: string) => void
   /** Set when this row's [[…]] buttons show as a lettered list: whether it still takes a pick. */
   choiceOpen?: boolean
   /** The option the reply after it picked, for a closed list. */
@@ -122,6 +125,7 @@ function MessageRowInner({
   onOpenApproval,
   formAnswer,
   onSubmitForm,
+  onShareLog,
   choiceOpen,
   choicePicked,
   onPickChoice,
@@ -182,6 +186,8 @@ function MessageRowInner({
                             )}
                             {showsImage
                               ? <MessageImage msg={msg} imageUrl={imageUrl} onOpenLightbox={onOpenLightbox} />
+                              : msg.sharedLog
+                              ? <SharedLog text={msg.body} />
                               : msg.location
                               ? <LocationLink location={msg.location} />
                               : fileUrl
@@ -347,6 +353,13 @@ function MessageRowInner({
                                       form={msg.form}
                                       answer={formAnswer}
                                       onSubmit={(picked) => onSubmitForm(msg.eventId, msg.form!, picked)}
+                                    />
+                                  )}
+                                  {msg.logRequest && (
+                                    <LogRequestCard
+                                      reason={msg.logRequest}
+                                      shared={formAnswer !== undefined}
+                                      onShare={() => onShareLog(msg.eventId)}
                                     />
                                   )}
                                   {choiceOpen !== undefined && (

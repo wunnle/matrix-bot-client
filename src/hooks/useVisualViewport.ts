@@ -18,21 +18,38 @@ export function useVisualViewportVars() {
       // never reflects the keyboard — drive the vars from the native
       // keyboard events instead.
       const handles: PluginListenerHandle[] = [];
+      const clear = () => {
+        root.style.removeProperty("--vv-top");
+        root.style.removeProperty("--vv-height");
+        root.style.removeProperty("--vv-safe-bottom");
+      };
       Keyboard.addListener("keyboardWillShow", (info) => {
         root.style.setProperty("--vv-top", "0px");
         root.style.setProperty("--vv-height", `${window.innerHeight - info.keyboardHeight}px`);
         root.style.setProperty("--vv-safe-bottom", "0px");
       }).then((h) => handles.push(h));
-      Keyboard.addListener("keyboardWillHide", () => {
-        root.style.removeProperty("--vv-top");
-        root.style.removeProperty("--vv-height");
-        root.style.removeProperty("--vv-safe-bottom");
-      }).then((h) => handles.push(h));
+      Keyboard.addListener("keyboardWillHide", clear).then((h) => handles.push(h));
+
+      // A split or undocked iPad keyboard can close without iOS ever sending
+      // keyboardWillHide, which left the layout short for good. Nothing
+      // focused means no keyboard, so restore the height then too. Delayed,
+      // because moving between two fields blurs the first one while the
+      // keyboard stays up. A focused iframe may hold the field itself.
+      let blurTimer: ReturnType<typeof setTimeout> | undefined;
+      const onFocusOut = () => {
+        clearTimeout(blurTimer);
+        blurTimer = setTimeout(() => {
+          const el = document.activeElement as HTMLElement | null;
+          const mayType = !!el && (/^(INPUT|TEXTAREA|IFRAME)$/.test(el.tagName) || el.isContentEditable);
+          if (!mayType) clear();
+        }, 300);
+      };
+      document.addEventListener("focusout", onFocusOut);
       return () => {
         handles.forEach((h) => h.remove());
-        root.style.removeProperty("--vv-top");
-        root.style.removeProperty("--vv-height");
-        root.style.removeProperty("--vv-safe-bottom");
+        clearTimeout(blurTimer);
+        document.removeEventListener("focusout", onFocusOut);
+        clear();
       };
     }
 

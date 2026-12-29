@@ -426,7 +426,9 @@ const questions = createQuestionQueue({
     const choices = question.options.slice(0, 4).map((label) => `[[${label}]]`).join(' ')
     const other = question.allowOther ? (choices ? '\n\n_Or type another answer._' : '') : ''
     const body = `❓ **${question.title}**\n\n${question.prompt}${choices ? `\n\n${choices}` : ''}${other}`
-    sendRoomText(roomId, body).catch((e) => abandon(`Could not post the question: ${e.message}`))
+    sendRoomText(roomId, body)
+      .then((res) => questions.posted(roomId, question, res?.event_id))
+      .catch((e) => abandon(`Could not post the question: ${e.message}`))
   },
 })
 
@@ -2622,7 +2624,7 @@ client.on(sdk.RoomEvent.Timeline, async (event, room, toStartOfTimeline) => {
   }
 
   if (pendingEncrypts.has(roomId) && fromOwner) {
-    const reply = body.toLowerCase()
+    const reply = String(event.getContent()?.['com.construct.choice']?.picked ?? body).toLowerCase()
     if (reply === 'confirm encrypt') {
       pendingEncrypts.delete(roomId)
       try {
@@ -2706,11 +2708,16 @@ client.on(sdk.RoomEvent.Timeline, async (event, room, toStartOfTimeline) => {
     log(`[${roomId}] ignored an answer to a card that is no longer waiting: ${body}`)
     return
   }
-  if (fromOwner && questions.answer(roomId, body)) {
+  // A pick from a lettered list names its message. From an older one it comes
+  // quoting the question: the waiting card's own pick answers it by its label,
+  // any other goes on as a prompt.
+  const pick = event.getContent()?.['com.construct.choice']
+  const forQuestion = fromOwner && questions.takes(roomId, pick?.event_id)
+  if (forQuestion && questions.answer(roomId, typeof pick?.picked === 'string' ? pick.picked : body)) {
     await sendRoomText(roomId, '✅ Answered — continuing.', ack)
     return
   }
-  if (fromOwner && questions.has(roomId)) {
+  if (forQuestion) {
     await sendRoomText(roomId, 'That is not one of the available answers — choose an option above.')
     return
   }

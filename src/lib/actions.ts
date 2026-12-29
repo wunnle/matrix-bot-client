@@ -75,15 +75,6 @@ export function choiceIndexFromKey(key: string, count: number): number {
 }
 
 /**
- * Which option a reply picked: one whose label it is. A typed letter is just
- * a message, not a pick.
- */
-export function pickedChoice(reply: string, actions: string[]): string | undefined {
-  const t = reply.trim().toLowerCase()
-  return actions.find((a) => a.toLowerCase() === t)
-}
-
-/**
  * What an inline [[…]] reads as: agents that write notes (Lore) put Obsidian
  * wikilinks in chat — "[[Note]]", "[[Note|shown text]]" — and those are names
  * in a sentence, not buttons.

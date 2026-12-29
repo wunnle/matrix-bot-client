@@ -75,7 +75,8 @@ export function FormCard({ form, answer, onSubmit }: {
 
 // A bot message's [[…]] answers: a lettered list under its text. A tap sends
 // the option, as a pill would, and so does its letter key while no text field
-// has focus. Once answered it collapses to the pick; unanswered, it fades.
+// has focus. Once answered it collapses to the pick. Passed over for something
+// you typed, it fades but still takes a tap.
 export function ChoiceList({ actions, open, picked, onPick }: {
   actions: string[]
   open: boolean
@@ -89,7 +90,7 @@ export function ChoiceList({ actions, open, picked, onPick }: {
           key={action}
           type="button"
           className={`msg-choice${action === picked ? ' msg-choice--on' : ''}`}
-          disabled={!open}
+          disabled={picked !== undefined}
           // Like the pills: a tap must not move focus to or from the composer.
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onPick(action)}

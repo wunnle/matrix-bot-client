@@ -153,7 +153,8 @@ a.msg-file:hover { text-decoration: underline; }
 /* Lit (its letter typed, or picked) in greys, not the accent: a filled key. */
 .msg-choice--on { background: var(--bg-hover); }
 .msg-choice--on .msg-choice-key { border-color: transparent; background: rgba(255, 255, 255, 0.16); color: var(--text-strong); }
-/* Answered: only the pick stays, as a plain row. Unanswered, all fade. */
+/* Answered: only the pick stays, as a plain row. Passed over, all fade, and
+   still take a tap. */
 .msg-choices--done .msg-choice { color: var(--text-muted); }
 .msg-choices--done .msg-choice--on { background: none; color: var(--text-strong); }
 .msg-choices--done:has(.msg-choice--on) .msg-choice:not(.msg-choice--on) { display: none; }

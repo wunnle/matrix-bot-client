@@ -5,7 +5,8 @@ import type { EncryptedFile } from './attachmentCrypto.js'
 import { parseArtifact } from './artifact'
 import { parseBrowserPage } from './browser'
 import { parseAlerts } from './alerts'
-import { approvalExplanation } from './approval'
+import { APPROVAL_ANSWER_KEY, approvalExplanation } from './approval'
+import { choicePickFromContent } from './choices'
 import { extractFormBlock, formResponseFromContent } from './form'
 import { extractLogRequest, SHARED_LOG_KEY } from './logRequest'
 import { extractLocationBlocks, locationFromContent } from './location'
@@ -215,6 +216,8 @@ export function eventToMessage(
     places: placed?.locations.length ? placed.locations : undefined,
     form: asked?.form,
     formResponse: isOwnMessage ? formResponseFromContent(content) : undefined,
+    choicePick: isOwnMessage ? choicePickFromContent(content) : undefined,
+    answersApproval: isOwnMessage && !!content?.[APPROVAL_ANSWER_KEY] ? true : undefined,
     logRequest: isOwnMessage ? undefined : wanted?.reason,
     sharedLog: isOwnMessage && content?.[SHARED_LOG_KEY] === true ? true : undefined,
     cards: cards && cards.length > 0 ? cards : undefined,

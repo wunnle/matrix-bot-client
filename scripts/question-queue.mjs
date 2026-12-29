@@ -40,6 +40,19 @@ export function createQuestionQueue({ timeoutMs, present, onTimeout = () => {} }
     })
   }
 
+  // The event id of the card now up, once it is posted.
+  function posted(roomId, question, eventId) {
+    const current = rooms.get(roomId)?.[0]
+    if (current?.question === question) current.cardId = eventId
+  }
+
+  // Whether a message may answer the waiting question. One that names another
+  // message (a pick from an older list) may not.
+  function takes(roomId, pickedFrom) {
+    const current = rooms.get(roomId)?.[0]
+    return Boolean(current) && (!pickedFrom || !current.cardId || current.cardId === pickedFrom)
+  }
+
   function answer(roomId, text) {
     const queue = rooms.get(roomId)
     const current = queue?.[0]
@@ -67,5 +80,5 @@ export function createQuestionQueue({ timeoutMs, present, onTimeout = () => {} }
     return true
   }
 
-  return { ask, answer, drop, has: (roomId) => Boolean(rooms.get(roomId)?.length) }
+  return { ask, answer, posted, takes, drop, has: (roomId) => Boolean(rooms.get(roomId)?.length) }
 }

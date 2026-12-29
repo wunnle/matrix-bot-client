@@ -11,6 +11,7 @@ import { useMessageLongPress } from '../../hooks/useMessageLongPress'
 import { useSpeechDictation } from '../../hooks/useSpeechDictation'
 import { useSwipe } from '../../hooks/useSwipe'
 import { actionLabel, parseActions } from '../../lib/actions'
+import { CHOICE_KEY, choiceMessage } from '../../lib/choices'
 import { formatSentAt } from '../../lib/chatFormat'
 import { createDraftStore } from '../../lib/drafts'
 import { useReloadHold } from '../../lib/reloadHold'
@@ -104,7 +105,7 @@ export default function ThreadPanel({
   const replies = useStable(repliesNow)
   useEffect(() => { onMedia([...root, ...replies]) }, [root, replies, onMedia])
 
-  const { pendingApproval, choiceLists, choiceReplies, pillActions } = useMessageActions(replies, null)
+  const { lastActionMessage, pendingApproval, choiceLists, choiceReplies, pillActions } = useMessageActions(replies, null)
   const shown = useMemo(() => replies.filter((m) => !choiceReplies.has(m.eventId)), [replies, choiceReplies])
   // The same number as the row under the message, picks of quick answers included.
   const count = threads.summary(rootId)?.count ?? shown.length
@@ -219,6 +220,19 @@ export default function ThreadPanel({
     if (e.key === 'Escape') { e.preventDefault(); if (replyTo) setReplyTo(null); else onClose() }
   }
   const pick = useCallback((label: string) => { void send(label) }, [send])
+  // A pick from a lettered list. One further up than the newest message goes
+  // as a reply to its question, so the agent knows what it answers.
+  const lastActionIdRef = useRef<string | undefined>(undefined)
+  useEffect(() => { lastActionIdRef.current = lastActionMessage?.eventId }, [lastActionMessage])
+  const pickChoice = useCallback((eventId: string, label: string) => {
+    const msg = byIdRef.current.get(eventId)
+    if (!msg) return
+    const { text, quote } = choiceMessage(parseActions(msg.body).text, label, eventId !== lastActionIdRef.current)
+    void send(text, {
+      reply: quote === undefined ? undefined : { ...msg, body: quote },
+      extra: { [CHOICE_KEY]: { event_id: eventId, picked: label } },
+    })
+  }, [send])
   const submitForm = useCallback((eventId: string, form: ConstructForm, picked: string[]) => {
     void send(formAnswerBody(form, picked), { extra: { [FORM_RESPONSE_KEY]: { event_id: eventId, picked } } })
   }, [send])
@@ -245,7 +259,7 @@ export default function ThreadPanel({
 
   const rows = {
     messagesById: byId, userId, roomAgents, imageUrls, pinnedIds, pinInFlight, selectingId, botTyping, formAnswers,
-    onOpenTools, onLiveChange: noop, onOpenLightbox, onOpenApproval, onSubmitForm: submitForm, onShareLog: shareLog, onPickChoice: pick,
+    onOpenTools, onLiveChange: noop, onOpenLightbox, onOpenApproval, onSubmitForm: submitForm, onShareLog: shareLog, onPickChoice: pickChoice,
     onRichClick, onRichPointerDown, onReact, onCopy, onTogglePin, onInspect, onReply: startReply, onJumpTo: jumpTo,
   }
 

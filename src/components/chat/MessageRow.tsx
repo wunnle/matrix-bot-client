@@ -52,11 +52,11 @@ export interface MessageRowProps {
   onSubmitForm: (eventId: string, form: ConstructForm, picked: string[]) => void
   /** The tap on a log request: sends this device's log. */
   onShareLog: (eventId: string) => void
-  /** Set when this row's [[…]] buttons show as a lettered list: whether it still takes a pick. */
+  /** Set when this row's [[…]] buttons show as a lettered list: whether it is waiting on you. */
   choiceOpen?: boolean
-  /** The option the reply after it picked, for a closed list. */
+  /** The option you picked; a list without one still takes a tap. */
   choicePicked?: string
-  onPickChoice: (label: string) => void
+  onPickChoice: (eventId: string, label: string) => void
   onRichClick: (e: React.MouseEvent<HTMLDivElement>) => void
   onRichPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
   onReact: (eventId: string, emoji: string) => void
@@ -367,7 +367,7 @@ function MessageRowInner({
                                       actions={actions}
                                       open={choiceOpen}
                                       picked={choicePicked}
-                                      onPick={onPickChoice}
+                                      onPick={(label) => onPickChoice(msg.eventId, label)}
                                     />
                                   )}
                                 </div>

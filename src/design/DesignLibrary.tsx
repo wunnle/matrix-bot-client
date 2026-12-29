@@ -413,7 +413,7 @@ export default function DesignLibrary() {
       <Section title="Answer lists" note="[[…]] options: open; answered (collapses to the pick); passed by (fades). Letter keys pick when the composer is not focused.">
         <Frame label="Open" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.choicesOpen} choiceOpen /></div></Frame>
         <Frame label="Answered" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.choicesPicked} choiceOpen={false} choicePicked="Prep a checklist for the uhubctl udev setup" /></div></Frame>
-        <Frame label="Unanswered, room moved on" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.choicesFaded} choiceOpen={false} /></div></Frame>
+        <Frame label="Passed over, still tappable" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.choicesFaded} choiceOpen={false} /></div></Frame>
       </Section>
 
       <Section title="Forms" note="```form blocks: pick any, then Submit. Same rows as the answer lists.">

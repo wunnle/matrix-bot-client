@@ -115,6 +115,10 @@ export interface Message {
   places?: SharedLocation[]
   form?: ConstructForm
   formResponse?: ConstructFormResponse
+  // Your pick from a lettered list, and which one (com.construct.choice).
+  choicePick?: { eventId: string, picked: string }
+  // Your own message answering an approval card.
+  answersApproval?: boolean
   // Why an agent wants this device's log (its ```log-request block).
   logRequest?: string
   // Your own message carrying one: shown folded.

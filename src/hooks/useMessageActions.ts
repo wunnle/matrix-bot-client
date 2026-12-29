@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { Message } from '../types'
-import { isChoiceList, parseActions, pickedChoice } from '../lib/actions'
+import { isChoiceList, parseActions } from '../lib/actions'
+import { choiceStates, type ChoiceEntry } from '../lib/choices'
 import { approvalChoices, parseApprovalCard } from '../lib/approval'
 import { isBotToolProgress } from '../lib/toolProgress'
 import { isModelPicker } from '../lib/roomModel'
@@ -61,32 +62,34 @@ export function useMessageActions(messages: Message[], status?: RoomStatus | nul
     [lastActionMessage, lastActions],
   )
   // A bot message's [[…]] answers show as a lettered list under its text, not
-  // as pills: open on the last message, faded on older ones,
-  // with the option your next message picked kept lit. That message itself
-  // leaves the timeline: the lit option already says what you sent.
-  const { choiceLists, choiceReplies } = useMemo(() => {
-    const lists: Record<string, { open: boolean; picked?: string }> = {}
-    const replies = new Set<string>()
-    // Walking back, the nearest own message after the one being looked at.
-    let reply: Message | undefined
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i]
-      if (m.isOwnMessage) { reply = m; continue }
+  // as pills. See lib/choices for how long one stays open. A message of yours
+  // that is a pick leaves the timeline: the lit option already says it.
+  const { choiceLists, choiceReplies, openChoices } = useMemo(() => {
+    const entries: ChoiceEntry[] = []
+    for (const m of messages) {
+      if (m.isOwnMessage) {
+        entries.push({ id: m.eventId, said: m.body, pick: m.choicePick, aside: !!m.formResponse || m.answersApproval })
+        continue
+      }
       if (!m.body.includes('[[')) continue
       const { actions } = parseActions(m.body)
       if (!isChoiceList(actions)) continue
       // Approval cards answer through the approval bar.
       if (approvalChoices(actions).approve && parseApprovalCard(m.body)) continue
-      const picked = m !== lastActionMessage && reply ? pickedChoice(reply.body, actions) : undefined
-      if (picked) replies.add(reply!.eventId)
-      lists[m.eventId] = { open: m === lastActionMessage, picked }
+      entries.push({ id: m.eventId, actions })
     }
-    return { choiceLists: lists, choiceReplies: replies }
-  }, [messages, lastActionMessage])
-  const openChoices = lastActionMessage && choiceLists[lastActionMessage.eventId] ? lastActions : null
+    const { lists, replies, newestOpen } = choiceStates(entries)
+    const newest = newestOpen ? entries.find((e) => e.id === newestOpen) : undefined
+    return {
+      choiceLists: lists,
+      choiceReplies: replies,
+      openChoices: newest && 'actions' in newest ? { eventId: newest.id, actions: newest.actions } : null,
+    }
+  }, [messages])
+  const lastIsList = !!lastActionMessage && !!choiceLists[lastActionMessage.eventId]
   // The reply buttons the pill row shows: none when the model menu or the
   // lettered list stands in for them.
-  const pillActions = modelPicker || openChoices || answeredCard ? [] : lastActions
+  const pillActions = modelPicker || lastIsList || answeredCard ? [] : lastActions
 
   return { lastActionMessage, pendingApproval, modelPicker, choiceLists, choiceReplies, openChoices, pillActions }
 }

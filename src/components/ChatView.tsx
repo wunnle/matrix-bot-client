@@ -36,6 +36,7 @@ import { encryptAttachment, type EncryptedFile } from '../lib/attachmentCrypto.j
 import { Capacitor } from '@capacitor/core'
 import { isMobileSafari } from '../lib/isMobileSafari'
 import { isTouchFirst } from '../lib/isTouchFirst'
+import { CHOICE_KEY, choiceMessage } from '../lib/choices'
 import { actionLabel, choiceIndexFromKey, parseActions, stripActionMarkersInRichHtml } from '../lib/actions'
 import { useSpeechDictation } from '../hooks/useSpeechDictation'
 import { useToast } from '../hooks/useToast'
@@ -1759,27 +1760,44 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     }
   }, [client, roomId, scrollToBottom])
 
-  const pickChoice = useCallback((label: string) => {
-    void sendMessage(label, { follow: false })
+  // A pick from a lettered list. One further up than the newest message goes
+  // as a reply to its question, so the agent knows what it answers.
+  const lastActionIdRef = useRef<string | undefined>(undefined)
+  useEffect(() => { lastActionIdRef.current = lastActionMessage?.eventId }, [lastActionMessage])
+  const pickChoice = useCallback((eventId: string, label: string) => {
+    const msg = messagesByIdRef.current.get(eventId)
+    if (!msg) return
+    const { text, quote } = choiceMessage(parseActions(msg.body).text, label, eventId !== lastActionIdRef.current)
+    void sendMessage(text, {
+      follow: false,
+      reply: quote === undefined ? undefined : { ...msg, body: quote },
+      extra: { [CHOICE_KEY]: { event_id: eventId, picked: label } },
+    })
   }, [sendMessage])
 
-  // With nothing focused to type into, a letter key picks the open list's
-  // option outright. In a focused composer a letter is only ever text.
+  // With nothing focused to type into, a letter key picks the newest open
+  // list's option outright, while that list is on screen and no approval is up. In a focused composer a letter is only ever text.
   useEffect(() => {
     // Of two panes, only the focused one: the other's list isn't what you're looking at.
-    if (!openChoices || !isFocused || thread) return
+    if (!openChoices || pendingApproval || !isFocused || thread) return
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.isComposing) return
       const el = document.activeElement
       if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el as HTMLElement | null)?.isContentEditable) return
-      const i = choiceIndexFromKey(e.key, openChoices.length)
+      const i = choiceIndexFromKey(e.key, openChoices.actions.length)
       if (i < 0) return
+      const list = messagesRef.current
+      const row = list?.querySelector(`[data-event-id="${window.CSS.escape(openChoices.eventId)}"] .msg-choices`)
+      if (!list || !row) return
+      const view = list.getBoundingClientRect()
+      const at = row.getBoundingClientRect()
+      if (at.top < view.top || at.bottom > view.bottom) return
       e.preventDefault()
-      pickChoice(openChoices[i])
+      pickChoice(openChoices.eventId, openChoices.actions[i])
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openChoices, pickChoice, isFocused, thread])
+  }, [openChoices, pendingApproval, pickChoice, isFocused, thread])
 
   // What Send and Enter do: the composer's text, plus the
   // pending attachment if there is one.

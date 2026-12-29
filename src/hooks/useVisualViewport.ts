@@ -23,27 +23,33 @@ export function useVisualViewportVars() {
         if (raised !== footer) raised?.classList.remove("chat-footer--raised");
         footer?.classList.add("chat-footer--raised");
         raised = footer;
-        root.classList.toggle("kb-composer", !!footer);
       };
       const mayType = (el: Element | null) =>
         !!el && (/^(INPUT|TEXTAREA|IFRAME)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
+      let watch: ReturnType<typeof setInterval> | undefined;
       const clear = () => {
         root.style.removeProperty("--vv-top");
         root.style.removeProperty("--vv-height");
         root.style.removeProperty("--vv-safe-bottom");
         root.style.removeProperty("--kb-inset");
+        root.classList.remove("kb-over-layout");
         raise(null);
+        clearInterval(watch);
       };
       // Typing in a chat's own composer raises just that bar over a layout
-      // that keeps its full height (.kb-composer, chat-footer.css). Any other
-      // field sits in the flow, so there the layout still shrinks to fit.
+      // that keeps its full height (.kb-over-layout, chat-footer.css). Search
+      // and the sheets lie over the layout and fit themselves to --vv-height,
+      // so it keeps its height for those too. Any other field sits in the
+      // flow, so there the layout still shrinks to fit.
       // The bar stays raised until the keyboard goes, not until the field
       // blurs: tapping Send blurs it first, and a bar that dropped right then
       // would slide out from under the tap.
       const pickMode = () => {
         const el = document.activeElement;
         if (root.style.getPropertyValue("--kb-inset") === "" || !mayType(el)) return;
-        raise(el!.closest(".chat-view > .chat-footer"));
+        const footer = el!.closest(".chat-view > .chat-footer");
+        raise(footer);
+        root.classList.toggle("kb-over-layout", !!footer || !!el!.closest(".cmdk-overlay, .room-editor-overlay"));
       };
       document.addEventListener("focusin", pickMode);
       Keyboard.addListener("keyboardWillShow", (info) => {
@@ -52,27 +58,25 @@ export function useVisualViewportVars() {
         root.style.setProperty("--vv-safe-bottom", "0px");
         root.style.setProperty("--kb-inset", `${info.keyboardHeight}px`);
         pickMode();
+        // A split or undocked iPad keyboard can close without iOS ever sending
+        // keyboardWillHide, which left the layout short for good. No field
+        // focused means no keyboard, so restore the height then too. Polled,
+        // because WebKit fires no focusout for a focused field that is removed
+        // (search closing). Twice in a row, because a tap on Send or on another
+        // field blurs the first one before it lands. A focused iframe may hold
+        // the field itself.
+        clearInterval(watch);
+        let misses = 0;
+        watch = setInterval(() => {
+          misses = mayType(document.activeElement) ? 0 : misses + 1;
+          if (misses >= 2) clear();
+        }, 150);
       }).then((h) => handles.push(h));
       Keyboard.addListener("keyboardWillHide", clear).then((h) => handles.push(h));
 
-      // A split or undocked iPad keyboard can close without iOS ever sending
-      // keyboardWillHide, which left the layout short for good. Nothing
-      // focused means no keyboard, so restore the height then too. Delayed,
-      // because moving between two fields blurs the first one while the
-      // keyboard stays up. A focused iframe may hold the field itself.
-      let blurTimer: ReturnType<typeof setTimeout> | undefined;
-      const onFocusOut = () => {
-        clearTimeout(blurTimer);
-        blurTimer = setTimeout(() => {
-          if (!mayType(document.activeElement)) clear();
-        }, 300);
-      };
-      document.addEventListener("focusout", onFocusOut);
       return () => {
         handles.forEach((h) => h.remove());
-        clearTimeout(blurTimer);
         document.removeEventListener("focusin", pickMode);
-        document.removeEventListener("focusout", onFocusOut);
         clear();
       };
     }

@@ -56,8 +56,8 @@
    the layout keeps its height and the bar alone is raised, by padding, so
    --footer-h grows with it and the list can still scroll clear of the
    keyboard. Another pane's composer stays down. */
-.kb-composer .chat-view > .chat-footer { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
-.kb-composer .chat-view > .chat-footer--raised {
+.kb-over-layout .chat-view > .chat-footer { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
+.kb-over-layout .chat-view > .chat-footer--raised {
   padding-bottom: max(var(--kb-inset, 0px) + 20px, env(safe-area-inset-bottom));
 }
 

@@ -14,9 +14,9 @@
   overflow: hidden;
 }
 
-/* The keyboard is up for a chat's composer: only that bar moves
-   (chat-footer.css), everything else stays where it was. */
-.kb-composer .layout { height: var(--app-height, 100dvh); }
+/* The keyboard is up for a chat's composer, where only that bar moves
+   (chat-footer.css), or for something lying over the layout, like search. */
+.kb-over-layout .layout { height: var(--app-height, 100dvh); }
 
 .layout-body {
   display: flex;

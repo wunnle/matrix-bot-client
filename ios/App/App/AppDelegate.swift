@@ -1185,7 +1185,10 @@ class MainViewController: CAPBridgeViewController {
         }
         // Styles set on the page die with it, so set them again after each load.
         loadObservation = webView?.observe(\.isLoading) { [weak self] webView, _ in
-            if !webView.isLoading { self?.publishWindowControlInsets() }
+            if !webView.isLoading {
+                self?.publishWindowControlInsets()
+                self?.hideTopEdgeEffect()
+            }
         }
     }
 
@@ -1194,6 +1197,17 @@ class MainViewController: CAPBridgeViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         publishWindowControlInsets()
+        hideTopEdgeEffect()
+    }
+
+    /// Since iOS 26 a scroll view that reaches under the status bar gets a
+    /// "scroll edge effect": the system dims its top so the clock and window
+    /// buttons stay readable. The page keeps its own content clear of both, so
+    /// here it is only a dark strip over the headers. Set again on layout and
+    /// after each load, in case WebKit turns it back on.
+    private func hideTopEdgeEffect() {
+        guard #available(iOS 26.0, *) else { return }
+        webView?.scrollView.topEdgeEffect.isHidden = true
     }
 
     /// In an iPadOS window the close/minimise/resize buttons float over the

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Capacitor } from "@capacitor/core";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { Keyboard } from "@capacitor/keyboard";
+import { logConnection } from "../lib/connectionLog";
 
 /**
  * Keep --vv-top / --vv-height in sync with the visual viewport so the
@@ -27,7 +28,9 @@ export function useVisualViewportVars() {
       const mayType = (el: Element | null) =>
         !!el && (/^(INPUT|TEXTAREA|IFRAME)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
       let watch: ReturnType<typeof setInterval> | undefined;
+      let unconfirmed = 0;
       const clear = () => {
+        unconfirmed = 0;
         root.style.removeProperty("--vv-top");
         root.style.removeProperty("--vv-height");
         root.style.removeProperty("--vv-safe-bottom");
@@ -46,33 +49,55 @@ export function useVisualViewportVars() {
       // would slide out from under the tap.
       const pickMode = () => {
         const el = document.activeElement;
+        // The watch below lowered things, but iOS never said the keyboard went.
+        // If it was still up it won't announce itself again either, so a field
+        // taking focus brings the last height back.
+        if (unconfirmed && mayType(el)) {
+          logConnection(`keyboard: ${unconfirmed} again, on focus`);
+          show(unconfirmed);
+          return;
+        }
         if (root.style.getPropertyValue("--kb-inset") === "" || !mayType(el)) return;
         const footer = el!.closest(".chat-view > .chat-footer");
         raise(footer);
         root.classList.toggle("kb-over-layout", !!footer || !!el!.closest(".cmdk-overlay, .room-editor-overlay"));
       };
-      document.addEventListener("focusin", pickMode);
-      Keyboard.addListener("keyboardWillShow", (info) => {
+      const show = (height: number) => {
+        unconfirmed = 0;
         root.style.setProperty("--vv-top", "0px");
-        root.style.setProperty("--vv-height", `${window.innerHeight - info.keyboardHeight}px`);
+        root.style.setProperty("--vv-height", `${window.innerHeight - height}px`);
         root.style.setProperty("--vv-safe-bottom", "0px");
-        root.style.setProperty("--kb-inset", `${info.keyboardHeight}px`);
+        root.style.setProperty("--kb-inset", `${height}px`);
         pickMode();
         // A split or undocked iPad keyboard can close without iOS ever sending
         // keyboardWillHide, which left the layout short for good. No field
         // focused means no keyboard, so restore the height then too. Polled,
         // because WebKit fires no focusout for a focused field that is removed
-        // (search closing). Twice in a row, because a tap on Send or on another
-        // field blurs the first one before it lands. A focused iframe may hold
-        // the field itself.
+        // (search closing). Three in a row, because a tap on Send or on another
+        // field blurs the first one before it lands, and only once a field has
+        // had focus, as the keyboard can be announced first. A focused iframe
+        // may hold the field itself.
         clearInterval(watch);
         let misses = 0;
+        let typed = false;
         watch = setInterval(() => {
-          misses = mayType(document.activeElement) ? 0 : misses + 1;
-          if (misses >= 2) clear();
+          if (mayType(document.activeElement)) { typed = true; misses = 0; return; }
+          if (!typed || ++misses < 3) return;
+          logConnection("keyboard: no field focused, lowered");
+          clear();
+          unconfirmed = height;
         }, 150);
+      };
+      document.addEventListener("focusin", pickMode);
+      Keyboard.addListener("keyboardWillShow", (info) => {
+        show(info.keyboardHeight);
+        const el = document.activeElement;
+        logConnection(`keyboard: show ${Math.round(info.keyboardHeight)} of ${window.innerHeight}, ${el?.tagName.toLowerCase() ?? "-"}${raised ? ", bar raised" : ""}`);
       }).then((h) => handles.push(h));
-      Keyboard.addListener("keyboardWillHide", clear).then((h) => handles.push(h));
+      Keyboard.addListener("keyboardWillHide", () => {
+        logConnection("keyboard: hide");
+        clear();
+      }).then((h) => handles.push(h));
 
       return () => {
         handles.forEach((h) => h.remove());

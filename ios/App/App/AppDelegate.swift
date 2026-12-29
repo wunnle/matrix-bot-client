@@ -1188,8 +1188,10 @@ class MainViewController: CAPBridgeViewController {
             if !webView.isLoading {
                 self?.publishWindowControlInsets()
                 self?.hideTopEdgeEffect()
+                self?.publishKeyboardGuide()
             }
         }
+        trackPadKeyboard()
     }
 
     private var loadObservation: NSKeyValueObservation?
@@ -1198,6 +1200,62 @@ class MainViewController: CAPBridgeViewController {
         super.viewDidLayoutSubviews()
         publishWindowControlInsets()
         hideTopEdgeEffect()
+    }
+
+    private var keyboardProbe: KeyboardProbeView?
+
+    /// The page positions its compose bar from the Keyboard plugin's show and
+    /// hide events, but iPadOS doesn't send those for a split or undocked
+    /// keyboard. So on iPad also report where the keyboard is, from two sources:
+    /// the keyboard layout guide, and the frame-change notification in case the
+    /// guide stays put. Only raw numbers go out; useVisualViewport.ts decides
+    /// what to do with them, as that can change without a new native build.
+    private func trackPadKeyboard() {
+        guard UIDevice.current.userInterfaceIdiom == .pad,
+              !ProcessInfo.processInfo.isiOSAppOnMac, keyboardProbe == nil else { return }
+        let guide = view.keyboardLayoutGuide
+        guide.followsUndockedKeyboard = true
+        if #available(iOS 17.0, *) { guide.usesBottomSafeArea = false }
+
+        // Reaches from the keyboard's top to the bottom of the window, so an
+        // undocked keyboard counts the gap under it too.
+        let probe = KeyboardProbeView()
+        probe.isUserInteractionEnabled = false
+        probe.backgroundColor = .clear
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        probe.onResize = { [weak self] in self?.publishKeyboardGuide() }
+        view.addSubview(probe)
+        NSLayoutConstraint.activate([
+            probe.topAnchor.constraint(equalTo: guide.topAnchor),
+            probe.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            probe.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            probe.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+        ])
+        keyboardProbe = probe
+
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardFrameChanged(_:)),
+            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+    }
+
+    private func publishKeyboardGuide() {
+        guard let size = keyboardProbe?.bounds.size else { return }
+        publishKeyboard(source: "guide", height: size.height, width: size.width)
+    }
+
+    @objc private func keyboardFrameChanged(_ note: Notification) {
+        guard let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+              let screen = view.window?.screen else { return }
+        let frame = view.convert(end, from: screen.coordinateSpace)
+        let covers = !end.isEmpty && frame.intersects(view.bounds)
+        publishKeyboard(source: "frame", height: covers ? view.bounds.maxY - frame.minY : 0, width: frame.width)
+    }
+
+    private func publishKeyboard(source: String, height: CGFloat, width: CGFloat) {
+        webView?.evaluateJavaScript("""
+        window.dispatchEvent(new CustomEvent('construct:keyboard', \
+        { detail: { source: '\(source)', height: \(Double(height)), width: \(Double(width)) } }));
+        """)
     }
 
     /// Since iOS 26 a scroll view that reaches under the status bar gets a
@@ -1226,6 +1284,19 @@ class MainViewController: CAPBridgeViewController {
         document.documentElement.style.setProperty('--window-controls-left', '\(left)px');
         document.documentElement.style.setProperty('--window-controls-top', '\(top)px');
         """)
+    }
+}
+
+/// Invisible view that says when Auto Layout gave it a new size.
+private final class KeyboardProbeView: UIView {
+    var onResize: (() -> Void)?
+    private var lastSize = CGSize.zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != lastSize else { return }
+        lastSize = bounds.size
+        onResize?()
     }
 }
 

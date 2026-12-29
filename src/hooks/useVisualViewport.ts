@@ -4,6 +4,18 @@ import type { PluginListenerHandle } from "@capacitor/core";
 import { Keyboard } from "@capacitor/keyboard";
 import { logConnection } from "../lib/connectionLog";
 
+interface PadKeyboard { source: "guide" | "frame"; height: number; width: number }
+
+/**
+ * How far an iPad keyboard should push the compose bar up. Not at all for the
+ * hardware keyboard's thin shortcut bar, a small floating keyboard, or one
+ * dragged so high that a bar above it would leave the screen.
+ */
+function padKeyboardInset(height: number, width: number): number {
+  if (height < 100 || height > window.innerHeight * 0.8) return 0;
+  return width < window.innerWidth / 2 ? 0 : height;
+}
+
 /**
  * Keep --vv-top / --vv-height in sync with the visual viewport so the
  * fixed .layout container tracks the visible area (iOS keyboard, pinch
@@ -89,19 +101,45 @@ export function useVisualViewportVars() {
         }, 150);
       };
       document.addEventListener("focusin", pickMode);
+
+      // iPadOS sends no show or hide for a split or undocked keyboard, so there
+      // the native side also reports where the keyboard is (trackPadKeyboard in
+      // AppDelegate.swift): by its layout guide, and by its frame in case the
+      // guide never moves. Once the guide has seen a keyboard it alone decides.
+      let guideWorks = false;
+      let logTimer: ReturnType<typeof setTimeout> | undefined;
+      const onPadKeyboard = (e: Event) => {
+        const { source, height, width } = (e as CustomEvent<PadKeyboard>).detail;
+        clearTimeout(logTimer);
+        logTimer = setTimeout(() => logConnection(
+          `keyboard: ${source} ${Math.round(height)}x${Math.round(width)} of ${window.innerHeight}x${window.innerWidth}${raised ? ", bar raised" : ""}`), 300);
+        const inset = padKeyboardInset(height, width);
+        if (source === "guide" && inset) guideWorks = true;
+        if ((source === "guide") !== guideWorks) return;
+        if (!inset) clear();
+        // Nothing focused here: it is another app's keyboard, or a field is
+        // about to take focus, which pickMode picks up.
+        else if (root.style.getPropertyValue("--kb-inset") || mayType(document.activeElement)) show(inset);
+        else unconfirmed = inset;
+      };
+      window.addEventListener("construct:keyboard", onPadKeyboard);
+
       Keyboard.addListener("keyboardWillShow", (info) => {
+        if (guideWorks) return;
         show(info.keyboardHeight);
         const el = document.activeElement;
         logConnection(`keyboard: show ${Math.round(info.keyboardHeight)} of ${window.innerHeight}, ${el?.tagName.toLowerCase() ?? "-"}${raised ? ", bar raised" : ""}`);
       }).then((h) => handles.push(h));
       Keyboard.addListener("keyboardWillHide", () => {
         logConnection("keyboard: hide");
-        clear();
+        if (!guideWorks) clear();
       }).then((h) => handles.push(h));
 
       return () => {
         handles.forEach((h) => h.remove());
         document.removeEventListener("focusin", pickMode);
+        window.removeEventListener("construct:keyboard", onPadKeyboard);
+        clearTimeout(logTimer);
         clear();
       };
     }

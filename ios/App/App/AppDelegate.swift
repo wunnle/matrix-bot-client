@@ -1410,6 +1410,12 @@ public class SpeechRecognitionPlugin: CAPPlugin, CAPBridgedPlugin {
             let engine = AVAudioEngine()
             let req = SFSpeechAudioBufferRecognitionRequest()
             req.shouldReportPartialResults = true
+            req.taskHint = .dictation
+            // Names to expect (src/lib/dictationWords.ts).
+            req.contextualStrings = (call.getArray("words") ?? []).compactMap { $0 as? String }
+            if #available(iOS 16.0, *) {
+                req.addsPunctuation = true
+            }
             if recognizer.supportsOnDeviceRecognition {
                 req.requiresOnDeviceRecognition = true
             }

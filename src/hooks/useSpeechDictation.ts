@@ -2,13 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import type { PluginListenerHandle } from '@capacitor/core'
 import { DictationText } from '../lib/dictationText'
+import { dictationWords } from '../lib/dictationWords'
+import { getClient } from '../lib/matrix'
 
 // Native SFSpeechRecognizer bridge (SpeechRecognitionPlugin in
 // AppDelegate.swift). transcript is meant to be cumulative for the session, but
 // iOS can start it over after a pause: DictationText keeps the earlier words.
 interface NativeSpeechPlugin {
   available(): Promise<{ available: boolean }>
-  start(options?: { lang?: string }): Promise<void>
+  /** An app built before `words` existed ignores it. */
+  start(options?: { lang?: string; words?: string[] }): Promise<void>
   stop(): Promise<void>
   addListener(event: 'result', cb: (e: { transcript: string; isFinal: boolean }) => void): Promise<PluginListenerHandle>
   addListener(event: 'end', cb: () => void): Promise<PluginListenerHandle>
@@ -18,6 +21,17 @@ interface NativeSpeechPlugin {
 const nativeSpeech: NativeSpeechPlugin | null = Capacitor.isNativePlatform()
   ? registerPlugin<NativeSpeechPlugin>('SpeechRecognition')
   : null
+
+/** Names to listen for, the most recently used rooms' first. */
+function expectedWords(): string[] {
+  try {
+    const rooms = getClient().getRooms().filter((r) => r.getMyMembership() === 'join')
+    rooms.sort((a, b) => b.getLastActiveTimestamp() - a.getLastActiveTimestamp())
+    return dictationWords(rooms.map((r) => r.name))
+  } catch {
+    return dictationWords([]) // no client yet
+  }
+}
 
 type WebSttEvent = {
   resultIndex: number
@@ -170,6 +184,7 @@ export function useSpeechDictation(
 
         const speech = nativeSpeech
         const text = new DictationText(prefix)
+        const expected = expectedWords()
         let lastWordsAt = Date.now()
         let startedAt = 0
         let heard = false
@@ -184,7 +199,10 @@ export function useSpeechDictation(
         const listen = () => {
           startedAt = Date.now()
           heard = false
-          return speech.start({ lang: typeof navigator !== 'undefined' ? navigator.language : undefined })
+          return speech.start({
+            lang: typeof navigator !== 'undefined' ? navigator.language : undefined,
+            words: expected,
+          })
         }
         const fail = (e: unknown) => {
           // Stopped (or started again) meanwhile: not this session's to end.

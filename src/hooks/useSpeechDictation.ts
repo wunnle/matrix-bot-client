@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import type { PluginListenerHandle } from '@capacitor/core'
+import { DictationText } from '../lib/dictationText'
 
 // Native SFSpeechRecognizer bridge (SpeechRecognitionPlugin in
-// AppDelegate.swift). transcript is cumulative for the session.
+// AppDelegate.swift). transcript is meant to be cumulative for the session, but
+// iOS can start it over after a pause: DictationText keeps the earlier words.
 interface NativeSpeechPlugin {
   available(): Promise<{ available: boolean }>
   start(options?: { lang?: string }): Promise<void>
@@ -51,6 +53,13 @@ function getSpeechRecognitionCtor(): SpeechRecCtor | null {
  * often does not fire onspeechend under continuous mode; this debounce fixes that.
  */
 const HEARING_QUIET_MS = 1200
+/** iOS ends a session by itself now and then; it is restarted until the user
+    stops, or until nothing has been said for this long (a forgotten mic). */
+const FORGOTTEN_MS = 60_000
+/** Lets the old session's last events pass before the next one starts. */
+const RESTART_DELAY_MS = 250
+/** Sessions in a row that die at once without a word: give up after this many. */
+const MAX_DEAD_STARTS = 3
 
 /**
  * One-shot or continuous Web Speech → text, merged with a static prefix
@@ -65,6 +74,8 @@ export function useSpeechDictation(
   const [error, setError] = useState<string | null>(null)
   const recRef = useRef<WebSpeechRecognition | null>(null)
   const prefixRef = useRef('')
+  /** The native dictation in progress; a new one replaces it. */
+  const textRef = useRef<DictationText | null>(null)
   const finalsRef = useRef('')
   /** Last onresult/onspeechstart. */
   const lastActivityAtRef = useRef(0)
@@ -109,9 +120,12 @@ export function useSpeechDictation(
   }, [])
 
   const nativeActiveRef = useRef(false)
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const stop = useCallback(() => {
     setDictating(false)
+    clearTimeout(restartTimerRef.current)
+    restartTimerRef.current = undefined
     if (nativeSpeech && nativeActiveRef.current) {
       nativeActiveRef.current = false
       nativeSpeech.stop().catch(() => {})
@@ -152,36 +166,66 @@ export function useSpeechDictation(
         setError(null)
         stop()
         setDictating(true)
-        prefixRef.current = prefix
         nativeActiveRef.current = true
 
-        nativeSpeech.addListener('result', ({ transcript }) => {
-          if (!nativeActiveRef.current) return
-          bumpSpeechActivity()
-          const p = prefixRef.current
-          const full = p + (p && !p.endsWith(' ') ? ' ' : '') + transcript
-          onText(full)
-        })
-        nativeSpeech.addListener('end', () => {
-          if (!nativeActiveRef.current) return
+        const speech = nativeSpeech
+        const text = new DictationText(prefix)
+        let lastWordsAt = Date.now()
+        let startedAt = 0
+        let heard = false
+        let deadStarts = 0
+
+        const finish = () => {
           nativeActiveRef.current = false
-          nativeSpeech.removeAllListeners().catch(() => {})
+          speech.removeAllListeners().catch(() => {})
           setDictating(false)
           endHearingWatch()
+        }
+        const listen = () => {
+          startedAt = Date.now()
+          heard = false
+          return speech.start({ lang: typeof navigator !== 'undefined' ? navigator.language : undefined })
+        }
+        const fail = (e: unknown) => {
+          // Stopped (or started again) meanwhile: not this session's to end.
+          if (!nativeActiveRef.current || textRef.current !== text) return
+          finish()
+          setError(e instanceof Error ? e.message : String(e))
+        }
+        textRef.current = text
+
+        speech.addListener('result', ({ transcript }) => {
+          if (!nativeActiveRef.current || textRef.current !== text) return
+          if (transcript.trim()) {
+            heard = true
+            lastWordsAt = Date.now()
+            bumpSpeechActivity()
+          }
+          onText(text.update(transcript, Date.now()))
         })
-        nativeSpeech.start({ lang: typeof navigator !== 'undefined' ? navigator.language : undefined })
+        speech.addListener('end', () => {
+          if (!nativeActiveRef.current || textRef.current !== text) return
+          if (restartTimerRef.current !== undefined) return // already restarting
+          text.commit()
+          const now = Date.now()
+          deadStarts = !heard && now - startedAt < 1000 ? deadStarts + 1 : 0
+          if (now - lastWordsAt >= FORGOTTEN_MS || deadStarts >= MAX_DEAD_STARTS) {
+            finish()
+            return
+          }
+          restartTimerRef.current = setTimeout(() => {
+            restartTimerRef.current = undefined
+            listen().catch(fail)
+          }, RESTART_DELAY_MS)
+        })
+        listen()
           .then(() => {
+            if (!nativeActiveRef.current || textRef.current !== text) return
             lastHearingUIReturnedRef.current = false
             setUserSpeaking(false)
             startHearingWatch()
           })
-          .catch((e) => {
-            nativeActiveRef.current = false
-            nativeSpeech.removeAllListeners().catch(() => {})
-            setError(e instanceof Error ? e.message : String(e))
-            setDictating(false)
-            endHearingWatch()
-          })
+          .catch(fail)
         return
       }
 

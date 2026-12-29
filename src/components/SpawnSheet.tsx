@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { SPAWN_SCOPES, type AgentProvider } from '../lib/spawnCommand'
 import { sheetHost } from '../lib/roomView'
 import { hapticTick } from '../lib/haptics'
+import { useReloadHold } from '../lib/reloadHold'
 import { useSpeechDictation } from '../hooks/useSpeechDictation'
 
 const MOD_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
@@ -57,6 +58,7 @@ export default function SpawnSheet({ provider, initialScope, onStart, onClose }:
     clearError: clearDictationError,
     supported: dictationSupported,
   } = useSpeechDictation(setPrompt)
+  useReloadHold(dictating || !!trimmed)
   const toggleDictation = () => {
     clearDictationError()
     hapticTick()

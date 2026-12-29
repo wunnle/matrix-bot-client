@@ -6,6 +6,9 @@ import { AGENT_ROOM_TYPE, ARCHIVED_EVENT, SCOPE_EVENT, isHiddenRoom, seedAgentPi
 import { isBotAgentInvite } from './agentInvite'
 import { logConnection, loggingFetch, startConnectionLog } from './connectionLog'
 import { withSendRetry } from './sendRetry'
+import { withBodyDeadline, type SyncStage } from './bodyDeadline'
+import { createSyncWatchdog, runSyncWatchdog, type SyncWatchdog } from './syncWatchdog'
+import { reloadHeld } from './reloadHold'
 import { startHangRecorder } from './hangRecorder'
 import { mark, note, syncLanded } from './perf'
 import { withSavedVersions } from './serverVersions'
@@ -23,6 +26,7 @@ const AGENT_BOT_ID: string = import.meta.env.VITE_AGENT_BOT_ID ?? '@bender-2:mat
 
 let client: sdk.MatrixClient | null = null
 let initPromise: Promise<RoomSummary[]> | null = null
+let stopWatchdog: (() => void) | null = null
 
 export function getClient(): sdk.MatrixClient {
   if (!client) throw new Error('Matrix client not initialized')
@@ -66,6 +70,8 @@ export function resyncNow(): boolean {
 }
 
 export function destroyClient() {
+  stopWatchdog?.()
+  stopWatchdog = null
   if (client) {
     client.stopClient()
     client = null
@@ -469,6 +475,48 @@ export function recoverFromLostStorage() {
   document.addEventListener('visibilitychange', onVisible)
 }
 
+const STALL_RELOAD_KEY = 'construct:sync-stall-reload'
+
+/** Does the homeserver answer this session? A signed-out one counts as no: reloading can't fix that. */
+async function serverAnswers(auth: AuthState): Promise<boolean> {
+  const giveUp = new AbortController()
+  const timer = setTimeout(() => giveUp.abort(), 8_000)
+  try {
+    const res = await fetch(`${auth.homeserver.replace(/\/$/, '')}/_matrix/client/v3/account/whoami`, {
+      headers: { Authorization: `Bearer ${auth.accessToken}` },
+      cache: 'no-store',
+      signal: giveUp.signal,
+    })
+    return res.ok
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function syncWatchdogFor(c: sdk.MatrixClient, auth: AuthState, stage: () => string): SyncWatchdog {
+  // Also kept here, so a device that can't store the time still waits between reloads.
+  let reloadedAt = 0
+  return createSyncWatchdog({
+    now: () => Date.now(),
+    visible: () => document.visibilityState === 'visible',
+    probe: () => serverAnswers(auth),
+    retry: () => c.retryImmediately(),
+    held: reloadHeld,
+    stage,
+    lastReload: () => {
+      try { return Math.max(reloadedAt, Number(localStorage.getItem(STALL_RELOAD_KEY) ?? 0)) } catch { return Date.now() }
+    },
+    reload: () => {
+      reloadedAt = Date.now()
+      try { localStorage.setItem(STALL_RELOAD_KEY, String(reloadedAt)) } catch { return }
+      window.location.reload()
+    },
+    log: logConnection,
+  })
+}
+
 async function doInit(auth: AuthState): Promise<RoomSummary[]> {
   mark('init')
   // Persist room timeline to IndexedDB so subsequent loads skip the full sync wait
@@ -483,6 +531,17 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
     console.warn('IndexedDB store unavailable, falling back to in-memory:', e)
     s = null
   }
+  // Where the sync loop is, for the log line when it stalls.
+  let syncStage: SyncStage | 'starting up' | 'processed, saving it' = 'starting up'
+  let watchdog: SyncWatchdog | null = null
+  const deadlineFetch = withBodyDeadline(loggingFetch, {
+    log: logConnection,
+    onSync: (stage) => {
+      syncStage = stage
+      // A big reply on a slow network is progress, although nothing has landed yet.
+      if (stage === 'reading the reply') watchdog?.progress()
+    },
+  })
   client = sdk.createClient({
     baseUrl: auth.homeserver,
     accessToken: auth.accessToken,
@@ -490,7 +549,7 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
     deviceId: auth.deviceId,
     // Required for getEventTimeline (/context); defaults to false otherwise.
     timelineSupport: true,
-    fetchFn: withSavedVersions(withSendRetry(loggingFetch, { log: logConnection }), auth, () => note('versionsSaved', 1)),
+    fetchFn: withSavedVersions(withSendRetry(deadlineFetch, { log: logConnection }), auth, () => note('versionsSaved', 1)),
     ...(s ? { store: s } : {}),
   })
   const c = client
@@ -562,7 +621,17 @@ async function doInit(auth: AuthState): Promise<RoomSummary[]> {
   // The first network sync after launch, and after every resume, for the
   // field timings (perf.ts). Cheap: a flag check per sync.
   c.on(sdk.ClientEvent.Sync, (state: string, _prev: string | null, data?: { fromCache?: boolean }) => {
-    if (state === 'SYNCING' && !data?.fromCache) syncLanded()
+    if (state === 'SYNCING' && !data?.fromCache) {
+      syncLanded()
+      syncStage = 'processed, saving it'
+      watchdog?.progress()
+    }
+    // Not before the rooms are in: a first sign-in's sync can take minutes.
+    if (state === 'PREPARED' && !watchdog && client === c) {
+      watchdog = syncWatchdogFor(c, auth, () => syncStage)
+      stopWatchdog?.()
+      stopWatchdog = runSyncWatchdog(watchdog)
+    }
   })
 
   return new Promise<RoomSummary[]>((resolve, reject) => {

@@ -611,3 +611,100 @@ a.msg-card-link:hover {
   color: var(--on-accent);
   text-decoration: none;
 }
+
+/* A question to Sinan with an opinion and a reply (com.construct.question). */
+.message.other .message-pin-surface:has(.question-card) { width: 100%; }
+.question-card {
+  width: 100%;
+  max-width: 560px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  color: var(--text);
+  overflow: hidden;
+  white-space: normal;
+}
+.question-card p { margin: 0; overflow-wrap: anywhere; }
+.question-card-head { display: flex; align-items: center; gap: 10px; padding: 14px 14px 0; }
+.bot-text a.question-card-head, .bot-text a.question-card-head:hover { color: inherit; text-decoration: none; }
+.question-card .alert-row-icon { margin: 0; color: var(--alert-tone); }
+.question-card .alert-row-icon .material-symbols-outlined { font-size: 21px; line-height: 1; font-variation-settings: 'FILL' 1; }
+.question-card-from { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.question-card-who { font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--text-strong); }
+.question-card-where { font-size: 12px; line-height: 1.4; color: var(--text-muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.question-card-open { flex: none; font-size: 16px; color: var(--text-muted); }
+.question-card .question-card-asked { padding: 10px 14px 14px; font-size: 15px; line-height: 1.45; }
+.question-card-take { padding: 12px 14px; background: var(--bg-active); }
+.question-card-label { font-size: 12px; color: var(--text-muted); }
+.question-card-verdict { font-size: 17px; font-weight: 600; line-height: 1.35; color: var(--text-strong); }
+.question-card-why {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  margin: 2px 0 -8px -4px;
+  padding: 0 8px 0 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.question-card-why .material-icons { font-size: 20px; }
+.message.other:not(.peer) .question-card .bot-text.question-card-reasons {
+  background: none;
+  border-radius: 0;
+  padding: 10px 0 2px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.question-card-reasons > :last-child { margin-bottom: 0; }
+.question-card-reply { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.question-card-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.question-card-options button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.question-card-options button[aria-pressed='true'] { border-color: var(--text-strong); color: var(--text-strong); font-weight: 600; }
+.question-card textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-input);
+  color: var(--text-strong);
+  /* 16px: anything smaller makes iOS zoom in on focus. */
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.45;
+  resize: none;
+  overflow: hidden;
+}
+.question-card-actions { display: flex; gap: 8px; }
+.question-card-main, .question-card-copy {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.question-card-main, .bot-text a.question-card-main, .bot-text a.question-card-main:hover {
+  flex: 1;
+  background: var(--accent);
+  color: var(--on-accent);
+  text-decoration: none;
+}
+.question-card-main:disabled { opacity: 0.4; cursor: default; }
+.question-card-copy { min-width: 84px; background: var(--bg-active); color: var(--text-strong); }
+.question-card-note { font-size: 13px; color: var(--text-muted); }
+.question-card-note:empty { display: none; }
+.question-card-sent { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--text-strong); }
+.question-card-sent .material-icons { font-size: 18px; }
+.question-card-sent-text { font-size: 14px; line-height: 1.45; color: var(--text-muted); white-space: pre-wrap; }
+.question-card :is(button, a, textarea):focus-visible { outline: 2px solid var(--text-strong); outline-offset: 2px; }

@@ -14,6 +14,10 @@
 //       Not Jane: a row ticked off in the "Needs you" panel (src/lib/needsAct.ts).
 //       Discord as above; Linear notifications are marked read. The rest, and
 //       taking the row out of the pinned list, is colonist-copilot's needs-act.mjs.
+//   { kind: "question", id, text }
+//       Not Jane: Send on a question card (src/lib/question.ts). Puts the reply
+//       under the question as Sinan; colonist-copilot's question-reply.mjs only
+//       takes questions its own cards asked, and one reply for each.
 // Sinan calls Fastmail reminders "tasks" and Linear items "issues".
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -101,6 +105,13 @@ async function needs(b) {
   return act({ act: b.act, undo: b.undo === true }, { discord: markPings });
 }
 
+const QUESTION_REPLY = process.env.QUESTION_REPLY_MODULE || `${HOME}/projects/colonist-copilot/src/question-reply.mjs`;
+
+async function question(b) {
+  const { answer } = await import(QUESTION_REPLY);
+  return answer({ id: str(b.id, 200), text: str(b.text, 8000) });
+}
+
 async function task(b) {
   const title = str(b.title, 200);
   if (!title) throw bad("title is required");
@@ -139,7 +150,7 @@ async function issue(b) {
   return { done: "issue", what: `${made.identifier} ${made.title}`, url: made.url };
 }
 
-const KINDS = { discord, needs, task, complete_task: completeTask, issue };
+const KINDS = { discord, needs, question, task, complete_task: completeTask, issue };
 
 /** Runs one action; throws with `.status` 400/409 for a bad request. */
 export async function voiceAction(body) {

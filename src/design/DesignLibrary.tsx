@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { DndContext } from '@dnd-kit/core'
 import { SortableContext } from '@dnd-kit/sortable'
 import type { Message } from '../types'
+import { questionApi } from '../lib/questionApi'
 import type { RoomSummary } from '../lib/matrix'
 import type { RoomAgentState } from '../lib/roomAgentState'
 import { collectRoomMedia } from '../lib/roomMedia'
@@ -66,6 +67,8 @@ const rowDefaults: Omit<MessageRowProps, 'msg'> = {
   onReply: noop,
   onJumpTo: noop,
 }
+// This page is public and has no server behind it.
+questionApi.send = async () => { await new Promise((r) => setTimeout(r, 700)); return { ok: true } }
 const Row = (props: Partial<MessageRowProps> & { msg: Message }) => <MessageRow {...rowDefaults} {...props} />
 
 const CHOICES = '\n\n[[Plan the wake word training (BEN-263)]] [[Prep a checklist for the uhubctl udev setup]] [[Check what is left on the Live Activity branch]]'
@@ -115,6 +118,29 @@ const MESSAGES = {
     machine: { kind: 'notification', source: 'claude-subagent' },
     subagent: { id: 't1', description: 'Survey room list rendering', agentType: 'Explore', status: 'running', lines: [{ emoji: '📖', tool: 'read', content: 'src/components/RoomList.tsx' }], toolUses: 7, durationMs: 42000 },
   }),
+  questionLinear: bot('question', { authorName: 'Colonist', question: {
+    id: 'demo-1', source: 'Linear', who: 'Efe', where: 'ENG-2370 Fix the iPad keyboard covering the chat field', url: 'https://linear.app/', canSend: true,
+    asked: 'To get it from screen 1 to 2 - did you just start typing on the keyboard?',
+    take: 'Probably yes: typing one letter makes the game jump up',
+    why: 'ENG-2370 says “Type one letter, whole game jumps up”, which is the step between the two screens.',
+    replies: [
+      { label: 'Yes', text: 'Yep, I just started typing. The first letter made the game jump up.' },
+      { label: 'No, something else', text: 'No, it jumped before I typed anything. I had only tapped the chat field.' },
+    ] } }),
+  questionDiscord: bot('question', { authorName: 'Colonist', question: {
+    id: 'demo-2', source: 'Discord', who: 'Andrew', where: '#team-engineering › Spam links in our blog', url: 'https://discord.com/', canSend: false,
+    asked: 'I will. Should I ask everyone else too?',
+    take: 'Yes, ask every Ghost user to change their password',
+    why: '- You reported access to the `admin` password hash and 11 edited posts.\n- Nobody has checked whether other accounts were read, so resetting all of them is the safe choice.',
+    replies: [{ label: 'Yes, everyone', text: 'Yes please, everyone with a Ghost account. Better safe than sorry.' }] } }),
+  questionBlank: bot('question', { authorName: 'Colonist', question: {
+    id: 'demo-3', source: 'Linear', who: 'Goku', where: 'Post-mortem: Blog hacked', url: 'https://linear.app/', canSend: true,
+    asked: 'When do we plan to have the restore test done?', take: 'Only you can set the date; before the next release fits best',
+    replies: [{ label: 'Reply', text: 'I want it done by [date], before the next release.' }] } }),
+  questionSent: bot('question', { authorName: 'Colonist', question: {
+    id: 'demo-4', source: 'Linear', who: 'Efe', where: 'ENG-2370 Fix the iPad keyboard covering the chat field', url: 'https://linear.app/', canSend: true,
+    asked: 'To get it from screen 1 to 2 - did you just start typing on the keyboard?', take: 'Probably yes: typing one letter makes the game jump up',
+    replies: [], sent: 'Yep, I just started typing. The first letter made the game jump up.' } }),
   alertsDigest: bot('🗂️ Colonist digest · 2 items', {
     authorName: 'Colonist',
     alerts: {
@@ -395,6 +421,13 @@ export default function DesignLibrary() {
         <Frame label="Review request" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertReview} /></div></Frame>
         <Frame label="Urgent, by kind" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertIncident} /></div></Frame>
         <Frame label="Resolved" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertResolved} /></div></Frame>
+      </Section>
+
+      <Section title="Questions" note="com.construct.question: a question to you, Copilot's take and a reply to pick, edit and send. Nothing is sent from this page.">
+        <Frame label="Linear, two answers" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionLinear} /></div></Frame>
+        <Frame label="Discord, one answer" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionDiscord} /></div></Frame>
+        <Frame label="Needs a detail from you" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionBlank} /></div></Frame>
+        <Frame label="Sent" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionSent} /></div></Frame>
       </Section>
 
       <Section title="Accordion" note="com.construct.threads: a title and summary that open into the full text.">

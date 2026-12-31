@@ -1,5 +1,5 @@
 import React from 'react'
-import type { ConstructTriage, TriageCheckState } from '../../lib/triage'
+import type { ConstructTriage, TriageApplyState, TriageCheckState } from '../../lib/triage'
 import { applyTriage, setTriageFollow, useTriageApply, useTriageFollow } from '../../lib/triageAct'
 import { copyTextToClipboard } from '../../lib/clipboard'
 
@@ -32,8 +32,12 @@ function CopyDraft({ draft }: { draft: string }) {
 // One Linear issue to decide on (com.construct.triage). Every string is plain
 // text from elsewhere. Nothing here posts a comment: the draft is only copied.
 export function TriageBlock({ triage }: { triage: ConstructTriage }) {
+  return <TriageCard triage={triage} state={useTriageApply(triage.proposal)} onApply={applyTriage} />
+}
+
+/** The card itself, so the design library can show every state. */
+export function TriageCard({ triage, state, onApply }: { triage: ConstructTriage, state: TriageApplyState, onApply: (proposal: string) => void }) {
   const { proposal, change } = triage
-  const state = useTriageApply(proposal)
   const follow = useTriageFollow()
   const applied = state.step === 'applied'
   // Clicks go on up: frameHandoff.ts has to see the link's on the Mac.
@@ -81,7 +85,7 @@ export function TriageBlock({ triage }: { triage: ConstructTriage }) {
       <div className="triage-actions">
         <a className="triage-btn" href={triage.url} target="_blank" rel="noopener noreferrer"><Icon name="open_in_new" />Open in Linear</a>
         {proposal && change && !applied && (
-          <button type="button" className="triage-btn triage-btn--apply" disabled={state.step === 'working'} onClick={() => void applyTriage(proposal)}>
+          <button type="button" className="triage-btn triage-btn--apply" disabled={state.step === 'working'} onClick={() => onApply(proposal)}>
             {state.step === 'working'
               ? <><span className="triage-spinner" aria-hidden="true" />Applying…</>
               : <><Icon name={state.step === 'failed' ? 'refresh' : 'check'} />{state.step === 'failed' ? 'Try again' : 'Apply change'}</>}

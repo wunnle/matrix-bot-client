@@ -6,14 +6,9 @@
 import { useSyncExternalStore } from 'react'
 import { openWithSystem } from './frameHandoff'
 import { TriageApplies, TriageFollower, type FollowEvent, type TriageApplyState } from './triage'
-import { postAction, type ActionResult } from './voice/context'
+import { postAction } from './voice/context'
 
-/** An object so the design library can answer in the Pi's place. */
-export const triageApi = {
-  post: (proposal: string): Promise<ActionResult> => postAction({ kind: 'triage', proposal }),
-}
-
-const applies = new TriageApplies((proposal) => triageApi.post(proposal), () => localStorage)
+const applies = new TriageApplies((proposal) => postAction({ kind: 'triage', proposal }), () => localStorage)
 
 export const applyTriage = (proposal: string) => applies.apply(proposal)
 

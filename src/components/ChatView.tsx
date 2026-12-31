@@ -2077,11 +2077,12 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     return url ? { url, at: storedPageAt(roomId) } : null
   }
   const [browserPage, setBrowserPage] = useState<PageAt | null>(openedPage)
-  const latestSentPage = useMemo(() => {
+  const latestPageCard = useMemo(() => {
     if (!sidebarMounted) return null
-    for (let i = messages.length - 1; i >= 0; i--) if (messages[i].browser) return { url: messages[i].browser!.url, at: messages[i].timestamp }
+    for (let i = messages.length - 1; i >= 0; i--) if (messages[i].browser) return messages[i]
     return null
   }, [sidebarMounted, messages])
+  const latestSentPage = latestPageCard?.browser ? { url: latestPageCard.browser.url, at: latestPageCard.timestamp } : null
   const changeBrowserPage = useCallback((url: string | null) => {
     setBrowserPage(url ? { url, at: Date.now() } : null)
     storePage(roomId, url)

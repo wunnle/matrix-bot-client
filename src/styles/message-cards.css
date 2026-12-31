@@ -631,24 +631,27 @@ a.msg-card-link:hover {
 .question-card .alert-row-icon .material-symbols-outlined { font-size: 21px; line-height: 1; font-variation-settings: 'FILL' 1; }
 .question-card-from { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .question-card-who { font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--text-strong); }
-.question-card-where { font-size: 12px; line-height: 1.4; color: var(--text-muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.question-card-where { font-size: 12px; line-height: 1.4; color: var(--text-muted); overflow-wrap: anywhere; }
 .question-card-open { flex: none; font-size: 16px; color: var(--text-muted); }
-.question-card .question-card-asked { padding: 10px 14px 14px; font-size: 15px; line-height: 1.45; }
+.question-card-asked { font-size: 16px; line-height: 1.4; color: var(--text-strong); }
+.question-card-about { padding: 12px 14px 0; font-size: 15px; line-height: 1.45; }
+.question-card-talk { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
+.question-card-before { padding-left: 10px; border-left: 2px solid var(--border); font-size: 14px; line-height: 1.45; color: var(--text-muted); }
+.question-card-picture { display: block; width: 100%; padding: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-input); overflow: hidden; cursor: zoom-in; }
+.question-card-picture img { display: block; width: 100%; height: auto; max-height: 420px; object-fit: contain; }
+/* The short one in the room: the whole card is the button. */
+.question-card--row { display: block; padding: 0; text-align: left; font: inherit; }
+.question-card--row > span { display: block; }
+.question-card--row > .question-card-head { display: flex; }
+.question-card--row .question-card-where { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.question-card--row > .question-card-asked { padding: 10px 14px 14px; font-size: 15px; }
+.question-card--row .question-card-take > span { display: block; }
+.question-card--row .question-card-verdict { font-size: 16px; }
+.question-card--row > .question-card-sent { display: flex; padding: 12px 14px; }
+.question-card--row .question-card-open { font-size: 20px; }
 .question-card-take { padding: 12px 14px; background: var(--bg-active); }
 .question-card-label { font-size: 12px; color: var(--text-muted); }
 .question-card-verdict { font-size: 17px; font-weight: 600; line-height: 1.35; color: var(--text-strong); }
-.question-card-why {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 36px;
-  margin: 2px 0 -8px -4px;
-  padding: 0 8px 0 0;
-  background: none;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-.question-card-why .material-icons { font-size: 20px; }
 .message.other:not(.peer) .question-card .bot-text.question-card-reasons {
   background: none;
   border-radius: 0;

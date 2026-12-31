@@ -130,14 +130,17 @@ export default function ThreadPanel({
     return () => document.removeEventListener('visibilitychange', mark)
   }, [threads, rootId, isActive, version])
 
-  // --- Scrolling: at the end, and staying there unless you scrolled up.
+  // --- Scrolling: at the end, and staying there unless you scrolled up. A
+  // question nobody wrote under yet is read from its top.
   const stickRef = useRef(true)
+  const fromTopRef = useRef(false)
+  useLayoutEffect(() => { fromTopRef.current = !!root[0]?.question && !shown.length }, [root, shown])
   const innerRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = bodyRef.current
     const inner = innerRef.current
     if (!el || !inner) return
-    const follow = () => { if (stickRef.current) el.scrollTop = el.scrollHeight }
+    const follow = () => { if (stickRef.current && !fromTopRef.current) el.scrollTop = el.scrollHeight }
     follow()
     const seen = new ResizeObserver(follow)
     seen.observe(inner)
@@ -331,7 +334,7 @@ export default function ThreadPanel({
                 defaultValue={draft.get()}
                 onChange={(e) => { draft.set(e.target.value); size() }}
                 onKeyDown={onKeyDown}
-                placeholder="Reply in thread…"
+                placeholder={root[0]?.question ? 'Ask about this…' : 'Reply in thread…'}
                 enterKeyHint="send"
                 readOnly={dictating}
               />

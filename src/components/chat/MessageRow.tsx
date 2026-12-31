@@ -8,7 +8,7 @@ import { parseActions, stripActionMarkersInRichHtml } from '../../lib/actions'
 import { parseToolProgressMessage } from '../../lib/toolProgress'
 import { formatDate, formatSentAt } from '../../lib/chatFormat'
 import { AlertBlock, ArtifactBlock, BrowserBlock, LocationLink, SubagentBlock, ThreadBlock } from './MessageCards'
-import { QuestionCard } from './QuestionCard'
+import { QuestionCard, QuestionRow } from './QuestionCard'
 import { ChoiceList, FormCard } from './MessageChoices'
 import { LogRequestCard, SharedLog } from './LogRequest'
 import { RichHtml } from './RichHtml'
@@ -286,7 +286,9 @@ function MessageRowInner({
                                     : msg.browser
                                     ? <BrowserBlock page={msg.browser} />
                                     : msg.question
-                                    ? <QuestionCard question={msg.question} />
+                                    ? onOpenThread
+                                      ? <QuestionRow question={msg.question} onOpen={() => onOpenThread(msg.eventId)} />
+                                      : <QuestionCard question={msg.question} onOpenPicture={onOpenLightbox} />
                                     : msg.alerts
                                     ? <AlertBlock alerts={msg.alerts} />
                                     : msg.threads

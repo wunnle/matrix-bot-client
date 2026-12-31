@@ -74,6 +74,8 @@ const Row = (props: Partial<MessageRowProps> & { msg: Message }) => <MessageRow 
 const CHOICES = '\n\n[[Plan the wake word training (BEN-263)]] [[Prep a checklist for the uhubctl udev setup]] [[Check what is left on the Live Activity branch]]'
 const FORM = { question: 'What should the sidebar collect?', options: [{ label: 'Links', description: 'URLs from messages, grouped by site' }, { label: 'Images' }, { label: 'Files' }, { label: 'Places' }] }
 
+const QUESTION_PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="220"><g font-family="sans-serif" font-size="18" fill="#fff"><rect width="280" height="220" fill="#2b5c9e"/><rect y="110" width="280" height="110" fill="#2a2a2e"/><text x="16" y="34">Screen 1: chat hidden</text><text x="16" y="170">keyboard</text><rect x="360" width="280" height="220" fill="#2b5c9e"/><rect x="376" y="50" width="248" height="44" fill="#12294d"/><rect x="360" y="110" width="280" height="110" fill="#2a2a2e"/><text x="376" y="34">Screen 2: chat visible</text><text x="388" y="78">Hey</text><text x="376" y="170">keyboard</text><text x="306" y="118" font-size="30" fill="#ddd">→</text></g></svg>')}`
+
 const MESSAGES = {
   plain: bot('Deployed: 1.0.440 is live. Hard-reload Construct to pick it up.'),
   rich: bot('rich', {
@@ -120,27 +122,32 @@ const MESSAGES = {
   }),
   questionLinear: bot('question', { authorName: 'Colonist', question: {
     id: 'demo-1', source: 'Linear', who: 'Efe', where: 'ENG-2370 Fix the iPad keyboard covering the chat field', url: 'https://linear.app/', canSend: true,
+    about: 'On an iPad, the keyboard covers the chat field while you play. You recorded a video of it, and Efe is writing down the steps from that video. The picture has two moments from it: screen 1 with the chat hidden, screen 2 with the chat visible.',
+    before: { who: 'You', text: 'Here is how it works with iPad mini. Especially bad exp on split keyboard.' },
+    pictures: [{ mxc: QUESTION_PICTURE, w: 640, h: 220 }],
     asked: 'To get it from screen 1 to 2 - did you just start typing on the keyboard?',
     take: 'Probably yes: typing one letter makes the game jump up',
-    why: 'ENG-2370 says “Type one letter, whole game jumps up”, which is the step between the two screens.',
+    why: 'The steps in the issue say “Type one letter, whole game jumps up”.',
     replies: [
       { label: 'Yes', text: 'Yep, I just started typing. The first letter made the game jump up.' },
       { label: 'No, something else', text: 'No, it jumped before I typed anything. I had only tapped the chat field.' },
     ] } }),
   questionDiscord: bot('question', { authorName: 'Colonist', question: {
-    id: 'demo-2', source: 'Discord', who: 'Andrew', where: '#team-engineering › Spam links in our blog', url: 'https://discord.com/', canSend: false,
+    id: 'demo-2', source: 'Discord', who: 'Andrew', where: '#team-engineering › Spam links in our blog', url: 'https://discord.com/', canSend: false, pictures: [],
+    about: 'Somebody got into the blog and put spam links in old posts. You asked Andrew to change the password of their blog account.',
+    before: { who: 'You', text: 'Can you change your Ghost password please?' },
     asked: 'I will. Should I ask everyone else too?',
     take: 'Yes, ask every Ghost user to change their password',
     why: '- You reported access to the `admin` password hash and 11 edited posts.\n- Nobody has checked whether other accounts were read, so resetting all of them is the safe choice.',
     replies: [{ label: 'Yes, everyone', text: 'Yes please, everyone with a Ghost account. Better safe than sorry.' }] } }),
   questionBlank: bot('question', { authorName: 'Colonist', question: {
     id: 'demo-3', source: 'Linear', who: 'Goku', where: 'Post-mortem: Blog hacked', url: 'https://linear.app/', canSend: true,
-    asked: 'When do we plan to have the restore test done?', take: 'Only you can set the date; before the next release fits best',
+    asked: 'When do we plan to have the restore test done?', pictures: [], take: 'Only you can set the date; before the next release fits best',
     replies: [{ label: 'Reply', text: 'I want it done by [date], before the next release.' }] } }),
   questionSent: bot('question', { authorName: 'Colonist', question: {
     id: 'demo-4', source: 'Linear', who: 'Efe', where: 'ENG-2370 Fix the iPad keyboard covering the chat field', url: 'https://linear.app/', canSend: true,
     asked: 'To get it from screen 1 to 2 - did you just start typing on the keyboard?', take: 'Probably yes: typing one letter makes the game jump up',
-    replies: [], sent: 'Yep, I just started typing. The first letter made the game jump up.' } }),
+    pictures: [], replies: [], sent: 'Yep, I just started typing. The first letter made the game jump up.' } }),
   alertsDigest: bot('🗂️ Colonist digest · 2 items', {
     authorName: 'Colonist',
     alerts: {
@@ -424,7 +431,8 @@ export default function DesignLibrary() {
       </Section>
 
       <Section title="Questions" note="com.construct.question: a question to you, Copilot's take and a reply to pick, edit and send. Nothing is sent from this page.">
-        <Frame label="Linear, two answers" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionLinear} /></div></Frame>
+        <Frame label="In the room" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionLinear} onOpenThread={noop} /><Row msg={MESSAGES.questionSent} onOpenThread={noop} /></div></Frame>
+        <Frame label="Its thread: Linear, two answers" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionLinear} /></div></Frame>
         <Frame label="Discord, one answer" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionDiscord} /></div></Frame>
         <Frame label="Needs a detail from you" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionBlank} /></div></Frame>
         <Frame label="Sent" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionSent} /></div></Frame>

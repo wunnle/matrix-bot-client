@@ -7,6 +7,8 @@ assert.deepEqual(parseQuestion(q).replies, [{ label: "Yes", text: "Yep" }, { lab
 assert.equal(parseQuestion(q).canSend, true);
 assert.equal(parseQuestion({ ...q, url: "javascript:alert(1)" }).url, undefined);
 assert.equal(parseQuestion({ ...q, take: "" }), undefined, "an incomplete card falls back to the text");
+assert.deepEqual(parseQuestion({ ...q, pictures: [{ mxc: "mxc://a/b", w: 10, h: 5 }, { mxc: "https://evil.test/x" }, null] }).pictures, [{ mxc: "mxc://a/b", w: 10, h: 5 }]);
+assert.equal(parseQuestion({ ...q, before: { who: "You" } }).before, undefined);
 assert.equal(parseQuestion("x"), undefined);
 assert.ok(hasBlank("by [date]"));
 assert.ok(!hasBlank("see [the doc](https://linear.app/x)"));

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { DndContext } from '@dnd-kit/core'
 import { SortableContext } from '@dnd-kit/sortable'
 import type { Message } from '../types'
@@ -288,13 +288,34 @@ AGENTS.splice(2, 0,
 const AGENT_ROWS = agentTree(AGENTS.map((a) => a.room))
 const agentSample = (roomId: string) => AGENTS.find((a) => a.room.roomId === roomId)!
 
+const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+
 function Section({ title, note, children, wide }: { title: string; note?: string; children: ReactNode; wide?: boolean }) {
   return (
-    <section className={`dl-section${wide ? ' dl-section--wide' : ''}`}>
-      <h2>{title}</h2>
+    <section id={slug(title)} data-title={title} className={`dl-section${wide ? ' dl-section--wide' : ''}`}>
+      <h2><a href={`#${slug(title)}`}>{title}<span aria-hidden="true"> #</span></a></h2>
       {note && <p className="dl-note">{note}</p>}
       {children}
     </section>
+  )
+}
+
+// Links to every section, read from the page so a new section lists itself.
+// The page renders after the browser has looked for the hash, so scroll to it here.
+function SectionIndex() {
+  const [titles, setTitles] = useState<string[]>([])
+  useEffect(() => {
+    const frame = requestAnimationFrame(() =>
+      setTitles([...document.querySelectorAll<HTMLElement>('.dl-section')].map((s) => s.dataset.title!)))
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  useEffect(() => {
+    if (titles.length && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
+  }, [titles])
+  return (
+    <nav className="dl-index" aria-label="Sections">
+      {titles.map((t) => <a key={t} href={`#${slug(t)}`}>{t}</a>)}
+    </nav>
   )
 }
 
@@ -326,6 +347,7 @@ export default function DesignLibrary() {
       <header className="dl-header">
         <h1>Construct design library</h1>
         <p>The real components with sample data. Dark theme, as in the app.</p>
+        <SectionIndex />
       </header>
 
       <Section title="Agent avatars" note="Each Claude room gets one character on one shade, picked from its room id. Then candidates, on the original orange." wide>

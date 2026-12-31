@@ -99,7 +99,7 @@ export function TriageCard({ triage, state, onApply }: { triage: ConstructTriage
       )}
       {state.step === 'failed' && (
         <div className="triage-result triage-result--failed" role="alert">
-          <Icon name="error" /><span><b>Not applied.</b> {state.error}</span>
+          <Icon name="error" /><span><b>Didn't go through.</b> {state.error}</span>
         </div>
       )}
       <label className="triage-follow">

@@ -68,6 +68,7 @@ import { useRoomStatus } from '../hooks/useRoomStatus'
 import { usePinnedDoc } from '../hooks/usePinnedDoc'
 import { useRoomPlan } from '../hooks/useRoomPlan'
 import { formAnswerBody, FORM_RESPONSE_KEY } from '../lib/form'
+import { followTriage } from '../lib/triageAct'
 import { LOG_SHARED, SHARED_LOG_KEY } from '../lib/logRequest'
 import { sharedLogBody } from '../lib/shareLog'
 import { locationContent } from '../lib/location'
@@ -226,6 +227,17 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
   // the active room changes.
   const isActiveRef = useRef(isActive)
   useEffect(() => { isActiveRef.current = isActive }, [isActive])
+  // Since when this room has been on screen with the app in front, or null.
+  const watchingSinceRef = useRef<number | null>(null)
+  useEffect(() => {
+    const update = () => {
+      const watching = isActive && document.visibilityState === 'visible'
+      watchingSinceRef.current = watching ? watchingSinceRef.current ?? Date.now() : null
+    }
+    update()
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [isActive])
 
   // Keyboard show/hide resizes the layout; keep the tail visible, but only
   // if the user was already at the bottom — never yank them out of history.
@@ -665,7 +677,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     if (room) loadInitial(room)
     else client.on(sdk.ClientEvent.Room, onRoom)
 
-    const onEvent = (event: sdk.MatrixEvent, room_: sdk.Room | undefined) => {
+    const onEvent = (event: sdk.MatrixEvent, room_: sdk.Room | undefined, live: boolean) => {
       if (room_?.roomId !== roomId) return
       const type = event.getType()
       if (type !== 'm.room.message' && type !== 'm.room.encrypted') return
@@ -687,6 +699,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         }
       }
       if (threads.claims(event)) return
+      if (live) followTriage('arrived', event, userId, watchingSinceRef.current)
       setMessages((prev) => {
         const id = event.getId() ?? ''
         // m.replace edits (streamed responses, tool progress) update the
@@ -732,6 +745,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         }
       }
       if (threads.claims(event)) return
+      followTriage('decrypted', event, userId, watchingSinceRef.current)
       // Only messages are bubbles (eventsToMessages): a decrypted plan or
       // other custom event drops its "Unable to decrypt" placeholder.
       if (!event.isDecryptionFailure() && event.getType() !== 'm.room.message') {
@@ -776,7 +790,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
       })
     }
 
-    const onTimeline = (event: sdk.MatrixEvent, room_: sdk.Room | undefined, toStartOfTimeline?: boolean) => {
+    const onTimeline = (event: sdk.MatrixEvent, room_: sdk.Room | undefined, toStartOfTimeline: boolean | undefined, _removed: boolean, data: sdk.IRoomTimelineData) => {
       // Older history paging in, not news: loadMore puts it above what is
       // shown. Taken as new it would land at the end of the chat.
       if (toStartOfTimeline) return
@@ -796,7 +810,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
           return { ...m, reactions }
         }))
       } else {
-        onEvent(event, room_)
+        onEvent(event, room_, data?.liveEvent === true)
       }
     }
 

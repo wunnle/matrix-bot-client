@@ -14,6 +14,9 @@
 //       Not Jane: a row ticked off in the "Needs you" panel (src/lib/needsAct.ts).
 //       Discord as above; Linear notifications are marked read. The rest, and
 //       taking the row out of the pinned list, is colonist-copilot's needs-act.mjs.
+//   { kind: "triage", proposal }
+//       Not Jane: Apply on a triage card (src/lib/triageAct.ts). The change was
+//       stored by colonist-copilot's triage.mjs; the card only sends its id.
 // Sinan calls Fastmail reminders "tasks" and Linear items "issues".
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -101,6 +104,21 @@ async function needs(b) {
   return act({ act: b.act, undo: b.undo === true }, { discord: markPings });
 }
 
+const TRIAGE = process.env.TRIAGE_MODULE || `${HOME}/projects/colonist-copilot/src/triage.mjs`;
+
+async function triage(b) {
+  if (typeof b.proposal !== "string" || !/^[0-9a-f]{16}$/.test(b.proposal)) throw bad("Not a proposal id.");
+  try {
+    const { apply } = await import(TRIAGE);
+    const { done, what, url } = await apply(b.proposal);
+    return { done, what, url };
+  } catch (err) {
+    // The card shows the message in full; without a status the API would cut it.
+    const status = [400, 409, 502].includes(err?.status) ? err.status : 502;
+    throw Object.assign(new Error(String(err?.message || err)), { status });
+  }
+}
+
 async function task(b) {
   const title = str(b.title, 200);
   if (!title) throw bad("title is required");
@@ -139,7 +157,7 @@ async function issue(b) {
   return { done: "issue", what: `${made.identifier} ${made.title}`, url: made.url };
 }
 
-const KINDS = { discord, needs, task, complete_task: completeTask, issue };
+const KINDS = { discord, needs, triage, task, complete_task: completeTask, issue };
 
 /** Runs one action; throws with `.status` 400/409 for a bad request. */
 export async function voiceAction(body) {

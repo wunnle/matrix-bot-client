@@ -5,6 +5,7 @@ import type { EncryptedFile } from './attachmentCrypto.js'
 import { parseArtifact } from './artifact'
 import { parseBrowserPage } from './browser'
 import { parseAlerts } from './alerts'
+import { parseTriage } from './triage'
 import { APPROVAL_ANSWER_KEY, approvalExplanation } from './approval'
 import { choicePickFromContent } from './choices'
 import { extractFormBlock, formResponseFromContent } from './form'
@@ -171,6 +172,7 @@ export function eventToMessage(
   const artifact = parseArtifact(content?.['com.construct.artifact'])
   const browser = parseBrowserPage(content?.['com.construct.browser'])
   const alerts = parseAlerts(content?.['com.construct.alerts'])
+  const triage = parseTriage(content?.['com.construct.triage'])
 
   // Voice mode's relayed requests (BEN-390) carry com.construct.voice; they
   // get the same mic mark as dictated messages.
@@ -228,6 +230,7 @@ export function eventToMessage(
     artifact,
     browser,
     alerts,
+    triage,
     timestamp: event.getTs(),
     replyTo,
     isOwnMessage,

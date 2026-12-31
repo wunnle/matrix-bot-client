@@ -36,8 +36,9 @@ export function TriageBlock({ triage }: { triage: ConstructTriage }) {
   const state = useTriageApply(proposal)
   const follow = useTriageFollow()
   const applied = state.step === 'applied'
+  // Clicks go on up: frameHandoff.ts has to see the link's on the Mac.
   return (
-    <div className="triage-card" onClick={(e) => e.stopPropagation()}>
+    <div className="triage-card">
       <div className="triage-header">
         <span className="triage-issue">{triage.issue}</span>
         <span className="triage-title">{triage.title}</span>

@@ -8,6 +8,7 @@ import { parseActions, stripActionMarkersInRichHtml } from '../../lib/actions'
 import { parseToolProgressMessage } from '../../lib/toolProgress'
 import { formatDate, formatSentAt } from '../../lib/chatFormat'
 import { AlertBlock, ArtifactBlock, BrowserBlock, LocationLink, SubagentBlock, ThreadBlock } from './MessageCards'
+import { TriageBlock } from './TriageCard'
 import { ChoiceList, FormCard } from './MessageChoices'
 import { LogRequestCard, SharedLog } from './LogRequest'
 import { RichHtml } from './RichHtml'
@@ -273,7 +274,7 @@ function MessageRowInner({
                               <div className="message-pin-surface">
                                 {quote}
                                 <div
-                                  className={`bot-text ${cleanHtml ? 'bot-text-rich' : ''} ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${msg.machine && !msg.subagent && !msg.artifact && !msg.browser && !msg.alerts ? 'bot-text-machine' : ''}${msg.subagent || msg.artifact || msg.browser || msg.alerts ? ' bot-text-card' : ''}`}
+                                  className={`bot-text ${cleanHtml ? 'bot-text-rich' : ''} ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${msg.machine && !msg.subagent && !msg.artifact && !msg.browser && !msg.alerts && !msg.triage ? 'bot-text-machine' : ''}${msg.subagent || msg.artifact || msg.browser || msg.alerts || msg.triage ? ' bot-text-card' : ''}`}
                                   onClick={cleanHtml ? onRichClick : undefined}
                                   onPointerDown={cleanHtml ? onRichPointerDown : undefined}
                                   title={msg.machine?.source ? `Machine message from ${msg.machine.source}` : undefined}
@@ -286,6 +287,8 @@ function MessageRowInner({
                                     ? <BrowserBlock page={msg.browser} />
                                     : msg.alerts
                                     ? <AlertBlock alerts={msg.alerts} />
+                                    : msg.triage
+                                    ? <TriageBlock triage={msg.triage} />
                                     : msg.threads
                                     ? <div className="msg-threads">{msg.threads.map((t, i) => <ThreadBlock key={i} thread={t} />)}</div>
                                     : msg.cards

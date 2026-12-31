@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { BROWSER_HOME_EVENT, browserContent, browserHomeContent, browserUrl } from './browser-cards.mjs'
 import { verdict } from '../api/frameable.js'
-import { BROWSER_HOME_EVENT as CLIENT_HOME_EVENT, parseBrowserPage, roomEntry } from '../src/lib/browserPage.ts'
+import { BROWSER_HOME_EVENT as CLIENT_HOME_EVENT, newestPage, parseBrowserPage, roomEntry } from '../src/lib/browserPage.ts'
 
 // A room's home page: what construct-browse --default writes, the client reads.
 assert.equal(BROWSER_HOME_EVENT, CLIENT_HOME_EVENT, 'script and client agree on the event type')
@@ -22,6 +22,15 @@ assert.deepEqual(roomEntry(home, null, false), { tab: 'browser', page: home.url 
 assert.deepEqual(roomEntry(home, 'https://elsewhere.com/', true), { tab: 'browser', page: home.url, open: true }, 'the home page wins over where this device last was')
 assert.deepEqual(roomEntry(undefined, 'https://elsewhere.com/', true), { tab: 'room', page: 'https://elsewhere.com/' }, 'no home page: as before')
 assert.deepEqual(roomEntry(undefined, null, false), { tab: 'room', page: null })
+
+// The Browser tab's page: the later of the one opened here and the one sent.
+const opened = { url: 'https://a.com/design', at: 100 }
+assert.equal(newestPage(opened, { url: 'https://a.com/design#questions', at: 200 }), 'https://a.com/design#questions', 'a page sent since replaces it')
+assert.equal(newestPage(opened, { url: 'https://b.com/', at: 50 }), opened.url, 'an older card does not')
+assert.equal(newestPage({ ...opened, at: 0 }, { url: 'https://b.com/', at: 50 }), 'https://b.com/', 'stored before times were kept')
+assert.equal(newestPage(null, { url: 'https://b.com/', at: 50 }), 'https://b.com/')
+assert.equal(newestPage(opened, null), opened.url)
+assert.equal(newestPage(null, null), null)
 
 // The card.
 const c = browserContent({ url: 'https://example.com/a?b=<c>', title: 'Docs <x>' })

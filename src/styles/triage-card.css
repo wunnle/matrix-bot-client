@@ -1,0 +1,79 @@
+/* One Linear issue to decide on (com.construct.triage). States differ by icon
+   shape and lightness only; no colour carries meaning here. */
+.triage-card {
+  width: 100%;
+  max-width: 560px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--other-bubble);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.triage-card .material-symbols-outlined { font-size: 18px; line-height: 1; flex: none; }
+.triage-card b { font-weight: 600; color: var(--text-strong); }
+.triage-header { display: flex; flex-direction: column; gap: 2px; }
+.triage-issue { font-size: 12px; font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.triage-title { font-size: 16px; font-weight: 600; line-height: 1.3; color: var(--text-strong); }
+.triage-text, .triage-quote, .triage-check-text, .triage-result { white-space: pre-wrap; }
+.triage-recommendation { color: var(--text-strong); }
+.triage-section { display: flex; flex-direction: column; gap: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.triage-label { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.triage-label--row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.triage-sublabel { font-size: 12px; color: var(--text-muted); }
+.triage-quote { padding: 8px 10px; border-radius: 8px; background: var(--bg-active); font-size: 13px; }
+
+.triage-checks, .triage-change { list-style: none; margin: 0; padding: 0; }
+.triage-checks { display: flex; flex-direction: column; gap: 8px; }
+.triage-check { display: flex; align-items: flex-start; gap: 10px; }
+.triage-check-text { flex: 1; min-width: 0; padding-top: 1px; }
+.triage-check-icon { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; }
+.triage-card .triage-check-icon .material-symbols-outlined { font-size: 16px; }
+.triage-check--ok .triage-check-icon { background: var(--bg-active); color: var(--text); }
+/* The one that wants a look is the only light tile. */
+.triage-check--warn .triage-check-icon { background: var(--text-strong); color: var(--on-accent); border-radius: 6px; }
+.triage-check--unknown .triage-check-icon { border: 1.5px dashed var(--text-muted); color: var(--text-muted); }
+
+.triage-change { display: flex; flex-wrap: wrap; gap: 6px; }
+.triage-change li { padding: 3px 10px; border: 1px solid var(--text-muted); border-radius: 8px; font-weight: 600; color: var(--text-strong); }
+
+.triage-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.triage-btn, .bot-text a.triage-btn, .bot-text a.triage-btn:hover {
+  flex: 1 1 150px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--bg-active);
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.triage-btn--apply { background: var(--accent); color: var(--on-accent); }
+.triage-btn--apply:disabled { background: var(--bg-active); color: var(--text); cursor: default; }
+.triage-btn--small { flex: none; min-height: 36px; padding: 4px 12px; font-size: 13px; }
+.triage-spinner { width: 16px; height: 16px; border: 2px solid var(--text-faint); border-top-color: var(--text-strong); border-radius: 50%; animation: triage-spin 0.8s linear infinite; }
+@keyframes triage-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .triage-spinner { animation-duration: 3s; } }
+
+.triage-result { display: flex; align-items: flex-start; gap: 8px; }
+.triage-result > span:last-child { flex: 1; min-width: 0; }
+.triage-result .material-symbols-outlined { color: var(--text-strong); font-variation-settings: 'FILL' 1; margin-top: 1px; }
+.triage-result--failed { padding: 10px; border: 1.5px solid var(--text-strong); border-radius: 8px; }
+
+.triage-follow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-bottom: -6px; padding-top: 6px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-muted); cursor: pointer; }
+.triage-follow b { display: block; }
+/* On is a light track with a dark knob at the right; off a dark one, outlined. */
+.triage-switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 46px; height: 28px; margin: 0; border: 1.5px solid var(--text-muted); border-radius: 14px; background: transparent; cursor: pointer; }
+.triage-switch::after { content: ''; position: absolute; top: 3.5px; left: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--text-muted); transition: transform 0.15s ease; }
+.triage-switch:checked { background: var(--accent); border-color: var(--accent); }
+.triage-switch:checked::after { background: var(--on-accent); transform: translateX(17px); }

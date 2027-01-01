@@ -31,7 +31,9 @@ installFrameHandoff()
 // caches the app shell, which is what lets a remote-loading native build (and
 // the PWA) still open without connectivity. Fails harmlessly on origins where
 // service workers aren't available, e.g. a bundled capacitor:// build.
-if ('serviceWorker' in navigator) {
+// Not on a dev server: the worker keeps files for good, which is right for
+// hashed build assets but shows old source in a preview after every edit.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {})
   })

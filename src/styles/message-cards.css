@@ -652,7 +652,7 @@ a.msg-card-link:hover {
 .message.other:not(.peer) .question .bot-text.question-why { padding: 0; border-radius: 0; background: none; }
 .message.other:not(.peer) .question .bot-text.question-words { margin-top: 12px; font-size: 17px; line-height: 1.45; color: var(--text-strong); }
 .message.other:not(.peer) .question .bot-text.question-why { margin-top: 8px; font-size: 16px; line-height: 1.45; }
-.question-words p + p { margin-top: 9px; }
+.message.other .question .question-words > * + * { margin-top: 9px; }
 .question-words > :last-child, .question-why > :last-child { margin-bottom: 0; }
 .question-words mark { padding: 1px 5px; border-radius: 5px; background: #3a3a45; color: #fff; font-weight: 700; }
 .question-more { margin-top: 4px; min-height: 36px; padding: 0; background: none; color: var(--text-strong); font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
@@ -700,7 +700,7 @@ a.msg-card-link:hover {
 .question-two > :is(button, a) { display: grid; place-items: center; padding: 0 18px; border-radius: 14px; }
 .question-acts .question-two > .question-main, .bot-text .question-acts a.question-main:hover { flex: 1; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .question-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid #3a3a45; border-radius: 14px; }
-.question-status > div { flex: 1 1 180px; min-width: 0; }
+.question-status > div { flex: 1 1 150px; min-width: 0; }
 .question-status p { color: var(--text-muted); white-space: pre-wrap; }
 .question-status button { flex: none; padding: 0 16px; border-radius: 12px; font-weight: 600; }
 .question .question-note { margin-top: 8px; font-size: 14px; color: var(--text); }

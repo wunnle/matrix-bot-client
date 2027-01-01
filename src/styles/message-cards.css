@@ -611,3 +611,97 @@ a.msg-card-link:hover {
   color: var(--on-accent);
   text-decoration: none;
 }
+
+/* A question to Sinan (com.construct.question). Inside .question-card is what
+   people wrote; outside it, without a box, is the bot. Nothing relies on colour. */
+.message.other .message-pin-surface:has(.question) { width: 100%; }
+.question { display: block; width: 100%; max-width: 560px; color: var(--text); font-size: 15px; line-height: 1.45; white-space: normal; }
+.question p { margin: 0; overflow-wrap: anywhere; }
+.question b { font-weight: 600; color: var(--text-strong); }
+.question-card { display: block; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-surface); overflow: hidden; }
+.question-state { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--text-muted); }
+.question-state svg { display: block; width: 15px; height: 15px; }
+.question-state .material-symbols-outlined { font-size: 16px; line-height: 1; }
+.question-body { display: block; padding: 12px 14px 14px; }
+.question-who { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-muted); }
+.question-avatar { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; overflow: hidden; background: #3a3a45; color: #fff; font-size: 12px; font-weight: 600; }
+.question-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+/* In the room: the whole of it is the button. */
+.question--row { padding: 0; background: none; text-align: left; font: inherit; }
+.question-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--bg-hover); font-size: 14px; font-weight: 600; color: var(--text-strong); }
+.question-head > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.question-line { display: flex; align-items: flex-start; gap: 12px; margin-top: 9px; }
+.question-asked { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: 16px; color: var(--text-strong); }
+.question-thumb { flex: none; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; background: var(--bg-input); }
+.question-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: left; }
+.question-tail { display: flex; align-items: flex-start; gap: 9px; padding: 0 4px 0 20px; }
+.question-tail svg { flex: none; width: 22px; height: 30px; color: #5a5a68; }
+.question-tail > span:not(.material-icons) { flex: 1; min-width: 0; padding-top: 8px; font-size: 16px; font-weight: 600; line-height: 1.35; color: var(--text-strong); }
+.question-tail .material-icons { padding-top: 9px; font-size: 20px; color: var(--text-muted); }
+
+/* In its thread. */
+.question-top { padding: 12px 14px 13px; border-bottom: 1px solid var(--border); background: var(--bg-hover); }
+.question-meta { display: flex; align-items: center; gap: 7px; font-size: 14px; color: var(--text-muted); }
+.question-meta > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.question-title { margin-top: 3px; font-size: 18px; font-weight: 600; line-height: 1.3; color: var(--text-strong); overflow-wrap: anywhere; }
+.question-before { margin-top: 12px; padding-left: 11px; border-left: 3px solid #4a4a57; font-size: 14.5px; color: var(--text-muted); }
+.question-before b { color: var(--text); }
+.question-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.message.other:not(.peer) .question .bot-text.question-words,
+.message.other:not(.peer) .question .bot-text.question-why { padding: 0; border-radius: 0; background: none; }
+.message.other:not(.peer) .question .bot-text.question-words { margin-top: 12px; font-size: 17px; line-height: 1.45; color: var(--text-strong); }
+.message.other:not(.peer) .question .bot-text.question-why { margin-top: 8px; font-size: 16px; line-height: 1.45; }
+.message.other .question .question-words > * + * { margin-top: 9px; }
+.question-words > :last-child, .question-why > :last-child { margin-bottom: 0; }
+.question-words mark { padding: 1px 5px; border-radius: 5px; background: #3a3a45; color: #fff; font-weight: 700; }
+.question-more { margin-top: 4px; min-height: 36px; padding: 0; background: none; color: var(--text-strong); font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.question-picture { display: block; width: 100%; margin-top: 12px; padding: 0; border-radius: 10px; background: #000; overflow: hidden; cursor: zoom-in; }
+.question-picture img { display: block; width: 100%; height: auto; max-height: 420px; object-fit: contain; }
+.question-answer { padding: 16px 4px 0; }
+.question-verdict { font-size: 18px; font-weight: 600; line-height: 1.35; color: var(--text-strong); }
+.question-acts { display: flex; flex-direction: column; gap: 12px; padding: 18px 4px 4px; }
+.question-label { margin-bottom: 8px; font-size: 14px; color: var(--text-muted); }
+.question-acts :is(button, a), .bot-text .question-acts a, .bot-text .question-acts a:hover {
+  min-height: 44px;
+  border: 1px solid #3a3a45;
+  background: var(--bg-hover);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 15px;
+  text-decoration: none;
+}
+.question-acts :is(button, a):active { background: #3a3a45; }
+.question-acts :is(button, a):disabled { opacity: 0.5; cursor: default; }
+.question-reply { display: flex; }
+.question-acts .question-reply > .question-say { flex: 1; min-width: 0; padding: 11px 14px; border-right: 0; border-radius: 14px 0 0 14px; font-size: 16px; line-height: 1.4; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.question-acts .question-pen { flex: none; display: grid; place-items: center; width: 48px; border-radius: 0 14px 14px 0; color: var(--text-muted); }
+.question-pen .material-symbols-outlined { font-size: 20px; }
+.question-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.question-acts .question-chips > :is(button, a) { display: inline-flex; align-items: center; padding: 0 15px; border-radius: 22px; background: none; }
+.question-acts .question-chips > [aria-pressed='true'] { background: var(--bg-active); font-weight: 600; }
+.question-acts textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 14px;
+  border: 1px solid #4a4a57;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  color: var(--text-strong);
+  /* 16px: anything smaller makes iOS zoom in on focus. */
+  font: inherit;
+  font-size: 16px;
+  resize: none;
+  overflow: hidden;
+}
+.question-two { display: flex; gap: 8px; }
+.question-acts textarea + .question-two { margin-top: 8px; }
+.question-two > :is(button, a) { display: grid; place-items: center; padding: 0 18px; border-radius: 14px; }
+.question-acts .question-two > .question-main, .bot-text .question-acts a.question-main:hover { flex: 1; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.question-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid #3a3a45; border-radius: 14px; }
+.question-status > div { flex: 1 1 150px; min-width: 0; }
+.question-status p { color: var(--text-muted); white-space: pre-wrap; }
+.question-status button { flex: none; padding: 0 16px; border-radius: 12px; font-weight: 600; }
+.question .question-note { margin-top: 8px; font-size: 14px; color: var(--text); }
+.question :is(button, a, textarea):focus-visible, .question--row:focus-visible { outline: 2px solid var(--text-strong); outline-offset: 2px; }

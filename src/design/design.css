@@ -14,6 +14,11 @@
 .dl-header h1 { margin: 0; font-size: 22px; color: var(--text-strong); }
 .dl-header p { margin: 4px 0 0; color: var(--text-muted); font-size: 14px; }
 .dl-section h2 { margin: 0 0 2px; font-size: 15px; color: var(--text-strong); }
+.dl-section { scroll-margin-top: 16px; }
+.dl-section h2 a { color: inherit; text-decoration: none; }
+.dl-section h2 a span { color: var(--text-muted); font-weight: 400; }
+.dl-index { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.dl-index a { padding: 6px 12px; border: 1px solid var(--border); border-radius: 16px; font-size: 13px; color: var(--text-strong); text-decoration: none; }
 .dl-note { margin: 0 0 12px; font-size: 13px; color: var(--text-muted); }
 .dl-label {
   margin: 12px 0 6px;

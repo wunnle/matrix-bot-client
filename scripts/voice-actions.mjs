@@ -14,6 +14,11 @@
 //       Not Jane: a row ticked off in the "Needs you" panel (src/lib/needsAct.ts).
 //       Discord as above; Linear notifications are marked read. The rest, and
 //       taking the row out of the pinned list, is colonist-copilot's needs-act.mjs.
+//   { kind: "question", id, text } | { kind: "question", act: "react" | "remind", id, on }
+//       Not Jane: a question card (src/lib/question.ts). Puts the reply or a 👍
+//       under the question as Sinan, or sets a Fastmail reminder;
+//       colonist-copilot's question-reply.mjs only takes questions its own
+//       cards asked, and one reply for each.
 //   { kind: "triage", proposal }
 //       Not Jane: Apply on a triage card (src/lib/triageAct.ts). The change was
 //       stored by colonist-copilot's triage.mjs; the card only sends its id.
@@ -104,6 +109,17 @@ async function needs(b) {
   return act({ act: b.act, undo: b.undo === true }, { discord: markPings });
 }
 
+const QUESTION_REPLY = process.env.QUESTION_REPLY_MODULE || `${HOME}/projects/colonist-copilot/src/question-reply.mjs`;
+
+async function question(b) {
+  const { answer, react, remind } = await import(QUESTION_REPLY);
+  const id = str(b.id, 200);
+  if (b.act === undefined) return answer({ id, text: str(b.text, 8000) });
+  const act = b.act === "react" ? react : b.act === "remind" ? remind : undefined;
+  if (!act || typeof b.on !== "boolean") throw bad("act is react or remind, with on true or false.");
+  return act({ id, on: b.on });
+}
+
 const TRIAGE = process.env.TRIAGE_MODULE || `${HOME}/projects/colonist-copilot/src/triage.mjs`;
 
 async function triage(b) {
@@ -157,7 +173,7 @@ async function issue(b) {
   return { done: "issue", what: `${made.identifier} ${made.title}`, url: made.url };
 }
 
-const KINDS = { discord, needs, triage, task, complete_task: completeTask, issue };
+const KINDS = { discord, needs, question, triage, task, complete_task: completeTask, issue };
 
 /** Runs one action; throws with `.status` 400/409 for a bad request. */
 export async function voiceAction(body) {

@@ -60,7 +60,7 @@ import { ONE_COLUMN_QUERY, PANEL_BESIDE_QUERY } from '../lib/layoutWidths'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useEdgeSwipes } from '../hooks/useSwipe'
 import { artifactIdOf, parseArtifact } from '../lib/artifact'
-import { parseBrowserPage, roomEntry, storedPage, storePage } from '../lib/browser'
+import { newestPage, parseBrowserPage, roomEntry, storedPage, storedPageAt, storePage, type PageAt } from '../lib/browser'
 import { useRoomHomePage } from '../hooks/useRoomHomePage'
 import { useArtifactIndex, useArtifactsUpdatedAt } from '../hooks/useArtifactIndex'
 import { useLinearIndex } from '../hooks/useLinearIndex'
@@ -2084,16 +2084,21 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     setOpenArtifact(artifactIdOf(url) ?? undefined)
     setShowSidebar(true)
   }, [setSidebarTab, setOpenArtifact, setShowSidebar])
-  // The Browser tab's page: the last one open in this room on this device,
-  // else the newest an agent sent in the loaded messages.
-  const [browserPage, setBrowserPage] = useState<string | null>(() => storedPage(roomId))
-  const latestSentPage = useMemo(() => {
+  // The Browser tab's page: the last one open in this room on this device, or
+  // the newest an agent sent in the loaded messages, whichever is later.
+  const openedPage = (): PageAt | null => {
+    const url = storedPage(roomId)
+    return url ? { url, at: storedPageAt(roomId) } : null
+  }
+  const [browserPage, setBrowserPage] = useState<PageAt | null>(openedPage)
+  const latestPageCard = useMemo(() => {
     if (!sidebarMounted) return null
-    for (let i = messages.length - 1; i >= 0; i--) if (messages[i].browser) return messages[i].browser!.url
+    for (let i = messages.length - 1; i >= 0; i--) if (messages[i].browser) return messages[i]
     return null
   }, [sidebarMounted, messages])
+  const latestSentPage = latestPageCard?.browser ? { url: latestPageCard.browser.url, at: latestPageCard.timestamp } : null
   const changeBrowserPage = useCallback((url: string | null) => {
-    setBrowserPage(url)
+    setBrowserPage(url ? { url, at: Date.now() } : null)
     storePage(roomId, url)
   }, [roomId])
   const showBrowser = useCallback((url: string) => {
@@ -2141,7 +2146,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     setArtifactRoom(roomId)
     setSidebarTab('room')
     setOpenArtifact(undefined)
-    setBrowserPage(storedPage(roomId))
+    setBrowserPage(openedPage())
     setArtifactsSeenAt(storedSeen(roomId))
   }
   // Unless it has a home page: then the Browser tab on that page, beside the
@@ -2154,7 +2159,9 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
     if (homeKey) {
       const entry = roomEntry(homePage, storedPage(roomId), panelOpensItself)
       setSidebarTab(entry.tab)
-      setBrowserPage(entry.page)
+      // The state's own page, so only a card sent after now replaces it.
+      // eslint-disable-next-line react-hooks/purity
+      setBrowserPage(entry.page ? { url: entry.page, at: Date.now() } : null)
       if (entry.open !== undefined) setShowSidebar(entry.open)
     }
   }
@@ -2930,7 +2937,7 @@ function ChatView({ roomId, isActive, isFocused: isFocusedProp, roomName, config
         onTab={setSidebarTab}
         openArtifact={openArtifact}
         onOpenArtifact={setOpenArtifact}
-        browserUrl={browserPage ?? latestSentPage}
+        browserUrl={newestPage(browserPage, latestSentPage)}
         onBrowserUrl={changeBrowserPage}
         roomId={roomId}
         overview={roomOverview}

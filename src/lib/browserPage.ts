@@ -30,6 +30,22 @@ export function webUrl(s: string): string | null {
   } catch { return null }
 }
 
+/** A page and when it was opened on this device, or sent by an agent. */
+export interface PageAt {
+  url: string
+  at: number
+}
+
+/**
+ * The Browser tab's page: whichever came last, the one opened here or the one
+ * an agent sent. On the phone a sent page only posts a card, so without this
+ * the tab kept showing the page opened before it.
+ */
+export function newestPage(opened: PageAt | null, sent: PageAt | null): string | null {
+  if (!opened || !sent) return (opened ?? sent)?.url ?? null
+  return sent.at > opened.at ? sent.url : opened.url
+}
+
 export interface RoomEntry {
   /** The side panel's tab on entering, and when it is opened. */
   tab: 'room' | 'browser'

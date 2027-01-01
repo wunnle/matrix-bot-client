@@ -8,6 +8,7 @@ import { parseActions, stripActionMarkersInRichHtml } from '../../lib/actions'
 import { parseToolProgressMessage } from '../../lib/toolProgress'
 import { formatDate, formatSentAt } from '../../lib/chatFormat'
 import { AlertBlock, ArtifactBlock, BrowserBlock, LocationLink, SubagentBlock, ThreadBlock } from './MessageCards'
+import { QuestionCard, QuestionRow } from './QuestionCard'
 import { TriageBlock } from './TriageCard'
 import { ChoiceList, FormCard } from './MessageChoices'
 import { LogRequestCard, SharedLog } from './LogRequest'
@@ -274,7 +275,7 @@ function MessageRowInner({
                               <div className="message-pin-surface">
                                 {quote}
                                 <div
-                                  className={`bot-text ${cleanHtml ? 'bot-text-rich' : ''} ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${msg.machine && !msg.subagent && !msg.artifact && !msg.browser && !msg.alerts && !msg.triage ? 'bot-text-machine' : ''}${msg.subagent || msg.artifact || msg.browser || msg.alerts || msg.triage ? ' bot-text-card' : ''}`}
+                                  className={`bot-text ${cleanHtml ? 'bot-text-rich' : ''} ${msg.isDecryptionFailure ? 'bubble-failed' : ''} ${msg.machine && !msg.subagent && !msg.artifact && !msg.browser && !msg.alerts && !msg.question && !msg.triage ? 'bot-text-machine' : ''}${msg.subagent || msg.artifact || msg.browser || msg.alerts || msg.question || msg.triage ? ' bot-text-card' : ''}`}
                                   onClick={cleanHtml ? onRichClick : undefined}
                                   onPointerDown={cleanHtml ? onRichPointerDown : undefined}
                                   title={msg.machine?.source ? `Machine message from ${msg.machine.source}` : undefined}
@@ -285,6 +286,10 @@ function MessageRowInner({
                                     ? <ArtifactBlock artifact={msg.artifact} />
                                     : msg.browser
                                     ? <BrowserBlock page={msg.browser} />
+                                    : msg.question
+                                    ? onOpenThread
+                                      ? <QuestionRow question={msg.question} onOpen={() => onOpenThread(msg.eventId)} />
+                                      : <QuestionCard question={msg.question} onOpenPicture={onOpenLightbox} />
                                     : msg.alerts
                                     ? <AlertBlock alerts={msg.alerts} />
                                     : msg.triage

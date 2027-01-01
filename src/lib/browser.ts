@@ -14,7 +14,7 @@ import { handOffOnMac } from './frameHandoff'
  * (`tailscale serve`, see scripts/construct-preview.mjs), and pages that refuse
  * to be framed open outside instead.
  */
-export { BROWSER_HOME_EVENT, parseBrowserPage, roomEntry, type ConstructBrowserPage, type RoomEntry } from './browserPage'
+export { BROWSER_HOME_EVENT, newestPage, parseBrowserPage, roomEntry, type PageAt, type ConstructBrowserPage, type RoomEntry } from './browserPage'
 
 /** What was typed in the address bar as a URL: https:// unless it says otherwise. */
 export function addressToUrl(input: string): string | null {
@@ -89,15 +89,26 @@ export async function openOutside(url: string): Promise<void> {
 
 // The page last open in each room's Browser tab, on this device.
 const pageKey = (roomId: string) => `room-browser:${roomId}`
+const pageAtKey = (roomId: string) => `room-browser-at:${roomId}`
 
 export function storedPage(roomId: string): string | null {
   try { return localStorage.getItem(pageKey(roomId)) } catch { return null }
 }
 
+/** When that page was opened; 0 for one stored before the time was kept. */
+export function storedPageAt(roomId: string): number {
+  try { return Number(localStorage.getItem(pageAtKey(roomId))) || 0 } catch { return 0 }
+}
+
 export function storePage(roomId: string, url: string | null): void {
   try {
-    if (url) localStorage.setItem(pageKey(roomId), url)
-    else localStorage.removeItem(pageKey(roomId))
+    if (url) {
+      localStorage.setItem(pageKey(roomId), url)
+      localStorage.setItem(pageAtKey(roomId), String(Date.now()))
+    } else {
+      localStorage.removeItem(pageKey(roomId))
+      localStorage.removeItem(pageAtKey(roomId))
+    }
   } catch { /* private mode: the page just isn't remembered */ }
 }
 

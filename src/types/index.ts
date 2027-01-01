@@ -1,6 +1,7 @@
 import type { EncryptedFile } from '../lib/attachmentCrypto.js'
 import type { ConstructBrowserPage } from '../lib/browser'
 import type { ConstructAlerts } from '../lib/alerts'
+import type { ConstructQuestion } from '../lib/question'
 import type { ConstructTriage } from '../lib/triage'
 
 export interface RoomConfig {
@@ -134,6 +135,8 @@ export interface Message {
   browser?: ConstructBrowserPage
   // A pipeline's alerts or digest as rows (com.construct.alerts, lib/alerts.ts).
   alerts?: ConstructAlerts
+  // A question to Sinan, looked into first (com.construct.question, lib/question.ts).
+  question?: ConstructQuestion
   // One Linear issue to decide on (com.construct.triage, lib/triage.ts).
   triage?: ConstructTriage
   timestamp: number

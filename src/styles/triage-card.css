@@ -49,6 +49,18 @@
 .triage-change { display: flex; flex-wrap: wrap; gap: 6px; }
 .triage-change li { padding: 3px 10px; border: 1px solid var(--text-muted); border-radius: 8px; font-weight: 600; color: var(--text-strong); }
 
+/* A ticked box is filled and light with a tick in it; an unticked one is an empty outline. */
+.triage-card .triage-picks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.triage-pick { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.triage-pick input { appearance: none; -webkit-appearance: none; flex: none; width: 24px; height: 24px; margin: 0; display: grid; place-items: center; border: 1.5px solid var(--text-muted); border-radius: 6px; background: transparent; cursor: pointer; }
+.triage-pick input:checked { background: var(--accent); border-color: var(--accent); }
+.triage-pick input:checked::after { content: ''; width: 6px; height: 12px; margin-top: -3px; border: solid var(--on-accent); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.triage-pick span { flex: 1; min-width: 0; font-weight: 600; color: var(--text-strong); }
+.triage-pick input:not(:checked) + span { font-weight: 400; color: var(--text-muted); text-decoration: line-through; }
+.triage-picks .triage-quote { margin: 0 0 6px 36px; }
+.triage-section > .triage-btn { flex: none; }
+.triage-next { font-size: 13px; color: var(--text); }
+
 .triage-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .triage-btn, .bot-text a.triage-btn, .bot-text a.triage-btn:hover {
   flex: 1 1 150px;

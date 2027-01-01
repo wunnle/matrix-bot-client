@@ -10,6 +10,9 @@ const CHECKS: Record<TriageCheckState, { icon: string; label: string }> = {
   unknown: { icon: 'question_mark', label: 'Unknown' },
 }
 
+// How colonist-copilot's triage.mjs words the change that `adds` spells out.
+const ADDS = 'add to description'
+
 const Icon = ({ name }: { name: string }) => (
   <span className="material-symbols-outlined" aria-hidden="true">{name}</span>
 )
@@ -29,6 +32,46 @@ function CopyDraft({ draft }: { draft: string }) {
   )
 }
 
+// What was ticked, kept while rows leave and re-enter the screen.
+const picks = new Map<string, { off: number[], shown: boolean }>()
+
+// A change with no stored proposal: try out picking what to apply. Nothing is
+// sent, and the card says so before and after the tap.
+function TriagePicks({ triage, change }: { triage: ConstructTriage, change: string[] }) {
+  const key = JSON.stringify([triage.issue, change, triage.adds])
+  const [{ off, shown }, set] = React.useState(() => picks.get(key) ?? { off: [], shown: false })
+  const update = (next: { off: number[], shown: boolean }) => { picks.set(key, next); set(next) }
+  const toggle = (i: number) => update({ off: off.includes(i) ? off.filter((o) => o !== i) : [...off, i], shown: false })
+  const chosen = change.filter((_, i) => !off.includes(i))
+  const addsAt = change.indexOf(ADDS)
+  return (
+    <div className="triage-section">
+      <div className="triage-label">Changes to apply</div>
+      <ul className="triage-picks">
+        {change.map((c, i) => (
+          <li key={i}>
+            <label className="triage-pick">
+              <input type="checkbox" checked={!off.includes(i)} onChange={() => toggle(i)} />
+              <span>{c}</span>
+            </label>
+            {i === addsAt && triage.adds && <div className="triage-quote">{triage.adds}</div>}
+          </li>
+        ))}
+      </ul>
+      {addsAt < 0 && triage.adds && <div className="triage-quote">{triage.adds}</div>}
+      <div className="triage-next">Untick what you don't want, then apply. Preview: Apply isn't connected to Linear yet.</div>
+      <button type="button" className="triage-btn triage-btn--apply" disabled={!chosen.length || shown} onClick={() => update({ off, shown: true })}>
+        {chosen.length ? <><Icon name="check" />Apply {chosen.length} of {change.length}</> : 'Nothing ticked'}
+      </button>
+      {shown && (
+        <div className="triage-result" role="status">
+          <Icon name="info" /><span><b>Preview only, nothing changed in Linear.</b> You picked: {chosen.join(' · ')}</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // One Linear issue to decide on (com.construct.triage). Every string is plain
 // text from elsewhere. Nothing here posts a comment: the draft is only copied.
 export function TriageBlock({ triage }: { triage: ConstructTriage }) {
@@ -40,6 +83,12 @@ export function TriageCard({ triage, state, onApply }: { triage: ConstructTriage
   const { proposal, change } = triage
   const follow = useTriageFollow()
   const applied = state.step === 'applied'
+  const preview = !proposal && change
+  const next = applied ? 'Type next for the following issue.'
+    : proposal && change ? 'Apply makes all of these changes in Linear.'
+      : preview ? undefined
+        : triage.draft ? 'Nothing to apply. Post the comment in Linear if you agree, then type posted.'
+          : 'Nothing to apply. Type next for the following issue.'
   // Clicks go on up: frameHandoff.ts has to see the link's on the Mac.
   return (
     <div className="triage-card">
@@ -70,7 +119,8 @@ export function TriageCard({ triage, state, onApply }: { triage: ConstructTriage
         <div className="triage-label">Recommendation</div>
         <div className="triage-text triage-recommendation">{triage.recommendation}</div>
       </div>
-      {(change || triage.adds) && (
+      {preview && <TriagePicks triage={triage} change={change} />}
+      {!preview && (change || triage.adds) && (
         <div className="triage-section">
           <div className="triage-label">{applied ? 'Changed' : 'Change'}</div>
           {change && (
@@ -90,6 +140,7 @@ export function TriageCard({ triage, state, onApply }: { triage: ConstructTriage
           <div className="triage-quote">{triage.draft}</div>
         </div>
       )}
+      {next && <div className="triage-next">{next}</div>}
       <div className="triage-actions">
         <a className="triage-btn" href={triage.url} target="_blank" rel="noopener noreferrer"><Icon name="open_in_new" />Open in Linear</a>
         {proposal && change && !applied && (

@@ -178,6 +178,7 @@ const MESSAGES = {
     alerts: { items: [{ level: 'resolved', source: 'New Relic', context: 'production', title: 'Active games dropped', text: 'on matchmaker', meta: 'cleared after 12m' }] },
   }),
   triage: bot('ENG-2353', { authorName: 'Colonist', triage: TRIAGE }),
+  triagePreview: bot('ENG-2353', { authorName: 'Colonist', triage: { ...TRIAGE, proposal: undefined, draft: undefined } }),
   triageNoChange: bot('ENG-2360', {
     authorName: 'Colonist',
     triage: {
@@ -439,8 +440,9 @@ export default function DesignLibrary() {
         <Frame label="Resolved" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertResolved} /></div></Frame>
       </Section>
 
-      <Section title="Triage" note="com.construct.triage: one Linear issue to decide on, all plain text. States differ by shape and lightness, not colour. Apply shows only when there is a stored change; a draft comment can only be copied.">
+      <Section title="Triage" note="com.construct.triage: one Linear issue to decide on, all plain text. States differ by shape and lightness, not colour. With a stored change Apply makes it; without one the changes can be ticked as a preview that sends nothing. A draft comment can only be copied.">
         <Frame label="With a change" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.triage} /></div></Frame>
+        <Frame label="Picking changes (not connected)" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.triagePreview} /></div></Frame>
         <Frame label="Nothing to apply" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.triageNoChange} /></div></Frame>
         {TRIAGE_STATES.map((state) => (
           <Frame key={state.step} label={state.step} className="dl-chat">

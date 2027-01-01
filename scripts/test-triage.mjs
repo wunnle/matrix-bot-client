@@ -11,14 +11,16 @@ import { ACTION_TOOLS, proposalFor } from '../src/lib/voice/actions.ts'
 const ID = '0123456789abcdef'
 const card = {
   proposal: ID, issue: 'ENG-2353', title: 'Map is blank', url: 'https://linear.app/colonist/issue/ENG-2353/map-is-blank',
+  facts: [{ label: 'Created by', text: 'Dang, 18 Dec' }],
   problem: 'The <b>map</b> is **blank**.', checks: [{ label: 'Sentry', state: 'ok', text: 'No errors' }],
   recommendation: 'Take it.', change: ['Todo', 'Low', '+Development'], adds: 'Seen on iOS.', draft: 'Looking.',
 }
-const { proposal: _p, change: _c, adds: _a, draft: _d, ...minimal } = card
+const { proposal: _p, facts: _f, change: _c, adds: _a, draft: _d, ...minimal } = card
 
 // ── parsing ──
 assert.deepEqual(parseTriage(card), card, 'all of it, text untouched')
-for (const k of ['proposal', 'change', 'adds', 'draft']) assert.equal(parseTriage(minimal)[k], undefined)
+assert.equal(parseTriage({ ...card, facts: [{ label: 'Created by' }] }), undefined, 'half a fact')
+for (const k of ['proposal', 'facts', 'change', 'adds', 'draft']) assert.equal(parseTriage(minimal)[k], undefined)
 assert.equal(parseTriage({ ...card, change: [] }).change, undefined, 'nothing to change is no change')
 assert.deepEqual(parseTriage({ ...card, checks: [] }).checks, [])
 for (const key of Object.keys(minimal)) {

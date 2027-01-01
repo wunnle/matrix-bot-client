@@ -6,6 +6,7 @@
  *
  *   { proposal?: "0123456789abcdef",   the change stored on the Pi, by id
  *     issue: "ENG-2353", title: "…", url: "https://linear.app/…",
+ *     facts?: [{ label: "Filed by", text: "Dang, 18 Dec" }],
  *     problem: "…",
  *     checks: [{ label: "Sentry", state: "ok" | "warn" | "unknown", text: "…" }],
  *     recommendation: "…",
@@ -25,11 +26,17 @@ export interface TriageCheck {
   text: string
 }
 
+export interface TriageFact {
+  label: string
+  text: string
+}
+
 export interface ConstructTriage {
   proposal?: string
   issue: string
   title: string
   url: string
+  facts?: TriageFact[]
   problem: string
   checks: TriageCheck[]
   recommendation: string
@@ -41,6 +48,7 @@ export interface ConstructTriage {
 const STATES: TriageCheckState[] = ['ok', 'warn', 'unknown']
 const MAX_CHECKS = 20
 const MAX_CHANGES = 20
+const MAX_FACTS = 12
 const LONG = 10_000
 
 // Characters that reorder the text around them, so a change could read as
@@ -83,6 +91,12 @@ function check(v: unknown): TriageCheck {
   return { label: text(r.label, 80), state: r.state as TriageCheckState, text: text(r.text, 2000) }
 }
 
+function fact(v: unknown): TriageFact {
+  if (!v || typeof v !== 'object') throw new Invalid()
+  const r = v as Record<string, unknown>
+  return { label: text(r.label, 80), text: text(r.text, 1000) }
+}
+
 /** com.construct.triage from message content; undefined unless all of it is valid. */
 export function parseTriage(value: unknown): ConstructTriage | undefined {
   if (!value || typeof value !== 'object') return undefined
@@ -96,6 +110,7 @@ export function parseTriage(value: unknown): ConstructTriage | undefined {
       issue: matching(r.issue, /^[A-Z][A-Z0-9]{0,9}-\d{1,7}$/),
       title: text(r.title, 500),
       url,
+      facts: optional(r.facts, (v) => list(v, MAX_FACTS, fact)),
       problem: text(r.problem, LONG),
       checks: list(r.checks, MAX_CHECKS, check),
       recommendation: text(r.recommendation, LONG),

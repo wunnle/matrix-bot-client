@@ -78,6 +78,13 @@ const TRIAGE: ConstructTriage = {
   issue: 'ENG-2353',
   title: 'Map stays blank after coming back from the background',
   url: 'https://linear.app/',
+  facts: [
+    { label: 'Created by', text: 'Jônatas, 18 Dec (14 days ago)' },
+    { label: 'In Triage', text: 'since 22 Dec (10 days ago)' },
+    { label: 'Waiting for', text: 'Juan, since 29 Dec (3 days ago): prio?' },
+    { label: 'Last comment', text: 'Sinan, 29 Dec (3 days ago)' },
+    { label: 'Now', text: 'No priority · unassigned · Bug, Product Issue' },
+  ],
   problem: 'On iOS the board is sometimes black when the app returns from the background. Restarting fixes it.',
   checks: [
     { label: 'Duplicates', state: 'ok', text: 'None open' },

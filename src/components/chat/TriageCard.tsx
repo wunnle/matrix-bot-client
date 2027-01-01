@@ -44,9 +44,17 @@ export function TriageCard({ triage, state, onApply }: { triage: ConstructTriage
   return (
     <div className="triage-card">
       <div className="triage-header">
-        <span className="triage-issue">{triage.issue}</span>
-        <span className="triage-title">{triage.title}</span>
+        <div className="triage-heading">
+          <span className="triage-issue">{triage.issue}</span>
+          <span className="triage-title">{triage.title}</span>
+        </div>
+        <a className="triage-btn triage-btn--small triage-btn--top" href={triage.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${triage.issue} in Linear`}><Icon name="open_in_new" />Linear</a>
       </div>
+      {triage.facts && triage.facts.length > 0 && (
+        <dl className="triage-facts">
+          {triage.facts.map((f, i) => <div key={i}><dt>{f.label}</dt><dd>{f.text}</dd></div>)}
+        </dl>
+      )}
       <div className="triage-text">{triage.problem}</div>
       {triage.checks.length > 0 && (
         <ul className="triage-checks">

@@ -561,7 +561,7 @@ export default function DesignLibrary() {
         </Frame>
       </Section>
 
-      <Section title="Pills" note="Saved replies above the composer; bot commands like !model stay pills.">
+      <Section title="Pills" note="Saved replies above the composer; bot commands like !model stay pills. In the thread of a question card: what you may want to ask the bot about it.">
         <Frame className="dl-footer">
           <div className="pills">
             <button className="pill pill-action">Opus 5.5</button>

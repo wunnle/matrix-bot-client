@@ -1,6 +1,6 @@
 // Question cards (src/lib/question.ts): what is drawn, and what the taps do.
 import assert from "node:assert/strict";
-import { askedAt, blankAt, hasBlank, markMe, opening, parseQuestion, QuestionActs } from "../src/lib/question.ts";
+import { askedAt, blankAt, hasBlank, markMe, openAsks, opening, parseQuestion, QuestionActs } from "../src/lib/question.ts";
 
 const q = { id: "1", source: "Linear", who: "Efe", asked: "Now?", take: "Yes", url: "https://linear.app/x", can_send: true, reply: "Yep" };
 assert.equal(parseQuestion(q).reply, "Yep");
@@ -16,6 +16,9 @@ assert.equal(parseQuestion({ ...q, avatar: "https://evil.test/x" }).avatar, unde
 assert.deepEqual(parseQuestion({ ...q, state: { name: "Triage", type: "triage", color: "red;x" } }).state, { name: "Triage", type: "triage", color: undefined });
 assert.equal(parseQuestion({ ...q, before: { who: "You" } }).before, undefined);
 assert.equal(parseQuestion({ ...q, before: { who: "You", clip: "Video" } }).before.clip, "Video");
+assert.deepEqual(parseQuestion(q).ask, []);
+assert.deepEqual(parseQuestion({ ...q, ask: ["What's OOM?", "", 3, "Why?", "Who?"] }).ask, ["What's OOM?", "Why?"], "four at most, text only");
+assert.deepEqual(openAsks(["What's OOM?", "Why?"], ["What's OOM? "]), ["Why?"]);
 assert.equal(parseQuestion("x"), undefined);
 assert.ok(hasBlank("by [date]"));
 assert.deepEqual(blankAt("by [date]."), [3, 9]);

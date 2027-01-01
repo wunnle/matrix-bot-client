@@ -20,6 +20,7 @@
  *   /voice-log       POST a voice session's transcript; posted as @jane in the Jane room (BEN-396)
  *   /voice-action    POST one of Jane's confirmed writes: Discord done/pending, reminder, Linear task (BEN-395)
  *   /jane-memory     GET Jane's shared memory, POST one entry to it (BEN-397, jane_memory.py)
+ *   /visits          POST the iPad's visits, for two weeks (visits-store.mjs); read with construct-visits
  *   /perf            POST the app's boot/tap timings; read with construct-perf
  *
  * Config, read before the handlers load (they read process.env at import):
@@ -382,6 +383,31 @@ async function perfRoute(req, res) {
   return res.status(204).end();
 }
 
+/**
+ * POST /visits: { device, visits: [...] } from the native app, when the visit
+ * log is switched on there. 410 once the two weeks are over, which switches it
+ * off. Write-only on purpose: nothing can read positions back over HTTP.
+ */
+const { visitStore } = await import("./visits-store.mjs");
+const visits = visitStore();
+function expireVisits() {
+  try { if (visits.expire()) console.log("visits: deleted, their time was up"); }
+  catch (err) { console.error("visits: could not delete:", err?.message || err); }
+}
+expireVisits();
+setInterval(expireVisits, 3_600_000).unref();
+
+async function visitsRoute(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "POST") return res.status(405).json({ error: "method not allowed" });
+  if (!(await authorized(req))) return res.status(401).json({ error: "unauthorized" });
+  const b = await parseBody(req);
+  if (!Array.isArray(b?.visits) || b.visits.length > 200) return res.status(400).json({ error: "bad visits" });
+  const stored = visits.add(b.device === "ipad" ? "ipad" : "iphone", b.visits);
+  if (stored === null) return res.status(410).json({ error: "collection is over" });
+  return res.status(200).json({ ok: true, stored });
+}
+
 const handlers = new Map();
 async function handlerFor(route) {
   if (!handlers.has(route)) {
@@ -453,6 +479,7 @@ const server = http.createServer(async (req, res) => {
     if (path === "/voice-log") return await voiceLogRoute(req, res);
     if (path === "/voice-action") return await voiceActionRoute(req, res);
     if (path === "/jane-memory") return await janeMemoryRoute(req, res);
+    if (path === "/visits") return await visitsRoute(req, res);
     if (path === "/perf") return await perfRoute(req, res);
     const catchup = path.match(/^\/catchup(?:\/([a-z_]+))?$/);
     if (catchup) return await catchupRoute(req, res, url, catchup[1]);

@@ -3,8 +3,8 @@ import * as sdk from 'matrix-js-sdk'
 import type { AuthState } from '../types'
 import { getCachedRooms, getClient, intentCredential, isInvite } from '../lib/matrix'
 import { getDisabledShareRooms, setDisabledShareRooms, isShareableRoom } from '../lib/shareRooms'
-import { donateShareTargets, getAppIcon, getLobbyVoices, previewLobbyVoice, setAppIcon, setLobbyVoice } from '../lib/liveActivity'
-import type { LobbyVoice, LobbyVoiceLanguage } from '../lib/liveActivity'
+import { donateShareTargets, getAppIcon, getLobbyVoices, openAppSettings, previewLobbyVoice, setAppIcon, setLobbyVoice, visitLog } from '../lib/liveActivity'
+import type { VisitLogStatus, LobbyVoice, LobbyVoiceLanguage } from '../lib/liveActivity'
 import { resolveMediaUrl } from '../lib/mediaUrl'
 import { toggleDebug } from '../lib/debug'
 import { apiUrl } from '../lib/apiUrl'
@@ -145,6 +145,20 @@ export default function Settings({ auth, clientReady, onSignOut }: Props) {
     return () => { cancelled = true; document.removeEventListener('visibilitychange', onVisible) }
   }, [])
 
+  // Null until known, and stays null where there is no visit log.
+  const [visits, setVisits] = useState<VisitLogStatus | null>(null)
+  const visitsNeedAccess = !!visits?.enabled && (visits.permission !== 'always' || !visits.precise)
+  useEffect(() => {
+    let cancelled = false
+    const load = () => void visitLog().then((v) => { if (!cancelled) setVisits(v) })
+    load()
+    // The answer to iOS's question, or a change made in its Settings app.
+    const onVisible = () => { if (document.visibilityState === 'visible') load() }
+    document.addEventListener('visibilitychange', onVisible)
+    const timer = visitsNeedAccess ? setInterval(load, 2000) : undefined
+    return () => { cancelled = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
+  }, [visitsNeedAccess])
+
   async function chooseLobbyVoice(language: string, id: string | null) {
     try {
       await setLobbyVoice(language, id)
@@ -238,6 +252,32 @@ export default function Settings({ auth, clientReady, onSignOut }: Props) {
           />
         </label>
       </section>
+
+      {visits && (
+        <section className="settings-section">
+          <h2 className="settings-section-title">Location</h2>
+          <p className="settings-section-hint">
+            {visits.finished
+              ? 'The two weeks are over, so the visit log switched itself off.'
+              : 'For two weeks, notes where you stop and when you arrive and leave. Goes only to your Pi, and is deleted a week after that.'}
+            {visits.waiting > 0 && ` ${visits.waiting} waiting to reach the Pi.`}
+          </p>
+          <label className="settings-row">
+            <span className="settings-row-label">Visit log on this device</span>
+            <input
+              type="checkbox"
+              className="settings-row-toggle"
+              checked={visits.enabled}
+              onChange={() => void visitLog(!visits.enabled).then((v) => { if (v) setVisits(v) })}
+            />
+          </label>
+          {visitsNeedAccess && visits.permission !== 'notAsked' && (
+            <button type="button" className="settings-action" onClick={() => void openAppSettings()}>
+              {visits.permission === 'always' ? 'Needs Precise Location. Open iOS Settings' : 'Needs Location set to Always. Open iOS Settings'}
+            </button>
+          )}
+        </section>
+      )}
 
       <section className="settings-section">
         <h2 className="settings-section-title">Theme</h2>

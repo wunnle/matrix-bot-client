@@ -58,6 +58,8 @@
 	<string>Construct uses the microphone to dictate messages.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Construct converts your speech to text to compose messages.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>If you turn on the visit log in Settings, Construct notes where you stop, and when you arrive and leave, even while it is closed. It goes only to your own server.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Construct sends your current location when you choose to share it in a chat.</string>
 	<key>CFBundleURLTypes</key>

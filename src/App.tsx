@@ -10,7 +10,7 @@ import DebugOverlay from './components/DebugOverlay'
 import { Keyboard } from '@capacitor/keyboard'
 import { notificationUrl } from './lib/notificationTap'
 import { usePushNotifications } from './hooks/usePushNotifications'
-import { saveIntentConfig, setInbox, indexRooms, isMacApp, macZoom } from './lib/liveActivity'
+import { saveIntentConfig, setInbox, indexRooms, visitLog, isMacApp, macZoom } from './lib/liveActivity'
 import { refreshDeviceToken, clearDeviceToken } from './lib/deviceToken'
 import { setPlatform as setPerfPlatform } from './lib/perf'
 import './App.css'
@@ -79,6 +79,7 @@ export default function App() {
     clearDeviceToken()
     void setInbox(null)
     void indexRooms([])
+    void visitLog(false)
     setAuth(null)
     navigate('/')
   }

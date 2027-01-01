@@ -19,6 +19,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // cold-launched app; re-asserted on every activation once Capacitor's
         // push plugin has installed its own delegate.
         if #available(iOS 15.0, *) { NotificationActionRouter.shared.install() }
+        // iOS may have launched the app just to deliver a visit.
+        VisitLog.shared.resume()
         #if DEBUG
         // Reproduces a cold launch holding a stale credential: token posts are
         // refused until the web layer stores the real one via saveIntentConfig.
@@ -117,6 +119,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // away, adopt activities the server started meanwhile, retry anything
         // the server refused, and (re)post the push-to-start token.
         if #available(iOS 16.2, *) { syncLiveActivityRegistrations() }
+        // Visits that couldn't reach the Pi when they happened.
+        VisitLog.shared.flush()
         // The home-screen boards have no push: opening the app is the one
         // reliable moment to fetch them besides iOS's own reload budget.
         WidgetCenter.shared.reloadTimelines(ofKind: "ContructWidgets")
@@ -984,8 +988,8 @@ func sendRoomText(room rawRoom: String, text: String, source: String,
     return nil
 }
 
-private func intentPostResponse(_ urlString: String, secret: String,
-                                body: [String: Any]) async -> (status: Int, body: [String: Any]?)? {
+func intentPostResponse(_ urlString: String, secret: String,
+                        body: [String: Any]) async -> (status: Int, body: [String: Any]?)? {
     guard let url = URL(string: urlString),
           let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
     var req = URLRequest(url: url)
@@ -1667,6 +1671,8 @@ public class LiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "cacheRoomAvatars", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setInbox", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "indexRooms", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "visitLog", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openAppSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "isMacApp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "macZoom", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appIcon", returnType: CAPPluginReturnPromise),
@@ -1802,6 +1808,23 @@ public class LiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
             return RoomSearchIndex.Room(id: roomId, name: name, detail: room["detail"] as? String)
         })
         call.resolve()
+    }
+
+    /// The visit log on this device: reads it, or switches it when `enabled` is given.
+    @objc func visitLog(_ call: CAPPluginCall) {
+        let enabled = call.getBool("enabled")
+        DispatchQueue.main.async {
+            if let enabled { VisitLog.shared.setEnabled(enabled) }
+            call.resolve(VisitLog.shared.status())
+        }
+    }
+
+    /// Construct's page in the Settings app, where location access is changed.
+    @objc func openAppSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            call.resolve()
+        }
     }
 
     /// Donate an INSendMessageIntent per room so iOS surfaces the rooms as

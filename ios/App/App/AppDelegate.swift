@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 import Intents
 import WidgetKit
 import CryptoKit
+import CoreSpotlight
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -85,6 +86,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: url, options: [:])
         }
         if let activity = connectionOptions.userActivities.first {
+            if openSearchResult(activity) { return }
             _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, continue: activity) { _ in }
         }
     }
@@ -95,7 +97,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        if openSearchResult(userActivity) { return }
         _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, continue: userActivity) { _ in }
+    }
+
+    /// A room picked in the system search arrives as an activity. Hand it on as
+    /// the same link a notification tap uses, so cold and warm launches both
+    /// take the path that already works.
+    private func openSearchResult(_ activity: NSUserActivity) -> Bool {
+        guard let url = RoomSearchIndex.url(for: activity) else { return false }
+        return ApplicationDelegateProxy.shared.application(UIApplication.shared, open: url, options: [:])
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
@@ -415,6 +426,13 @@ enum AvatarCache {
         String(roomId.map { $0.isLetter || $0.isNumber ? $0 : "_" }) + ".png"
     }
 
+    static func read(roomId: String) -> Data? {
+        FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+            .map { $0.appendingPathComponent("avatars").appendingPathComponent(fileName(for: roomId)) }
+            .flatMap { try? Data(contentsOf: $0) }
+    }
+
     static func write(_ data: Data, roomId: String) {
         guard !roomId.isEmpty, !data.isEmpty,
               let dir = FileManager.default
@@ -423,6 +441,69 @@ enum AvatarCache {
         else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? data.write(to: dir.appendingPathComponent(fileName(for: roomId)), options: .atomic)
+    }
+}
+
+/// Puts the joined rooms in the system search (Spotlight), by name.
+///
+/// Only names go in, never message text: the index is readable from the home
+/// screen of an unlocked device.
+enum RoomSearchIndex {
+    struct Room {
+        let id: String
+        let name: String
+        let detail: String?
+    }
+
+    private static let domain = "rooms"
+    private static let indexedKey = "construct.searchIndexedRooms"
+    private static let queue = DispatchQueue(label: "com.wunnle.construct.room-search", qos: .utility)
+
+    /// Make the index match this list. An empty list clears it (signed out).
+    static func replace(_ rooms: [Room]) {
+        guard CSSearchableIndex.isIndexingAvailable() else { return }
+        queue.async {
+            let index = CSSearchableIndex.default()
+            let defaults = UserDefaults.standard
+            guard !rooms.isEmpty else {
+                defaults.removeObject(forKey: indexedKey)
+                index.deleteSearchableItems(withDomainIdentifiers: [domain]) { _ in }
+                return
+            }
+            // Indexing an existing id updates it in place, so only rooms that
+            // are gone need deleting: clearing everything first would leave
+            // search empty for a moment on every launch.
+            let gone = Set(defaults.stringArray(forKey: indexedKey) ?? []).subtracting(rooms.map(\.id))
+            if !gone.isEmpty { index.deleteSearchableItems(withIdentifiers: Array(gone)) { _ in } }
+            index.indexSearchableItems(rooms.map(item)) { error in
+                if let error { NSLog("[search] indexing failed: %@", error.localizedDescription) }
+            }
+            defaults.set(rooms.map(\.id), forKey: indexedKey)
+        }
+    }
+
+    private static func item(_ room: Room) -> CSSearchableItem {
+        let attributes = CSSearchableItemAttributeSet(contentType: .content)
+        attributes.title = room.name
+        attributes.displayName = room.name
+        attributes.contentDescription = room.detail
+        attributes.thumbnailData = AvatarCache.read(roomId: room.id)
+        let item = CSSearchableItem(uniqueIdentifier: room.id, domainIdentifier: domain, attributeSet: attributes)
+        // Items otherwise lapse after a month without the app being opened.
+        item.expirationDate = .distantFuture
+        return item
+    }
+
+    /// The link that opens the room behind a tapped search result; nil for any
+    /// other kind of activity.
+    static func url(for activity: NSUserActivity) -> URL? {
+        guard activity.activityType == CSSearchableItemActionType,
+              let room = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+              !room.isEmpty else { return nil }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?")
+        return room.addingPercentEncoding(withAllowedCharacters: allowed)
+            .flatMap { URL(string: "construct://room?room=\($0)") }
     }
 }
 
@@ -1585,6 +1666,7 @@ public class LiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "donateShareTargets", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cacheRoomAvatars", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setInbox", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "indexRooms", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "isMacApp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "macZoom", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "appIcon", returnType: CAPPluginReturnPromise),
@@ -1708,6 +1790,16 @@ public class LiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
                              text: row["text"] as? String ?? "",
                              ts: ((row["ts"] as? NSNumber)?.doubleValue ?? 0) / 1000,
                              open: row["open"] as? Bool ?? false)
+        })
+        call.resolve()
+    }
+
+    /// The rooms the system search should find, whole. An empty list clears it.
+    @objc func indexRooms(_ call: CAPPluginCall) {
+        RoomSearchIndex.replace((call.getArray("rooms", JSObject.self) ?? []).compactMap { room in
+            guard let roomId = room["roomId"] as? String, !roomId.isEmpty,
+                  let name = room["name"] as? String, !name.isEmpty else { return nil }
+            return RoomSearchIndex.Room(id: roomId, name: name, detail: room["detail"] as? String)
         })
         call.resolve()
     }

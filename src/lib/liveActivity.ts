@@ -60,6 +60,8 @@ interface LiveActivityPlugin {
   cacheRoomAvatars(options: { rooms: { roomId: string; avatar: string }[] }): Promise<void>
   // Native builds before the "What's new" widget don't have it.
   setInbox(options: { items?: InboxItem[] }): Promise<void>
+  // Native builds before rooms were in the system search don't have it.
+  indexRooms(options: { rooms: SearchableRoom[] }): Promise<void>
   isMacApp(): Promise<{ value: boolean }>
   macZoom(options: { step?: number }): Promise<{ zoom: number }>
   appIcon(): Promise<{ supported: boolean; name: string | null }>
@@ -69,6 +71,14 @@ interface LiveActivityPlugin {
   lobbyVoices(): Promise<{ languages: LobbyVoiceLanguage[] }>
   setLobbyVoice(options: { language: string; id: string | null }): Promise<void>
   previewLobbyVoice(options: { language: string; id?: string | null }): Promise<void>
+}
+
+/** One room as the iPad/iPhone system search shows it. */
+export interface SearchableRoom {
+  roomId: string
+  name: string
+  /** Second line of the result. */
+  detail?: string
 }
 
 /** One room on the "What's new" widget (InboxStore.swift). */
@@ -152,6 +162,13 @@ export async function saveIntentConfig(room: string): Promise<void> {
 export async function setInbox(items: InboxItem[] | null): Promise<void> {
   if (!Capacitor.isNativePlatform()) return
   await plugin.setInbox(items ? { items } : {}).catch(() => {})
+}
+
+/** Make the system search find exactly these rooms; an empty list clears it
+ *  (signed out). Names only, never message text. */
+export async function indexRooms(rooms: SearchableRoom[]): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return
+  await plugin.indexRooms({ rooms }).catch(() => {})
 }
 
 /**

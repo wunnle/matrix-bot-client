@@ -14,7 +14,7 @@ import SpawnSheet from './SpawnSheet'
 import { agentTree, needsYouFirst } from '../lib/agentTree'
 import { createSpawnGate, scopeLabel, SPAWN_SCOPES, type AgentProvider } from '../lib/spawnCommand'
 import { resolveMediaUrl } from '../lib/mediaUrl'
-import { donateShareTargets, cacheRoomAvatars, setInbox, type InboxItem } from '../lib/liveActivity'
+import { donateShareTargets, cacheRoomAvatars, indexRooms, setInbox, type InboxItem } from '../lib/liveActivity'
 import { getDisabledShareRooms, isShareableRoom } from '../lib/shareRooms'
 import NotificationCenter from './NotificationCenter'
 import { hapticPress } from '../lib/haptics'
@@ -214,6 +214,7 @@ function readNotice(roomId: string, userId: string): RoomNotice | undefined {
 }
 
 const INBOX_DELAY_MS = 1000
+const SEARCH_INDEX_DELAY_MS = 3000
 
 function inboxItems(rooms: RoomSummary[], userId: string, onScreen: string[]): InboxItem[] {
   return rooms.filter((r) => !r.agent && !r.archived && (r.notice || r.unreadCount > 0)).map((r) => {
@@ -658,6 +659,23 @@ export default function RoomList({
     avatarSigRef.current = sig
     void cacheRoomAvatars(withAvatars.map(r => ({ roomId: r.roomId, avatarMxc: r.avatarMxc })))
   }, [joinedRooms])
+
+  // Rooms in the system search. Waits for the live list, since the cached one
+  // can name rooms that are gone, and debounced because names arrive in bursts
+  // during sync. Archived rooms stay in: finding old work is half the point.
+  // Keyed on what gets indexed, so streaming messages don't keep resetting the timer.
+  const searchKey = useMemo(() => JSON.stringify(joinedRooms
+    .map(r => ({
+      roomId: r.roomId,
+      name: r.name,
+      detail: r.archived ? 'Archived agent room' : r.agent ? 'Agent room' : 'Room',
+    }))
+    .sort((x, y) => (x.roomId < y.roomId ? -1 : 1))), [joinedRooms])
+  useEffect(() => {
+    if (!clientReady || searchKey === '[]' || !Capacitor.isNativePlatform()) return
+    const timer = setTimeout(() => void indexRooms(JSON.parse(searchKey)), SEARCH_INDEX_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [searchKey, clientReady])
 
   // Persist the live list so the next cold start paints what was last on screen
   // (invites included) instead of the previous launch's startup snapshot.

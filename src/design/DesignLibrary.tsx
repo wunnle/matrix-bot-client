@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { DndContext } from '@dnd-kit/core'
 import { SortableContext } from '@dnd-kit/sortable'
 import type { Message } from '../types'
-import { questionApi } from '../lib/questionApi'
+import { parseQuestion } from '../lib/question'
+import { questionApi } from '../lib/questionActs'
 import type { RoomSummary } from '../lib/matrix'
 import type { RoomAgentState } from '../lib/roomAgentState'
 import { collectRoomMedia } from '../lib/roomMedia'
@@ -70,13 +71,29 @@ const rowDefaults: Omit<MessageRowProps, 'msg'> = {
   onJumpTo: noop,
 }
 // This page is public and has no server behind it.
-questionApi.send = async () => { await new Promise((r) => setTimeout(r, 700)); return { ok: true } }
+const pretend = async () => { await new Promise((r) => setTimeout(r, 700)); return { ok: true } }
+Object.assign(questionApi, { send: pretend, react: pretend, remind: pretend })
 const Row = (props: Partial<MessageRowProps> & { msg: Message }) => <MessageRow {...rowDefaults} {...props} />
 
 const CHOICES = '\n\n[[Plan the wake word training (BEN-263)]] [[Prep a checklist for the uhubctl udev setup]] [[Check what is left on the Live Activity branch]]'
 const FORM = { question: 'What should the sidebar collect?', options: [{ label: 'Links', description: 'URLs from messages, grouped by site' }, { label: 'Images' }, { label: 'Files' }, { label: 'Places' }] }
 
 const QUESTION_PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="220"><g font-family="sans-serif" font-size="18" fill="#fff"><rect width="280" height="220" fill="#2b5c9e"/><rect y="110" width="280" height="110" fill="#2a2a2e"/><text x="16" y="34">Screen 1: chat hidden</text><text x="16" y="170">keyboard</text><rect x="360" width="280" height="220" fill="#2b5c9e"/><rect x="376" y="50" width="248" height="44" fill="#12294d"/><rect x="360" y="110" width="280" height="110" fill="#2a2a2e"/><text x="376" y="34">Screen 2: chat visible</text><text x="388" y="78">Hey</text><text x="376" y="170">keyboard</text><text x="306" y="118" font-size="30" fill="#ddd">→</text></g></svg>')}`
+/** As the bot sends it, so the page also shows that it is read right. */
+const ask = (raw: Record<string, unknown>, picture = false) => {
+  const question = parseQuestion({ source: 'Linear', url: 'https://linear.app/', can_send: true, can_react: true, me: '@sinan', at: new Date(NOW - 2 * 3600_000).toISOString(), ...raw })!
+  return bot('question', { authorName: 'Colonist', question: picture ? { ...question, pictures: [{ mxc: QUESTION_PICTURE, w: 640, h: 220 }] } : question })
+}
+const IPAD = {
+  who: 'Efe', kind: 'replied', initials: 'EB', avatar_color: '#0b6fae', title: 'Fix the iPad keyboard covering the chat field', ref: 'ENG-2370', state: { name: 'Triage', type: 'triage', color: '#FC7840' },
+  before: { who: 'You', text: 'Here is how it works with iPad mini. Especially bad exp on split keyboard which is relevant for ENG-1779', clip: 'Screen recording' },
+  asked: 'To get it from screen 1 to 2 - did you just start typing on the keyboard?',
+  full: 'Thats exactly what I needed - thanks!! Updated the issue\n\nTo get it from screen 1 to 2 - did you just start typing on the keyboard?',
+  take: 'Probably yes: typing one letter moves the game up.',
+  why: '- The steps in the issue say “Type one letter, whole game jumps up”.\n- I can’t see the video, so check that nothing else was tapped first.',
+  reply: 'Yep, it moves up after typing one character.', remind: 'Answer Efe: how the game moves up on iPad',
+}
+const LONG = 'The blog is clean again and the spam links are out of the old posts. This is what we know about how they got in, and what is left to do before we can close it.'
 const TRIAGE: ConstructTriage = {
   proposal: '0123456789abcdef',
   issue: 'ENG-2353',
@@ -150,34 +167,20 @@ const MESSAGES = {
     machine: { kind: 'notification', source: 'claude-subagent' },
     subagent: { id: 't1', description: 'Survey room list rendering', agentType: 'Explore', status: 'running', lines: [{ emoji: '📖', tool: 'read', content: 'src/components/RoomList.tsx' }], toolUses: 7, durationMs: 42000 },
   }),
-  questionLinear: bot('question', { authorName: 'Colonist', question: {
-    id: 'demo-1', source: 'Linear', who: 'Efe', where: 'ENG-2370 Fix the iPad keyboard covering the chat field', url: 'https://linear.app/', canSend: true,
-    about: 'On an iPad, the keyboard covers the chat field while you play. You recorded a video of it, and Efe is writing down the steps from that video. The picture has two moments from it: screen 1 with the chat hidden, screen 2 with the chat visible.',
-    before: { who: 'You', text: 'Here is how it works with iPad mini. Especially bad exp on split keyboard.' },
-    pictures: [{ mxc: QUESTION_PICTURE, w: 640, h: 220 }],
-    asked: 'To get it from screen 1 to 2 - did you just start typing on the keyboard?',
-    take: 'Probably yes: typing one letter makes the game jump up',
-    why: 'The steps in the issue say “Type one letter, whole game jumps up”.',
-    replies: [
-      { label: 'Yes', text: 'Yep, I just started typing. The first letter made the game jump up.' },
-      { label: 'No, something else', text: 'No, it jumped before I typed anything. I had only tapped the chat field.' },
-    ] } }),
-  questionDiscord: bot('question', { authorName: 'Colonist', question: {
-    id: 'demo-2', source: 'Discord', who: 'Andrew', where: '#team-engineering › Spam links in our blog', url: 'https://discord.com/', canSend: false, pictures: [],
-    about: 'Somebody got into the blog and put spam links in old posts. You asked Andrew to change the password of their blog account.',
-    before: { who: 'You', text: 'Can you change your Ghost password please?' },
-    asked: 'I will. Should I ask everyone else too?',
-    take: 'Yes, ask every Ghost user to change their password',
-    why: '- You reported access to the `admin` password hash and 11 edited posts.\n- Nobody has checked whether other accounts were read, so resetting all of them is the safe choice.',
-    replies: [{ label: 'Yes, everyone', text: 'Yes please, everyone with a Ghost account. Better safe than sorry.' }] } }),
-  questionBlank: bot('question', { authorName: 'Colonist', question: {
-    id: 'demo-3', source: 'Linear', who: 'Goku', where: 'Post-mortem: Blog hacked', url: 'https://linear.app/', canSend: true,
-    asked: 'When do we plan to have the restore test done?', pictures: [], take: 'Only you can set the date; before the next release fits best',
-    replies: [{ label: 'Reply', text: 'I want it done by [date], before the next release.' }] } }),
-  questionSent: bot('question', { authorName: 'Colonist', question: {
-    id: 'demo-4', source: 'Linear', who: 'Efe', where: 'ENG-2370 Fix the iPad keyboard covering the chat field', url: 'https://linear.app/', canSend: true,
-    asked: 'To get it from screen 1 to 2 - did you just start typing on the keyboard?', take: 'Probably yes: typing one letter makes the game jump up',
-    pictures: [], replies: [], sent: 'Yep, I just started typing. The first letter made the game jump up.' } }),
+  questionLinear: ask({ ...IPAD, id: 'demo-1' }, true),
+  questionMention: ask({ id: 'demo-2', who: 'William', kind: 'mentioned', initials: 'W', avatar_color: '#7a5b12', title: 'Trade button hidden on small phones', ref: 'ENG-1779', state: { name: 'In Progress', type: 'started', color: '#f2c94c' }, yours: true,
+    asked: 'can you check if this still happens on the iPhone SE?', full: '@sinan can you check if this still happens on the iPhone SE?', take: 'It should be fixed: the layout change went out on Tuesday.',
+    why: '- `katan#8123` moved the button above the safe area and was released on 29 Dec.\n- Nobody has tried it on a real SE since.', reply: 'Should be fixed since Tuesday’s release, I’ll check on a real SE.', remind: 'Check the trade button on iPhone SE' }),
+  questionLong: ask({ id: 'demo-3', who: 'Goku', initials: 'G', avatar_color: '#8a3b6b', title: 'Post-mortem: Blog hacked', ref: 'Document', at: new Date(NOW - 26 * 3600_000).toISOString(),
+    asked: 'When do we plan to have the restore test done?', full: [LONG, '- Old admin account\n- No second factor\n- Backups never restored', LONG, '@sinan When do we plan to have the restore test done?', LONG, LONG].join('\n\n'),
+    take: 'Only you can set the date; before the next release fits best.', why: '- The restore test is the last open action in the post-mortem.\n- The next release is planned for 12 January.', reply: 'I want it done by [date], before the next release.', remind: 'Answer Goku: date of the restore test' }),
+  questionDiscord: ask({ id: 'demo-4', source: 'Discord', who: 'Andrew', kind: 'replied', url: 'https://discord.com/', can_send: false, can_react: false, title: 'Spam links in our blog', ref: '#team-engineering',
+    before: { who: 'You', text: 'Can you change your Ghost password please?' }, asked: 'I will. Should I ask everyone else too?', take: 'Yes, ask everyone with a Ghost account.',
+    why: '- Whoever got in could read the `admin` password hash and changed 11 posts.\n- Nobody has checked the other accounts, so changing all of them is the safe choice.', reply: 'Yes please, everyone with a Ghost account. Better safe than sorry.', remind: 'Answer Andrew: who changes their password' }),
+  questionPull: ask({ id: 'demo-5', source: 'GitHub', who: 'Dang', kind: 'replied', url: 'https://github.com/', can_send: false, can_react: false, title: 'Keep the map after coming back from the background', ref: 'katan#8130', state: { name: 'Open' }, yours: true, place: 'src/map/renderer.ts:88',
+    before: { who: 'You', text: 'This draws the map again when the app is back in front.' }, asked: 'Does this also run when only the keyboard closes?', take: 'No, it only runs when the app was in the background.',
+    why: '- The call sits behind `wasHidden`, which only `visibilitychange` sets.', reply: 'No, only after the app was in the background. The keyboard doesn’t trigger it.', remind: 'Answer Dang: when the map is drawn again' }),
+  questionSent: ask({ ...IPAD, id: 'demo-6', sent: IPAD.reply, liked: true, reminded: true }),
   alertsDigest: bot('🗂️ Colonist digest · 2 items', {
     authorName: 'Colonist',
     alerts: {
@@ -493,12 +496,14 @@ export default function DesignLibrary() {
         <Frame label="Resolved" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.alertResolved} /></div></Frame>
       </Section>
 
-      <Section title="Questions" note="com.construct.question: a question to you, Copilot's take and a reply to pick, edit and send. Nothing is sent from this page.">
-        <Frame label="In the room" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionLinear} onOpenThread={noop} /><Row msg={MESSAGES.questionSent} onOpenThread={noop} /></div></Frame>
-        <Frame label="Its thread: Linear, two answers" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionLinear} /></div></Frame>
-        <Frame label="Discord, one answer" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionDiscord} /></div></Frame>
-        <Frame label="Needs a detail from you" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionBlank} /></div></Frame>
-        <Frame label="Sent" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionSent} /></div></Frame>
+      <Section title="Questions" note="com.construct.question: somebody asked you something. Inside the card is what people wrote; outside it is the bot’s answer. Nothing is sent from this page.">
+        <Frame label="In the room" className="dl-chat"><div className="messages-inner">{[MESSAGES.questionLinear, MESSAGES.questionMention, MESSAGES.questionDiscord].map((m) => <Row key={m.question!.id} msg={m} onOpenThread={noop} />)}</div></Frame>
+        <Frame label="Its thread: Linear" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionLinear} /></div></Frame>
+        <Frame label="Discord: copies the reply and opens it there" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionDiscord} /></div></Frame>
+        <Frame label="Only a mention" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionMention} /></div></Frame>
+        <Frame label="A long comment, and a detail only you know" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionLong} /></div></Frame>
+        <Frame label="Pull request" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionPull} /></div></Frame>
+        <Frame label="Sent, 👍 and a reminder" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionSent} onOpenThread={noop} /><Row msg={MESSAGES.questionSent} /></div></Frame>
       </Section>
 
       <Section title="Triage" note="com.construct.triage: one Linear issue to decide on, all plain text. States differ by shape and lightness, not colour. Apply shows only when there is a stored change; a draft comment can only be copied.">

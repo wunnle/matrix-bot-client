@@ -14,10 +14,11 @@
 //       Not Jane: a row ticked off in the "Needs you" panel (src/lib/needsAct.ts).
 //       Discord as above; Linear notifications are marked read. The rest, and
 //       taking the row out of the pinned list, is colonist-copilot's needs-act.mjs.
-//   { kind: "question", id, text }
-//       Not Jane: Send on a question card (src/lib/question.ts). Puts the reply
-//       under the question as Sinan; colonist-copilot's question-reply.mjs only
-//       takes questions its own cards asked, and one reply for each.
+//   { kind: "question", id, text } | { kind: "question", act: "react" | "remind", id, on }
+//       Not Jane: a question card (src/lib/question.ts). Puts the reply or a 👍
+//       under the question as Sinan, or sets a Fastmail reminder;
+//       colonist-copilot's question-reply.mjs only takes questions its own
+//       cards asked, and one reply for each.
 //   { kind: "triage", proposal }
 //       Not Jane: Apply on a triage card (src/lib/triageAct.ts). The change was
 //       stored by colonist-copilot's triage.mjs; the card only sends its id.
@@ -111,8 +112,12 @@ async function needs(b) {
 const QUESTION_REPLY = process.env.QUESTION_REPLY_MODULE || `${HOME}/projects/colonist-copilot/src/question-reply.mjs`;
 
 async function question(b) {
-  const { answer } = await import(QUESTION_REPLY);
-  return answer({ id: str(b.id, 200), text: str(b.text, 8000) });
+  const { answer, react, remind } = await import(QUESTION_REPLY);
+  const id = str(b.id, 200);
+  if (b.act === undefined) return answer({ id, text: str(b.text, 8000) });
+  const act = b.act === "react" ? react : b.act === "remind" ? remind : undefined;
+  if (!act || typeof b.on !== "boolean") throw bad("act is react or remind, with on true or false.");
+  return act({ id, on: b.on });
 }
 
 const TRIAGE = process.env.TRIAGE_MODULE || `${HOME}/projects/colonist-copilot/src/triage.mjs`;

@@ -28,6 +28,7 @@ import ApprovalBar from '../ApprovalBar'
 import { approvalAnswer } from '../../lib/approval'
 import MessageActionSheet from '../MessageActionSheet'
 import { MessageRows } from './MessageRows'
+import { openAsks } from '../../lib/question'
 
 const NO_CHOICES = {}
 const NO_REPLIES = new Set<string>()
@@ -106,6 +107,8 @@ export default function ThreadPanel({
   useEffect(() => { onMedia([...root, ...replies]) }, [root, replies, onMedia])
 
   const { lastActionMessage, pendingApproval, choiceLists, choiceReplies, pillActions } = useMessageActions(replies, null)
+  // A question card's own pills go on from what the bot offers in its last answer.
+  const pills = useMemo(() => [...new Set([...pillActions, ...openAsks(root[0]?.question?.ask ?? [], replies.filter((m) => m.isOwnMessage).map((m) => m.body))])], [pillActions, root, replies])
   const shown = useMemo(() => replies.filter((m) => !choiceReplies.has(m.eventId)), [replies, choiceReplies])
   // The same number as the row under the message, picks of quick answers included.
   const count = threads.summary(rootId)?.count ?? shown.length
@@ -305,9 +308,9 @@ export default function ThreadPanel({
                 onView={() => { if (pendingApproval.msg.approval) onOpenApproval(pendingApproval.msg.approval); else jumpTo(pendingApproval.msg.eventId) }}
               />
             )}
-            {!pendingApproval && pillActions.length > 0 && (
+            {!pendingApproval && pills.length > 0 && (
               <div className="pills">
-                {pillActions.map((action) => (
+                {pills.map((action) => (
                   <button key={action} type="button" className="pill pill-action" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(action)}>
                     {actionLabel(action)}
                   </button>

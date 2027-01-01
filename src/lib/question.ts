@@ -55,6 +55,8 @@ export interface ConstructQuestion {
   reply?: string
   /** What the reminder will say. */
   remind?: string
+  /** What Sinan may want to ask the bot about it: pills above the thread's composer (openAsks). */
+  ask: string[]
   canSend: boolean
   canReact: boolean
   sent?: string
@@ -102,6 +104,7 @@ export function parseQuestion(value: unknown): ConstructQuestion | undefined {
     why: str(r.why, 8000),
     reply: str(r.reply, 4000),
     remind: str(r.remind, 200),
+    ask: (Array.isArray(r.ask) ? r.ask : []).slice(0, 4).flatMap((a) => str(a, 80) ?? []),
     canSend: r.can_send === true,
     canReact: r.can_react === true,
     sent: str(r.sent, 4000),
@@ -109,6 +112,9 @@ export function parseQuestion(value: unknown): ConstructQuestion | undefined {
     reminded: r.reminded === true,
   }
 }
+
+/** Those not asked in the thread yet. */
+export const openAsks = (ask: string[], said: string[]) => ask.filter((a) => !said.some((s) => s.trim() === a))
 
 const BLANK = /\[[^\]\n]+\](?!\()/
 /** A [blank] the suggestion left for Sinan: not something to send as it is. */

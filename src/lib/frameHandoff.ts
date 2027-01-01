@@ -114,6 +114,18 @@ export function handOffOnMac(url: string): boolean {
   return true
 }
 
+/**
+ * Opens a URL as a tapped link does, but without a tap: on native the same
+ * top-level navigation, which goes to the system and so to the app that owns
+ * the link. In a browser it is a new tab, which a popup blocker may stop.
+ */
+export function openWithSystem(url: string): void {
+  if (!leavesApp(url)) return
+  if (!Capacitor.isNativePlatform()) window.open(url, '_blank', 'noopener,noreferrer')
+  else if (installed && liveFrames() > 0) handOff(url)
+  else window.location.assign(url)
+}
+
 // Injected into an artifact's in-app copy on native: its links report to the
 // app instead of opening a popup from inside the frame, so the same handoff
 // applies. Bubble phase, so the page's own handlers can still claim a click.

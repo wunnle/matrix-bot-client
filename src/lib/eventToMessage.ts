@@ -6,6 +6,7 @@ import { parseArtifact } from './artifact'
 import { parseBrowserPage } from './browser'
 import { parseAlerts } from './alerts'
 import { parseQuestion } from './question'
+import { parseTriage } from './triage'
 import { APPROVAL_ANSWER_KEY, approvalExplanation } from './approval'
 import { choicePickFromContent } from './choices'
 import { extractFormBlock, formResponseFromContent } from './form'
@@ -173,6 +174,7 @@ export function eventToMessage(
   const browser = parseBrowserPage(content?.['com.construct.browser'])
   const alerts = parseAlerts(content?.['com.construct.alerts'])
   const question = isOwnMessage ? undefined : parseQuestion(content?.['com.construct.question'])
+  const triage = parseTriage(content?.['com.construct.triage'])
 
   // Voice mode's relayed requests (BEN-390) carry com.construct.voice; they
   // get the same mic mark as dictated messages.
@@ -231,6 +233,7 @@ export function eventToMessage(
     browser,
     alerts,
     question,
+    triage,
     timestamp: event.getTs(),
     replyTo,
     isOwnMessage,

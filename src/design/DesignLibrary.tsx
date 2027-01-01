@@ -8,6 +8,8 @@ import type { RoomAgentState } from '../lib/roomAgentState'
 import { collectRoomMedia } from '../lib/roomMedia'
 import type { LinearInfo } from '../lib/linearInfo'
 import { MessageRow, type MessageRowProps } from '../components/chat/MessageRow'
+import { TriageCard } from '../components/chat/TriageCard'
+import type { ConstructTriage, TriageApplyState } from '../lib/triage'
 import ApprovalBar from '../components/ApprovalBar'
 import { AgentActivityBar } from '../components/AgentActivityBar'
 import RoomDetails from '../components/RoomDetails'
@@ -75,6 +77,34 @@ const CHOICES = '\n\n[[Plan the wake word training (BEN-263)]] [[Prep a checklis
 const FORM = { question: 'What should the sidebar collect?', options: [{ label: 'Links', description: 'URLs from messages, grouped by site' }, { label: 'Images' }, { label: 'Files' }, { label: 'Places' }] }
 
 const QUESTION_PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="220"><g font-family="sans-serif" font-size="18" fill="#fff"><rect width="280" height="220" fill="#2b5c9e"/><rect y="110" width="280" height="110" fill="#2a2a2e"/><text x="16" y="34">Screen 1: chat hidden</text><text x="16" y="170">keyboard</text><rect x="360" width="280" height="220" fill="#2b5c9e"/><rect x="376" y="50" width="248" height="44" fill="#12294d"/><rect x="360" y="110" width="280" height="110" fill="#2a2a2e"/><text x="376" y="34">Screen 2: chat visible</text><text x="388" y="78">Hey</text><text x="376" y="170">keyboard</text><text x="306" y="118" font-size="30" fill="#ddd">→</text></g></svg>')}`
+const TRIAGE: ConstructTriage = {
+  proposal: '0123456789abcdef',
+  issue: 'ENG-2353',
+  title: 'Map stays blank after coming back from the background',
+  url: 'https://linear.app/',
+  facts: [
+    { label: 'Created by', text: 'Jônatas, 18 Dec (14 days ago)' },
+    { label: 'In Triage', text: 'since 22 Dec (10 days ago)' },
+    { label: 'Waiting for', text: 'Juan, since 29 Dec (3 days ago): prio?' },
+    { label: 'Last comment', text: 'Sinan, 29 Dec (3 days ago)' },
+    { label: 'Now', text: 'No priority · unassigned · Bug, Product Issue' },
+  ],
+  problem: 'On iOS the board is sometimes black when the app returns from the background. Restarting fixes it.',
+  checks: [
+    { label: 'Duplicates', state: 'ok', text: 'None open' },
+    { label: 'Sentry', state: 'warn', text: '14 events this week, 9 players, all iOS 18' },
+    { label: 'Regression', state: 'unknown', text: "Can't tell: no release tag on the first event" },
+  ],
+  recommendation: 'Real, but rare and with a workaround. Put it in Todo with low priority.',
+  change: ['Todo', 'Low', '+Development', 'add to description'],
+  adds: 'Sentry: 14 events, 9 players, iOS 18 only.\nWorkaround: restart the app.',
+  draft: 'Seen in Sentry too, only on iOS 18. Moving it to Todo.',
+}
+const TRIAGE_STATES: TriageApplyState[] = [
+  { step: 'working' },
+  { step: 'applied', what: 'ENG-2353: Todo · Low · +Development' },
+  { step: 'failed', error: 'ENG-2353 changed since this was proposed: its state is now In Progress and it is assigned to Dang. Nothing was applied; ask for a fresh look at the issue.' },
+]
 
 const MESSAGES = {
   plain: bot('Deployed: 1.0.440 is live. Hard-reload Construct to pick it up.'),
@@ -178,6 +208,17 @@ const MESSAGES = {
   alertResolved: bot('✅ cleared', {
     authorName: 'Colonist',
     alerts: { items: [{ level: 'resolved', source: 'New Relic', context: 'production', title: 'Active games dropped', text: 'on matchmaker', meta: 'cleared after 12m' }] },
+  }),
+  triage: bot('ENG-2353', { authorName: 'Colonist', triage: TRIAGE }),
+  triageNoChange: bot('ENG-2360', {
+    authorName: 'Colonist',
+    triage: {
+      issue: 'ENG-2360', title: 'Trade button does nothing on the second tap', url: 'https://linear.app/',
+      problem: 'One player says the trade button stops working. No steps, no device.',
+      checks: [{ label: 'Repro', state: 'unknown', text: 'Not tried: the report names no platform' }],
+      recommendation: 'Ask for the platform before moving it.',
+      draft: 'Which device and app version is this on?',
+    },
   }),
   threads: bot('threads', {
     threads: [
@@ -458,6 +499,16 @@ export default function DesignLibrary() {
         <Frame label="Discord, one answer" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionDiscord} /></div></Frame>
         <Frame label="Needs a detail from you" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionBlank} /></div></Frame>
         <Frame label="Sent" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.questionSent} /></div></Frame>
+      </Section>
+
+      <Section title="Triage" note="com.construct.triage: one Linear issue to decide on, all plain text. States differ by shape and lightness, not colour. Apply shows only when there is a stored change; a draft comment can only be copied.">
+        <Frame label="With a change" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.triage} /></div></Frame>
+        <Frame label="Nothing to apply" className="dl-chat"><div className="messages-inner"><Row msg={MESSAGES.triageNoChange} /></div></Frame>
+        {TRIAGE_STATES.map((state) => (
+          <Frame key={state.step} label={state.step} className="dl-chat">
+            <div className="messages-inner"><TriageCard triage={{ ...TRIAGE, checks: [], adds: undefined, draft: undefined }} state={state} onApply={noop} /></div>
+          </Frame>
+        ))}
       </Section>
 
       <Section title="Accordion" note="com.construct.threads: a title and summary that open into the full text.">

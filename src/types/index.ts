@@ -2,6 +2,7 @@ import type { EncryptedFile } from '../lib/attachmentCrypto.js'
 import type { ConstructBrowserPage } from '../lib/browser'
 import type { ConstructAlerts } from '../lib/alerts'
 import type { ConstructQuestion } from '../lib/question'
+import type { ConstructTriage } from '../lib/triage'
 
 export interface RoomConfig {
   label?: string
@@ -136,6 +137,8 @@ export interface Message {
   alerts?: ConstructAlerts
   // A question to Sinan, looked into first (com.construct.question, lib/question.ts).
   question?: ConstructQuestion
+  // One Linear issue to decide on (com.construct.triage, lib/triage.ts).
+  triage?: ConstructTriage
   timestamp: number
   // Set when this message is a reply (m.in_reply_to); body has the quote
   // fallback already stripped. See lib/reply.ts.

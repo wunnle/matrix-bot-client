@@ -238,7 +238,7 @@ a.msg-file:hover { text-decoration: underline; }
   white-space: normal;
   width: 100%;
 }
-.message.other .message-pin-surface:has(.subagent-card, .artifact-card, .alert-card) { width: 100%; }
+.message.other .message-pin-surface:has(.subagent-card, .artifact-card, .alert-card, .triage-card) { width: 100%; }
 /* A pipeline's alerts or digest (com.construct.alerts): rows in one card. */
 .alert-card {
   width: 100%;

@@ -18,6 +18,7 @@
 @import './styles/chat-footer.css';
 @import './styles/composer.css';
 @import './styles/message-cards.css';
+@import './styles/triage-card.css';
 @import './styles/room-editor.css';
 @import './styles/spawn-sheet.css';
 @import './styles/command-palette.css';

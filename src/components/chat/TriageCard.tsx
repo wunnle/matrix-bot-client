@@ -54,11 +54,15 @@ function TriagePicks({ triage, change }: { triage: ConstructTriage, change: stri
               <input type="checkbox" checked={!off.includes(i)} onChange={() => toggle(i)} />
               <span>{c}</span>
             </label>
-            {i === addsAt && triage.adds && <div className="triage-quote">{triage.adds}</div>}
           </li>
         ))}
       </ul>
-      {addsAt < 0 && triage.adds && <div className="triage-quote">{triage.adds}</div>}
+      {triage.adds && (
+        <div className={`triage-quote${off.includes(addsAt) ? ' triage-quote--off' : ''}`}>
+          <div className="triage-sublabel">{off.includes(addsAt) ? 'Not added to the description' : 'Adds to the description'}</div>
+          {triage.adds}
+        </div>
+      )}
       <div className="triage-next">Untick what you don't want, then apply. Preview: Apply isn't connected to Linear yet.</div>
       <button type="button" className="triage-btn triage-btn--apply" disabled={!chosen.length || shown} onClick={() => update({ off, shown: true })}>
         {chosen.length ? <><Icon name="check" />Apply {chosen.length} of {change.length}</> : 'Nothing ticked'}
